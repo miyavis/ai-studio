@@ -1,0 +1,13 @@
+{
+  "studio_dir": "D:\\AI_Studio",
+  "aki_python": "",
+  "comfy_url": "http://127.0.0.1:8188",
+  "comfy_output": "",
+  "fps": 24,
+  "refine": {
+    "enabled": true,
+    "steps": 6,
+    "denoise": 0.5
+  },
+  "_说明": "aki_python / comfy_output 留空则自动探测；如需固定，填绝对路径。"
+}

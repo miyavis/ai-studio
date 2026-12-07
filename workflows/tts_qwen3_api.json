@@ -1,0 +1,81 @@
+{
+  "10": {
+    "inputs": {
+      "text": "我想回家"
+    },
+    "class_type": "CR Text",
+    "_meta": {
+      "title": "说的话",
+      "cnr_id": "ComfyUI_Comfyroll_CustomNodes",
+      "aux_id": "Suzie1/ComfyUI_Comfyroll_CustomNodes",
+      "ver": "d78b780ae43fcf8c6b7c6505e6ffb4584281ceca"
+    }
+  },
+  "11": {
+    "inputs": {
+      "text": "小女孩，天籁"
+    },
+    "class_type": "CR Text",
+    "_meta": {
+      "title": "声音设计音色等",
+      "cnr_id": "ComfyUI_Comfyroll_CustomNodes",
+      "aux_id": "Suzie1/ComfyUI_Comfyroll_CustomNodes",
+      "ver": "d78b780ae43fcf8c6b7c6505e6ffb4584281ceca"
+    }
+  },
+  "12": {
+    "inputs": {
+      "filename_prefix": "audio/ComfyUI",
+      "format": "flac",
+      "audio": [
+        "14",
+        0
+      ]
+    },
+    "class_type": "SaveAudioAdvanced",
+    "_meta": {
+      "title": "保存音频（高级）",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "13": {
+    "inputs": {
+      "repo_id": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+      "source": "HuggingFace",
+      "precision": "bf16",
+      "attention": "sdpa",
+      "local_model_path": ""
+    },
+    "class_type": "Qwen3Loader",
+    "_meta": {
+      "title": "Qwen3-TTS Loader",
+      "cnr_id": "comfyui-qwen3-tts",
+      "ver": "17c22adb80a63c1c51bf74549e71a5cf218f4e1b"
+    }
+  },
+  "14": {
+    "inputs": {
+      "text": [
+        "10",
+        0
+      ],
+      "instruct": [
+        "11",
+        0
+      ],
+      "language": "Chinese",
+      "seed": 285561420783644,
+      "model": [
+        "13",
+        0
+      ]
+    },
+    "class_type": "Qwen3VoiceDesign",
+    "_meta": {
+      "title": "Qwen3-TTS Voice Design",
+      "cnr_id": "comfyui-qwen3-tts",
+      "ver": "17c22adb80a63c1c51bf74549e71a5cf218f4e1b"
+    }
+  }
+}
