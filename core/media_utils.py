@@ -1,44 +1,146 @@
+import functools
+import json
 import re
 import shutil
 import subprocess
 import time
 from pathlib import Path
+from typing import Iterable, Optional
+
 from .comfy_client import FPS
 
+
 def ffmpeg_bin() -> str:
+  """Return the bundled FFmpeg binary when available, otherwise PATH FFmpeg."""
   try:
     import imageio_ffmpeg
-    return imageio_ffmpeg.get_ffmpeg_exe()
+    binary = imageio_ffmpeg.get_ffmpeg_exe()
+    if binary and Path(binary).is_file():
+      return binary
   except Exception:
-    return shutil.which("ffmpeg") or ""
+    pass
+  return shutil.which("ffmpeg") or ""
+
+
+def ffprobe_bin() -> str:
+  """Locate ffprobe; imageio-ffmpeg bundles ffmpeg but not necessarily ffprobe."""
+  return shutil.which("ffprobe") or ""
+
+
+def run_ffmpeg(
+    args: Iterable[str],
+    *,
+    timeout: Optional[float] = None,
+    check: bool = True,
+    capture_output: bool = True,
+) -> subprocess.CompletedProcess:
+  """Run FFmpeg consistently, with availability checks and useful errors.
+
+  `args` are arguments after the executable. Commands use argv (never a shell),
+  so paths and user-provided filenames are not interpreted by a shell.
+  """
+  binary = ffmpeg_bin()
+  if not binary:
+    raise FileNotFoundError(
+        "未找到 FFmpeg。请安装 FFmpeg 并加入 PATH，或安装 imageio-ffmpeg。"
+    )
+  command = [binary, *[str(arg) for arg in args]]
+  try:
+    result = subprocess.run(
+        command,
+        capture_output=capture_output,
+        text=capture_output,
+        errors="replace" if capture_output else None,
+        timeout=timeout,
+        check=False,
+    )
+  except subprocess.TimeoutExpired as exc:
+    raise TimeoutError(f"FFmpeg 执行超时（{timeout}s）：{' '.join(command[:5])}...") from exc
+  if check and result.returncode:
+    detail = (result.stderr or "").strip()
+    if len(detail) > 2000:
+      detail = detail[-2000:]
+    raise subprocess.CalledProcessError(
+        result.returncode, command, output=result.stdout, stderr=detail
+    )
+  return result
+
+
+def _duration_from_ffprobe(path: Path) -> float:
+  probe = ffprobe_bin()
+  if not probe:
+    return 0.0
+  try:
+    result = subprocess.run(
+        [probe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=20,
+        check=False,
+    )
+    if result.returncode:
+      return 0.0
+    duration = float(json.loads(result.stdout).get("format", {}).get("duration", 0))
+    return duration if duration > 0 else 0.0
+  except (OSError, ValueError, TypeError, json.JSONDecodeError, subprocess.TimeoutExpired):
+    return 0.0
+
+
+@functools.lru_cache(maxsize=512)
+def _cached_media_dur(path: str, mtime_ns: int, size: int, ffmpeg_path: str) -> float:
+  """Cache by file identity/version so changed media automatically invalidates."""
+  del mtime_ns, size  # included in the key to invalidate stale entries
+  p = Path(path)
+  duration = _duration_from_ffprobe(p)
+  if duration > 0:
+    return duration
+  if not ffmpeg_path:
+    return 0.0
+  # FFmpeg prints input metadata to stderr and normally exits non-zero without output.
+  result = run_ffmpeg(["-hide_banner", "-i", str(p)], timeout=20, check=False)
+  match = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", result.stderr or "")
+  if not match:
+    return 0.0
+  hours, minutes, seconds = match.groups()
+  return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
 
 def media_dur(p: Path) -> float:
-  ff = ffmpeg_bin()
-  if not ff or not Path(p).exists():
+  path = Path(p)
+  if not path.is_file():
     return 0.0
-  r = subprocess.run([ff, "-i", str(p)], capture_output=True, text=True, errors="ignore")
-  m = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", r.stderr or "")
-  if not m:
+  try:
+    stat = path.stat()
+  except OSError:
     return 0.0
-  h, mi, s = m.groups()
-  return int(h) * 3600 + int(mi) * 60 + float(s)
+  return _cached_media_dur(
+      str(path.resolve()), stat.st_mtime_ns, stat.st_size, ffmpeg_bin()
+  )
+
+
+def clear_media_cache() -> None:
+  """Clear cached duration probes (useful after external media replacement)."""
+  _cached_media_dur.cache_clear()
+
 
 def tail_silence(p: Path, noise_db: float = -35.0) -> float:
-  ff = ffmpeg_bin()
-  if not ff or not Path(p).exists():
+  path = Path(p)
+  if not path.is_file() or not ffmpeg_bin():
     return 0.0
-  r = subprocess.run(
-      [ff, "-hide_banner", "-i", str(p),
-       "-af", f"silencedetect=n={noise_db}dB:d=1.0", "-f", "null", "-"],
-      capture_output=True, text=True, errors="ignore",
+  result = run_ffmpeg(
+      ["-hide_banner", "-i", str(path), "-af", f"silencedetect=n={noise_db}dB:d=1.0", "-f", "null", "-"],
+      timeout=max(60, int(media_dur(path) * 2)),
+      check=False,
   )
-  log = (r.stderr or "") + (r.stdout or "")
+  log = (result.stderr or "") + (result.stdout or "")
   starts = re.findall(r"silence_start: ([\d.]+)", log)
   ends = re.findall(r"silence_end: ([\d.]+)", log)
-  total = media_dur(p)
+  total = media_dur(path)
   if starts and len(starts) > len(ends):
     return max(0.0, total - float(starts[-1]))
   return 0.0
+
 
 def srt_time(seconds: float) -> str:
   ms = int(round(seconds * 1000))
@@ -47,10 +149,12 @@ def srt_time(seconds: float) -> str:
   s, ms = divmod(ms, 1000)
   return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
+
 def lrc_time(seconds: float) -> str:
   mins = int(seconds // 60)
   secs = seconds % 60
   return f"[{mins:02d}:{secs:05.2f}]"
+
 
 def concat_video_segments(
     shots: list,
@@ -59,29 +163,35 @@ def concat_video_segments(
     tmp_dir: Path,
     scale_wh: str,
 ) -> Path:
-  ff = ffmpeg_bin()
+  if not ffmpeg_bin():
+    raise FileNotFoundError("未找到 FFmpeg，无法拼接视频段。")
+  tmp_dir.mkdir(parents=True, exist_ok=True)
   listfile = tmp_dir / "list.txt"
   lines = []
-  for i, s in enumerate(shots):
-    src = out_dir / f"shot_{s['shot_id']:03d}.mp4"
+  for i, shot in enumerate(shots):
+    src = out_dir / f"shot_{shot['shot_id']:03d}.mp4"
+    if not src.is_file():
+      raise FileNotFoundError(f"缺少视频片段：{src}")
     frames = frames_all[i]
     native = media_dur(src) or (frames / FPS)
     factor = (frames / FPS) / native
     dst = tmp_dir / f"c{i:03d}.mp4"
-    subprocess.run(
+    run_ffmpeg(
         [
-            ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+            "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
             "-an", "-vf",
             f"setpts=PTS*{factor:.8f},fps={FPS},scale={scale_wh},setsar=1,format=yuv420p",
-            "-frames:v", str(frames),
-            "-c:v", "libx264", "-crf", "19", "-preset", "veryfast",
-            "-r", str(FPS), str(dst),
+            "-frames:v", str(frames), "-c:v", "libx264", "-crf", "19",
+            "-preset", "veryfast", "-r", str(FPS), str(dst),
         ],
-        check=True,
+        timeout=max(300, int(native * 20)),
     )
-    lines.append(f"file '{dst.as_posix()}'")
-  listfile.write_text("\n".join(lines), encoding="utf-8")
+    # Escape apostrophes using FFmpeg concat-demuxer syntax.
+    escaped = dst.resolve().as_posix().replace("'", "'\\''")
+    lines.append(f"file '{escaped}'")
+  listfile.write_text("\n".join(lines) + "\n", encoding="utf-8")
   return listfile
+
 
 def archive_existing_movie(out_dir: Path) -> Path:
   dst = out_dir / "成片.mp4"
