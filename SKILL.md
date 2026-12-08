@@ -73,7 +73,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
   - **严禁词少时长长**：字数与 `duration` 必须按上述公式严格匹配，否则模型为了填满多余 Latent 空间，一定会在前奏拖长或在结尾循环乱哼。
 - **原生前奏与结尾收束写法（不再拼接独立钢琴前奏）**：
   - 段落标记一律用小写英文方括号：`[intro]`、`[verse]`、`[pre-chorus]`、`[chorus]`、`[bridge]`、`[outro]`。
-  - **开头**：最顶部写 `[intro]` 接一行 `(short instrumental intro)`，空一行再写 `[verse]`，由 ACE-Step 1.5 一次性编曲生成浑然一体的原曲前奏（若前奏超过 9 秒或尾奏超过 6 秒，脚本会通过 ASR 自动修剪并做平滑淡入淡出）。
+  - **开头**：最顶部写 `[intro]` 接一行 `(instrumental intro)`，空一行再写 `[verse]`，由 ACE-Step 1.5 一次性编曲生成浑然一体的原曲前奏（超出设定阈值的前奏或尾奏，脚本会通过 ASR 自动修剪并做平滑淡入淡出）。
   - **结尾**：`[outro]` 写 1～2 句短收尾词即可，不要重复整段副歌，方便模型干净收尾。
 
 > **交互确认**：展示完小说或歌词后问：*「这版剧本/歌词（预计时长约 XX 秒）是否满意？满意回复【确认生成】或【开跑】，我直接生成分镜并启动本地渲染。」*（用户一开始就说「不用确认直接开跑」才可跳过）
@@ -113,12 +113,16 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - `music`：
   - `duration`：按字数公式动态计算（60～240 之间）。
   - `bpm`、`keyscale`：曲速与调式。
-  - `tags`：写曲风、人声、器乐、BPM、调式。**严禁在演唱歌曲的 `tags` 中写入 `no vocals`、`instrumental`、`solo piano intro` 等互斥词**（前奏氛围请用 `emotional piano intro` 或 `soft guitar intro`）。
-  - `lyrics`：与 `duration` 字数匹配，小写标签，顶部带 `[intro]\n(short instrumental intro)`。
-- `shots`（**所有 `duration` 之和必须严格等于 `music.duration`**）：
-  - **一对一音画对轴铁律**：除第 1 镜前奏空镜（`narration: ""`）外，**后面带歌词的镜头数量必须与 `music.lyrics` 中的实际歌词行数严格一一对应（一句歌词对应一个镜头）**，确保 ASR 识别唱词后每个切换点都精准踩在起唱瞬间。
+  - `tags`：写曲风、人声、器乐、BPM、调式。**严禁写入 `no vocals`、`instrumental` 等互斥词**，也**严禁在 `tags` 里写死 `short piano intro` / `long intro`**（前奏长短统一交给下方的 `tags_extra` 控制，防止左右互搏）。
+  - `tags_extra`（弹性结构后缀）：默认可填 `"clean ending, tight arrangement"`；若用户要求史诗长前奏或长尾奏余韵，则填 `"long instrumental intro, extended instrumental outro, long fade out ending, spacious arrangement"`，**必须与下方的 `max_intro` / `tail_pad` 保持方向一致**。
+  - `max_intro` / `intro_keep` / `tail_pad`（ASR 修剪阈值，必须与 `tags_extra` 联动）：
+    - **标准紧凑型**：`max_intro: 14.0`、`intro_keep: 7.5`、`tail_pad: 4.5`。
+    - **长前奏/长尾奏型**：`max_intro: 18.0`、`intro_keep: 12.0`、`tail_pad: 10.0`（防止长前奏刚生成出来就被脚本砍短）。
+  - `lyrics`：与 `duration` 字数匹配，小写标签，顶部写 `[intro]\n(instrumental intro)`（不写死 short/long）。
+- `shots`（**严禁输出空数组 `[]`，必须写全所有分镜，且所有 `duration` 之和必须严格等于 `music.duration`**）：
+  - **一对一音画对轴铁律**：除开头前奏空镜（`narration: ""`）外，**后面带歌词的镜头数量必须与 `music.lyrics` 中的实际歌词行数严格一一对应（一句歌词对应一个镜头）**，确保 ASR 识别唱词后每个切换点都精准踩在起唱瞬间。
   - **配角与空镜防串脸铁律**：凡是**无人空镜**或**仅出现配角/路人（非主角本人）**的镜头，必须在 JSON 中显式加上 **`"no_anchor": true`**。
-  - **第 1 镜锁原生前奏**：`duration` 设 6～7 秒，`narration` 留空 `""`，画面给全景/氛围空镜。
+  - **第 1 镜锁原生前奏**：`duration` 设为 `intro_keep` 的值（如 `7.5` 或 `12.0`），`narration` 留空 `""`，画面给全景/氛围空镜。
   - **卡点**：`[verse]` 用 4～5 秒长镜；`[chorus]` 与鼓点密集处拆 2.5～4 秒快切；`is_climax` 副歌与高潮镜填 `true`，主歌填 `false`。
   - `keyframe_t2i_prompt`：主歌偏环境/光影/背影，副歌偏正面情绪爆发、大动态、强光效（注意头顶留白）。
   - `h3_motion_prompt`：按 `duration` 拆前后两段；演唱镜加 `singing passionately, mouth moving to the rhythm`。
@@ -132,27 +136,31 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
   "style_suffix": "Makoto Shinkai anime film style, 2D hand-drawn anime illustration, cel shaded, cinematic volumetric light, no text",
   "negative_prompt": "text, watermark, letters, numbers, printed characters, photorealistic, 3d render, low quality, extra limbs",
   "music": {
-    "duration": 135,
+    "duration": 168.5,
     "bpm": 138,
     "keyscale": "D minor",
-    "tags": "chinese anime rock, energetic and emotional, clear high-pitched female vocal, mandarin chinese lyrics, electric guitar, double kick drums, 138 bpm, D minor, emotional piano intro",
-    "lyrics": "[intro]\n(short instrumental intro)\n\n[verse]\n...\n[chorus]\n...\n[outro]\n..."
+    "tags": "chinese anime rock, energetic and emotional, clear high-pitched female vocal, mandarin chinese lyrics, electric guitar, double kick drums, 138 bpm, D minor",
+    "tags_extra": "long instrumental piano intro, extended instrumental outro, long fade out ending, spacious arrangement",
+    "max_intro": 18.0,
+    "intro_keep": 12.0,
+    "tail_pad": 10.0,
+    "lyrics": "[intro]\n(instrumental intro)\n\n[verse]\n...\n[chorus]\n...\n[outro]\n..."
   },
   "shots": [
     {
       "shot_id": 1,
-      "duration": 6.5,
+      "duration": 12.0,
       "is_climax": false,
       "no_anchor": true,
       "narration": "",
       "keyframe_t2i_prompt": "widescreen 16:9, wide establishing shot, golden light through dust, nobody, ample headroom",
-      "h3_motion_prompt": "[0s-3.2s] dust floats in the sunbeams. [3.2s-6.5s] camera slowly pushes forward."
+      "h3_motion_prompt": "[0s-6s] dust floats in the sunbeams. [6s-12s] camera slowly pushes forward."
     }
   ]
 }
 ```
 
-> **写完后必须自检**：镜头数、`duration` 总和、带词 `narration` 条数是否等于歌词行数、`is_climax` 数量。MV 总和不等 `music.duration` 不许开跑。
+> **写完后必须自检**：`shots` 不能为空、带词 `narration` 条数必须等于歌词行数、所有镜头 `duration` 总和必须严格等于 `music.duration`。任一不满足不许落盘开跑。
 
 ---
 
@@ -174,7 +182,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 1. **原曲一次直出 + ASR 智能掐头去尾淡入淡出（已内置 `run_mv.py`）**：
    - 不再额外生成并拼接独立钢琴前奏，直接由 ACE-Step 1.5 根据 `[intro]` 一次性原生编曲出完整歌曲 `song.flac`，并自动净化 `tags` 中的冲突词。
-   - 借助 `mediakit-cli` 识别真实首句起唱与末句结束时间：若原生前奏超过 9 秒，自动裁掉多余开头（保留 6.5 秒原曲前奏并做 1.5 秒平滑淡入）；若末句唱完后尾奏超过 6 秒，自动在末句后 3.5 秒处截取并做 2.5 秒平滑淡出（输出 `song_clean.flac`）。
+   - 借助 `mediakit-cli` 识别真实首句起唱与末句结束时间（自动跳过单字吟唱防误切）：若原生前奏超过阈值，自动裁掉多余开头并做 1.5 秒平滑淡入；若末句唱完后尾奏超过 7.5 秒，自动截取并做末尾 2.5 秒平滑淡出（输出 `song_clean.flac`，默认阈值为 `max_intro=14.0s` / `intro_keep=7.5s` / `tail_pad=4.5s`，支持由 `project.json` 动态覆盖）。
 2. **漫剧双引擎多角色配音 + 硬字幕直出（已内置 `run_comic.py`）**：
    - 优先调用本地 `workflows\tts_qwen3_api.json`（`Qwen3-TTS VoiceDesign` 固定角色种子 + `emotion` 情绪指令），配音完毕自动清理语音模型显存；若缺失工作流则无缝退回云端 `Edge-TTS`。
    - 自动根据每句真实配音时长延展对应镜头画面（绝不吞字），并将人声（`+2dB`）、BGM（`-20dB`）与竖屏底部防遮挡硬字幕合成为可直接发布的 `output\成片.mp4`。

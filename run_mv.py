@@ -216,7 +216,7 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
   norm_lyrics = lyrics.strip()
   if norm_lyrics:
     if "[intro]" not in norm_lyrics.lower():
-      norm_lyrics = "[intro]\n(short instrumental intro)\n\n" + norm_lyrics
+      norm_lyrics = "[intro]\n(instrumental intro)\n\n" + norm_lyrics
     if "[outro]" not in norm_lyrics.lower():
       norm_lyrics += "\n\n[outro]\n[end]"
 
@@ -225,9 +225,11 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
     inputs = node.get("inputs", {})
     if "ACEStep" in ctype or "Audio" in ctype or "TextEncode" in ctype:
       if "tags" in inputs:
-        inputs["tags"] = f"{tags}, concise intro, clean ending, tight arrangement"
+        tail = music_cfg.get("tags_extra", "clean ending, tight arrangement")
+        inputs["tags"] = f"{tags}, {tail}" if tail else tags
       if "prompt" in inputs:
-        inputs["prompt"] = f"{tags}, concise intro, clean ending"
+        tail = music_cfg.get("tags_extra", "clean ending")
+        inputs["prompt"] = f"{tags}, {tail}" if tail else tags
       if "lyrics" in inputs:
         inputs["lyrics"] = norm_lyrics
       if "duration" in inputs:
@@ -320,51 +322,60 @@ def step1c_qc_song(music_cfg: dict, out_dir: Path, max_retry: int = 2):
     song = songs[0]
 
 def _trim_head_and_tail_by_asr(
-    audio: Path, segs: list, out_dir: Path, max_intro: float = 9.0, tail_pad: float = 3.5
+    audio: Path, segs: list, out_dir: Path, max_intro: float = 14.0, tail_pad: float = 4.5,
+    intro_keep: float = 7.5,
 ) -> tuple:
-  """根据 ASR 首句和末句唱词时间，自动裁掉过长前奏（保留约 6.5s 原生编曲前奏）和冗余尾奏，并做平滑淡入淡出。"""
-  if not segs:
-    return audio, 0.0
-  first_start = min(float(s.get("start_time", 0) or 0) for s in segs)
-  last_end = max(float(s.get("end_time", 0) or 0) for s in segs)
+  """防误切增强版：跳过单字吟唱误判，保留完整黄金前奏；确保末句唱完后保留尾音并强制末尾平滑淡出。"""
   total = _dur(audio)
+  if total <= 0:
+    return audio, 0.0
 
+  # 过滤掉纯语气词/单字吟唱（如 "啊"、"哦"），只认真正大于等于 2 个字的唱词句
+  real_segs = [
+      s for s in segs
+      if len(re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", s.get("subtitle_text", ""))) >= 2
+  ]
+  if not real_segs:
+    real_segs = segs
+
+  first_start = min(float(s.get("start_time", 0) or 0) for s in real_segs) if real_segs else 0.0
+  last_end = max(float(s.get("end_time", 0) or 0) for s in real_segs) if real_segs else total
+
+  # 1. 前奏保护：只有真唱词晚于 max_intro（默认14秒）才裁头，且保留 intro_keep（7.5秒）完整编曲
   trim_start = 0.0
   if first_start > max_intro:
-    trim_start = max(0.0, first_start - 6.5)
+    trim_start = max(0.0, first_start - intro_keep)
 
+  # 2. 结尾保护：只有末句之后拖尾超过 7.5 秒才裁尾，并保留 tail_pad（4.5秒）自然尾音
   trim_end = total
-  if last_end > 10.0 and (total - last_end) > 6.0:
+  if last_end > 15.0 and (total - last_end) > 7.5:
     trim_end = min(total, last_end + tail_pad)
 
-  if trim_start > 0.5 or (total - trim_end) > 0.5:
-    clean_dur = max(5.0, trim_end - trim_start)
-    cleaned = out_dir / f"{audio.stem}_clean.flac"
-    ff = _ffmpeg_bin()
-    af_filters = []
-    if trim_start > 0.5:
-      af_filters.append("afade=t=in:st=0:d=1.5")
-    if (total - trim_end) > 0.5:
-      fade_out_st = max(0.0, clean_dur - 2.5)
-      af_filters.append(f"afade=t=out:st={fade_out_st:.3f}:d=2.5")
+  clean_dur = max(5.0, trim_end - trim_start)
+  cleaned = out_dir / f"{audio.stem}_clean.flac"
+  ff = _ffmpeg_bin()
 
-    cmd = [
-        ff, "-y", "-hide_banner", "-loglevel", "error",
-        "-ss", f"{trim_start:.3f}",
-        "-i", str(audio),
-        "-t", f"{clean_dur:.3f}",
-    ]
-    if af_filters:
-      cmd += ["-af", ",".join(af_filters)]
-    cmd += ["-c:a", "flac", str(cleaned)]
-    subprocess.run(cmd, check=True)
-    print(
-        f"  -> [智能修剪] 原曲首句 {first_start:.2f}s / 末句 {last_end:.2f}s，"
-        f"已修剪冗余头尾（裁头 {trim_start:.2f}s，裁尾 {total - trim_end:.2f}s），"
-        f"最终黄金长度 {clean_dur:.2f}s"
-    )
-    return cleaned, trim_start
-  return audio, 0.0
+  # 无论是否裁剪，都在最末尾强制加上 2.5 秒平滑淡出，彻底根治“结尾突然没了”
+  af_filters = []
+  if trim_start > 0.5:
+    af_filters.append("afade=t=in:st=0:d=1.5")
+  fade_out_st = max(0.0, clean_dur - 2.5)
+  af_filters.append(f"afade=t=out:st={fade_out_st:.3f}:d=2.5")
+
+  cmd = [
+      ff, "-y", "-hide_banner", "-loglevel", "error",
+      "-ss", f"{trim_start:.3f}",
+      "-i", str(audio),
+      "-t", f"{clean_dur:.3f}",
+      "-af", ",".join(af_filters),
+      "-c:a", "flac", str(cleaned),
+  ]
+  subprocess.run(cmd, check=True)
+  print(
+      f"  -> [智能音轨精修] 首句真唱 {first_start:.2f}s / 末句结束 {last_end:.2f}s | "
+      f"裁头 {trim_start:.2f}s，裁尾 {total - trim_end:.2f}s，末尾已加 2.5s 平滑淡出（总长 {clean_dur:.2f}s）"
+  )
+  return cleaned, trim_start
 
 def _asr_lines(audio: Path, out_dir: Path) -> list:
   cache = out_dir / "_asr_segs.json"
@@ -557,7 +568,14 @@ def _plan_timeline(shots: list, music_cfg: dict, audio: Path, out_dir: Path):
   segs = _asr_lines(audio, out_dir) if lyrics else []
   trim_offset = 0.0
   if segs:
-    trimmed_audio, trim_offset = _trim_head_and_tail_by_asr(audio, segs, out_dir)
+    trimmed_audio, trim_offset = _trim_head_and_tail_by_asr(
+        audio,
+        segs,
+        out_dir,
+        max_intro=float(music_cfg.get("max_intro", 14.0)),
+        tail_pad=float(music_cfg.get("tail_pad", 4.5)),
+        intro_keep=float(music_cfg.get("intro_keep", 7.5)),
+    )
     if trimmed_audio != audio:
       audio = trimmed_audio
       shifted_segs = []
@@ -652,7 +670,6 @@ def step2_generate_keyframes(
 
     raw_prompt = shot.get("keyframe_t2i_prompt", "")
     low_p = raw_prompt.lower()
-    # 自动识别无人空镜 & 非主角（配角/路人）镜头，防止主角外貌串脸
     empty_scene = any(k in low_p for k in ("nobody", "no people", "empty room", "empty shot"))
     other_char = any(
         k in low_p
@@ -922,7 +939,6 @@ def step4_compose(project: dict, out_dir: Path, durations: list, audio: Path):
       check=True,
   )
   shutil.rmtree(tmp, ignore_errors=True)
-  # 清理临时 ASR 识别音频，保持 output 目录清爽
   (out_dir / "_asr.wav").unlink(missing_ok=True)
   print(f"  -> 成片已合成: {dst.name}（{_dur(dst):.2f}s / {sum(frames_all)} 帧）")
 
