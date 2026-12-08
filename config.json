@@ -1,5 +1,5 @@
 {
-  "studio_dir": "D:\\AI_Studio",
+  "studio_dir": "",
   "aki_python": "",
   "comfy_url": "http://127.0.0.1:8188",
   "comfy_output": "",
@@ -9,5 +9,5 @@
     "steps": 6,
     "denoise": 0.5
   },
-  "_说明": "aki_python / comfy_output 留空则自动探测；如需固定，填绝对路径。"
+  "_说明": "studio_dir / aki_python / comfy_output 全部留空即全自动动态探测，整套文件夹复制到任何路径都能直接运行。"
 }
