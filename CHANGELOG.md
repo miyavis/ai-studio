@@ -4,6 +4,12 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+### Docs
+
+- `docs/OPTIMIZATION_PLAN.md` 新增「自动化边界与人工职责」：明确脚本/调度方与人的职责划分，避免把设计边界误当作待补缺口；README 文档索引同步指向该节。
+
 ## [0.1.4] - 2026-12-09
 
 > 自 `0.1.3`（`0c0adc9`）以来的增量；提交 `8dc07c2`。

@@ -80,5 +80,5 @@ python -m unittest discover -s tests
 
 - `docs/SKILL.md`：创作阶段契约、`project.json` 字段规范与素材保留规则
 - `docs/AI_漫剧与MV_秋叶整合包终极操作手册.md`：面向创作者的图文操作手册
-- `docs/OPTIMIZATION_PLAN.md`：可靠性优化计划与进度
+- `docs/OPTIMIZATION_PLAN.md`：可靠性优化计划与进度，含「自动化边界与人工职责」
 - `CHANGELOG.md`：本分支全部变更记录

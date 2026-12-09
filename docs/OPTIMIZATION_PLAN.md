@@ -201,6 +201,29 @@
 - "`temporary_work_dir` 的 `except BaseException` 应改为 `except Exception`"（`pipeline.py:26`）：当前分支会重新抛出，不改变 `SystemExit` / `KeyboardInterrupt` 语义；默认 `preserve_on_error=True` 时错误路径本就不删除任何内容。改成 `Exception` 反而导致 `preserve_on_error=False` 时 Ctrl-C 不清理临时目录。步骤 7 要修的是 `exist_ok=True` 误删既有目录，与此无关。
 - "`free_vram` 裸 `except Exception`"（`comfy_client.py:143`）：与 `main` 分支代码完全一致，非本分支引入；且为"尽力而为"清理，吞异常是刻意设计。
 
+## 自动化边界与人工职责
+
+> 本节说明设计边界，不是待补缺口。脚本把重复性执行工作自动化，把需要创意、环境维护和判断的部分留给人或外部调度方。
+
+**脚本 / 调度方负责**
+
+- 工程 JSON 的结构校验、错误定位与阶段编排。
+- tags / 时长预算 / 歌词结构标记的机械修正；ASR 掐头去尾、音画对轴。
+- 首帧 / 视频 / 本地 TTS 的按镜批量提交、结果映射、失败隔离与逐镜汇总。
+- Qwen3-TTS 失败回退 Edge-TTS、尾部静音超限时的有限次重生成。
+- 字幕生成、混音（含 H3 原生环境音）、成片归档、临时目录清理、非零退出码。
+- 调度方（Windows 任务计划 / cron）可代替人**触发**启动器，并按退出码告警。
+
+**人负责**
+
+- 创作歌词、分镜与 `project.json`：题材、审美、叙事、镜头设计属于创意判断。
+- 安装模型与依赖、启动秋叶 ComfyUI、保证 `127.0.0.1:8188` 可用；脚本对服务只做短重试，**不负责拉起服务**。
+- 在实机执行 `docs/REAL_ENV_VERIFICATION.md` 的 17 项验证并确认画质、音画对轴与听感。
+- 失败镜头由人判断是否拆镜、调整 `refine` / 时长预算，或删对应素材后单镜重跑；脚本只记录 `failed`，**不自动删除素材重跑**。
+- 二采 OOM 时手动关闭 `refine.enabled` 或降低 `steps` / `denoise`；缺模型时按工作流权重名人工核对。
+
+因此当前状态应理解为"从合法 `project.json` 到成片已基本无人值守"，而非"从零创意到出片完全不需要人"。
+
 ## 真实环境验证清单（需在秋叶 ComfyUI 上执行，离线测试不覆盖）
 
 > 可单独复制到另一台机器勾选的副本：`docs/REAL_ENV_VERIFICATION.md`。
