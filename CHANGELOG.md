@@ -1,8 +1,38 @@
 # Changelog
 
 > 分支：`optimize/pipeline-reliability`  
-> 本文件记录 `0.1.0` 相对 `main` 的全部变更（2026-12-09）。  
+> 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
+
+## [0.1.1] - 2026-12-09
+
+> 自 `0.1.0`（`c7dbd43`）以来的增量；主要提交 `b84b2d4`。
+
+### Added
+
+- **`core/h3_grid.py`**：H3 帧网格工具，按官方 `17k+5` 向上吸附并封顶 362 帧（15s）。
+- **`core/h3_prompt.py`**：按官方 I2VA 结构包装提示词（首行对齐指令 + 三个核心字段），并检测时间标记是否超出镜头时长。
+- **`core/music_tags.py`**：ACE-Step tags 净化逻辑抽为公共模块，两个入口共用。
+- **`run_comic.py`**：`_build_ambience_track()` 抽取 H3 原生环境音并按槽位对齐混入成片（默认 `-18dB`，可关闭）。
+- **测试扩充**：新增 H3 帧网格、I2VA 提示词、tags 净化、deadline、环境音与参考图测试，总数由 68 项增至 **96 项**；新增 `tests/__init__.py` 支持 `-t .` 发现模式。
+
+### Changed
+
+- **H3 渲染**：按帧网格请求帧数；`h3_motion_prompt` 自动包装为 I2VA 结构；超长镜头按上限渲染并提示拆镜；二采改为 `mode=latent_upscale` / `sampler=res_multistep` / `skip_fl2v=true`。
+- **合成时间对齐**：`concat_video_segments()` 去掉 `setpts` 变速，改为源长截断 / 源短 `tpad` 定格末帧补齐。
+- **首帧**：`cfg` 由 4 改为 2；新增可选 `character_ref_image`。
+- **请求可靠性**：整体 deadline 贯穿 `_get_json()` 的单次读取、退避与重试；`wait_for_all()` 在 deadline 耗尽时逐镜记录失败。
+
+### Fixed
+
+- **角色参考图**：改用 `TextEncodeQwenImage21` 官方 `image_1` 键与 "Picture 1" 提示词引用，替换非官方的 `image_2` / `<image2>`。
+- **`h3_ambience_gain_db`**：新增有限数字校验，非法值在加载工程时报错而非合成中途失败。
+- 详见下方 `0.1.0` 段的累计记录（请求 P0、Pipeline、静默失败、歌词标记等修复）。
+
+### Verification
+
+- `python -m unittest discover -s tests -t .` → 96 项通过；`compileall` 通过；`git diff --check` 干净。
+- 真实环境验证清单扩充至 17 项（`docs/REAL_ENV_VERIFICATION.md`）。
 
 ## [0.1.0] - 2026-12-09
 
