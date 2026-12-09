@@ -27,21 +27,38 @@ T2I_WF_PATH = BASE_DIR / "workflows" / "t2i_mv_api.json"
 H3_WF_PATH = BASE_DIR / "workflows" / "h3_api_mv.json"
 MV_ROOT = BASE_DIR / "projects" / "mv"
 
-def _sanitize_music_tags(tags: str, has_lyrics: bool) -> str:
+_VOCAL_CONFLICT_RE = re.compile(
+    r",?\s*\b(no vocals|instrumental only|instrumental|solo piano intro)\b",
+    re.IGNORECASE,
+)
+_BPM_TAG_RE = re.compile(r",?\s*\b\d{2,3}\s*bpm\b", re.IGNORECASE)
+_KEY_TAG_RE = re.compile(r",?\s*\b[A-G][#b]?\s*(?:major|minor)\b", re.IGNORECASE)
+TAG_KEYWORD_LIMIT = 12
+
+def _strip_tag(tags: str, pattern: re.Pattern, reason: str) -> str:
+  purged = pattern.sub("", tags).strip(", ")
+  if purged != tags:
+    print(f"  [参数净化] {reason}")
+  return purged
+
+def _sanitize_music_tags(tags: str, has_lyrics: bool, bpm: int = 0, keyscale: str = "") -> str:
   clean = tags.strip()
   if has_lyrics and clean:
-    purged = re.sub(
-        r",?\s*\b(no vocals|instrumental only|instrumental|solo piano intro)\b",
-        "",
-        clean,
-        flags=re.IGNORECASE,
-    ).strip(", ")
-    if purged != clean:
-      print("  [参数净化] 已自动剔除与人声演唱冲突的 no vocals / instrumental 标签")
-      clean = purged
+    clean = _strip_tag(
+        clean, _VOCAL_CONFLICT_RE, "已自动剔除与人声演唱冲突的 no vocals / instrumental 标签"
+    )
+  if clean and bpm:
+    clean = _strip_tag(clean, _BPM_TAG_RE, "速度已由 bpm 参数控制，已剔除 tags 中的 BPM 描述")
+  if clean and keyscale:
+    clean = _strip_tag(clean, _KEY_TAG_RE, "调性已由 keyscale 参数控制，已剔除 tags 中的调性描述")
+  count = len([t for t in clean.split(",") if t.strip()])
+  if count > TAG_KEYWORD_LIMIT:
+    print(f"  [提示] tags 共 {count} 项，超出官方建议的 5–12 个关键词，风格可能被稀释")
   return clean
 
-def _estimate_song_duration(lyrics: str, req_duration: float) -> float:
+def _estimate_song_duration(
+    lyrics: str, req_duration: float, intro_target: float, outro_target: float
+) -> float:
   clean_lines = [
       l.strip() for l in lyrics.splitlines()
       if l.strip() and not l.strip().startswith("[") and not l.strip().startswith("(")
@@ -49,16 +66,29 @@ def _estimate_song_duration(lyrics: str, req_duration: float) -> float:
   zh_chars = len(re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", "".join(clean_lines)))
   if zh_chars < 30:
     return float(req_duration)
-  ideal = round(zh_chars / 2.7 + 15.0, 1)
-  if req_duration > ideal + 22.0:
-    print(f"  [智能防乱补] 歌词 {zh_chars} 字，生歌时长自动收敛: {req_duration}s -> {ideal:.0f}s")
-    return ideal
+  budget = round(zh_chars / 2.7 + intro_target + outro_target, 1)
+  if req_duration < budget:
+    print(
+        f"  [智能留白] 歌词 {zh_chars} 字 + 前奏 {intro_target:.0f}s + 尾奏 {outro_target:.0f}s "
+        f"至少需 {budget:.0f}s，生歌时长自动上调: {req_duration}s -> {budget:.0f}s"
+    )
+    return budget
+  if req_duration > budget + 22.0:
+    print(f"  [智能防乱补] 歌词 {zh_chars} 字，生歌时长自动收敛: {req_duration}s -> {budget:.0f}s")
+    return budget
   return float(req_duration)
 
 def step1_generate_song(music_cfg: dict, out_dir: Path):
   lyrics = music_cfg.get("lyrics", "")
-  tags = _sanitize_music_tags(music_cfg.get("tags", ""), bool(lyrics.strip()))
-  duration = _estimate_song_duration(lyrics, float(music_cfg.get("duration", 150)))
+  bpm = int(music_cfg.get("bpm") or 0)
+  keyscale = music_cfg.get("keyscale", "")
+  tags = _sanitize_music_tags(music_cfg.get("tags", ""), bool(lyrics.strip()), bpm, keyscale)
+  duration = _estimate_song_duration(
+      lyrics,
+      float(music_cfg.get("duration", 150)),
+      float(music_cfg.get("intro_target", 8.0)),
+      float(music_cfg.get("outro_target", 7.0)),
+  )
 
   if lyrics:
     (out_dir / "完整歌词.txt").write_text(
@@ -72,10 +102,11 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
   print("\n================ [阶段 1/4] 一次性原生编曲生成完整歌曲 ================")
   norm_lyrics = lyrics.strip()
   if norm_lyrics:
+    # 空结构标记即器乐段；括号文本有被模型当歌词唱出来的风险，故不再注入 (instrumental intro)。
     if "[intro]" not in norm_lyrics.lower():
-      norm_lyrics = "[intro]\n(instrumental intro)\n\n" + norm_lyrics
+      norm_lyrics = "[Intro]\n\n" + norm_lyrics
     if "[outro]" not in norm_lyrics.lower():
-      norm_lyrics += "\n\n[outro]\n[end]"
+      norm_lyrics += "\n\n[Outro]"
 
   tail = music_cfg.get("tags_extra", "clean ending, tight arrangement")
   full_tags = f"{tags}, {tail}" if tail else tags
@@ -85,8 +116,8 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
       norm_lyrics,
       duration,
       out_dir / "song.flac",
-      bpm=int(music_cfg.get("bpm") or 0),
-      keyscale=music_cfg.get("keyscale", ""),
+      bpm=bpm,
+      keyscale=keyscale,
       use_lm=True,
   )
   if not ok:

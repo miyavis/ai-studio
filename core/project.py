@@ -63,6 +63,10 @@ def validate_project(project: Any, source: str = "project.json") -> dict:
     if "duration" in music:
       music_duration = _positive_number(music["duration"], f"{source}: music.duration")
 
+    for key in ("intro_target", "outro_target"):
+      if key in music:
+        _positive_number(music[key], f"{source}: music.{key}")
+
     lyrics = music.get("lyrics") or ""
     lyric_lines = []
     if isinstance(lyrics, str):

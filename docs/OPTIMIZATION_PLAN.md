@@ -137,6 +137,27 @@
 - 文档目录约定：`README.md` 留在仓库根目录，其余文档（`SKILL.md`、操作手册、本计划）统一放在 `docs/`；文档之间的互相引用使用 `docs/xxx.md` 路径。
 - 不修改现有 `project.json` 字段格式，保证旧工程直接可跑。
 
+### 11. ACE-Step 前奏 / 尾奏长度治理（◐ 部分完成 2026-12-09）
+
+**问题**：ACE-Step 1.5 的 `duration` 只是目标时长（官方指南称元数据是"引导而非精确指令"），前奏 / 尾奏长度由"总时长预算 − 歌词实际演唱时间"剩下的部分自由分配。预算紧时前奏被压到接近 0、结尾在乐句中途硬切；预算松时前奏被拉长、结尾进入"歌词唱完仍在生成"的循环式拖尾。
+
+**已完成（生成侧 + 后处理侧）**
+
+- `run_mv.py` 的 `_estimate_song_duration` 补下界：预算 = 歌词字数 / 2.7 + `music.intro_target`（默认 8s）+ `music.outro_target`（默认 7s），请求时长低于预算时自动上调（原先只防上界不防下界）。
+- 结构标记改为官方写法：注入空 `[Intro]` / 空 `[Outro]`，不再注入 `(instrumental intro)` 与 `[end]`（`[end]` 不在官方标记清单内，括号文本有被当歌词唱出的风险）。
+- `_sanitize_music_tags` 在 `bpm` / `keyscale` 参数已设置时剔除 tags 中的 BPM / 调性描述（官方要求元数据走参数、不写进 Caption），关键词超过 12 个时提示稀释风险。
+- 后处理已有 `_trim_audio_by_asr`（裁掉过长的前奏与尾奏）与 `step1c_qc_song`（尾部静音 > 3s 重生成），覆盖"太长"一侧。
+- 已同步 `docs/SKILL.md`：歌词改为空 `[Intro]` / `[Outro]`、不再写 `(instrumental intro)` / `[end]`，并补充 `intro_target` / `outro_target` 生成预算字段（与 ASR 修剪阈值的区别）；`tests/fixtures/project.sample.json` 与 `tests/test_project.py` 同步改用新写法；`docs/REAL_ENV_VERIFICATION.md` 新增第 11 项实机验证。
+
+**待办：Repaint 局部重绘（"太短"一侧后处理救不了）**
+
+- **前置**：确认秋叶 ComfyUI 的 ACE-Step 节点是否提供 Repaint（`task_type=repaint` + `src_audio` + `repainting_start` / `repainting_end`）。若不可用，本项作废，退回"调整预算 / 删歌词行 / 整首重生成"。
+- 补前奏：对已生成且主体满意的歌曲，划开头区间重绘延长；续尾：划尾部区间续写并收束。歌词已唱完但仍在循环的尾奏同样用尾部区间重绘收束。
+- 社区 SOP 参数（来源 newvfx，**未在本机验证**）：区间严格 3–90 秒，前后保留 ≥2 秒完整上下文；纯修复 / 续写 `audio_cover_strength` 取 0.8–1.0（改词 / 改结构才用 0.5–0.7）；衔接不自然时优先把 `repainting_start` / `repainting_end` 移动 0.5–1 秒，而不是硬拉参数；同一区间连续重绘不超过 3 次。
+- 接入方式：在 `core/workflow_runner.py` 增加 Repaint 分支，复用现有 `queue_prompt` / `wait_for_completion` 与唯一 `filename_prefix`；由 `run_mv.py` 在检测到"首句入点接近 0"或"末句结束点贴近音频结尾"时触发，产物写入独立文件（如 `song_repaint_*.flac`），不覆盖原曲。
+
+**验证（待实跑）**：同一首歌对比改前 / 改后的首句入点、尾部静音时长与是否仍有硬切；Repaint 需额外确认区间边界无节奏 / 和声断层。
+
 ## 代码审查发现（2026-12-09）
 
 > 来源：`open-code-review`（`ocr review --from main --to HEAD`，4 个文件 / 8 条评论）+ 人工逐条核验 + 本机 Python 3.12 异常类型实测。评论已按"是否成立"过滤，误报单列在末尾，避免后续实施时照改。
@@ -181,6 +202,7 @@
 - [ ] 缺 FFmpeg / 缺 ffprobe / 缺 `mediakit-cli` / 缺 `edge-tts` 时的降级与可读报错
 - [ ] 旧版 `project.json`（无 `voice_design` / `voice_seed` 等可选字段）可直接运行
 - [ ] 成片重跑时旧版归档为 `成片_旧版_HHMMSS.mp4`，用户素材与字幕文件未被清理
+- [ ] ACE-Step 结构标记：空 `[Intro]` / `[Outro]` 不吐出括号文本，前奏 / 尾奏符合 `intro_target` / `outro_target` 预算（详见第 11 节与 `docs/REAL_ENV_VERIFICATION.md` 第 11 项）
 
 ## 完成标准
 

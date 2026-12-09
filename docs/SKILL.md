@@ -72,10 +72,11 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
     - **标准完整版（约 140～160 秒）**：写 **350～390 字**（`[intro] -> [verse] -> [pre-chorus] -> [chorus] -> [verse] -> [pre-chorus] -> [chorus] -> [bridge] -> [chorus] -> [outro]`）。
     - **加长叙事版（约 180～220 秒）**：写 **450～540 字**（增加主歌段落与双倍高潮副歌）。
   - **严禁词少时长长**：字数与 `duration` 必须按上述公式严格匹配，否则模型为了填满多余 Latent 空间，一定会在前奏拖长或在结尾循环乱哼。
+  - 脚本按 `music.intro_target`（默认 8s）+ `music.outro_target`（默认 7s）为前奏 / 尾奏预留预算：请求时长低于预算会自动上调，高于预算 22s 以上会自动收敛，其余情况原样保留。
 - **原生前奏与结尾收束写法（不再拼接独立钢琴前奏）**：
-  - 段落标记一律用小写英文方括号：`[intro]`、`[verse]`、`[pre-chorus]`、`[chorus]`、`[bridge]`、`[outro]`。
-  - **开头**：最顶部写 `[intro]` 接一行 `(instrumental intro)`，空一行再写 `[verse]`，由 ACE-Step 1.5 一次性编曲生成浑然一体的原曲前奏（超出设定阈值的前奏或尾奏，脚本会通过 ASR 自动修剪并做平滑淡入淡出）。
-  - **结尾**：`[outro]` 写 1～2 句短收尾词即可，不要重复整段副歌，方便模型干净收尾。
+  - 段落标记一律用小写英文方括号：`[intro]`、`[verse]`、`[pre-chorus]`、`[chorus]`、`[bridge]`、`[outro]`（脚本注入时写作 `[Intro]` / `[Outro]`，大小写均可，但不能重复）。
+  - **开头**：最顶部写**空的** `[intro]`，空一行再写 `[verse]`；**不要写 `(instrumental intro)` 这类括号说明文字**，ACE-Step 可能把括号文本当歌词唱出来。前奏由 ACE-Step 1.5 一次性原生编曲生成（过长部分再由 ASR 后处理修剪并平滑淡入淡出）。
+  - **结尾**：`[outro]` 写 1～2 句短收尾词即可，不要重复整段副歌；**不要写 `[end]`**（不在官方标记清单内）。脚本不会自动补 `(instrumental intro)` 或 `[end]`。
 
 > **交互确认**：展示完小说或歌词后问：*「这版剧本/歌词（预计时长约 XX 秒）是否满意？满意回复【确认生成】或【开跑】，我直接生成分镜并启动本地渲染。」*（用户一开始就说「不用确认直接开跑」才可跳过）
 
@@ -114,12 +115,13 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - `music`：
   - `duration`：按字数公式动态计算（60～240 之间）。
   - `bpm`、`keyscale`：曲速与调式。
-  - `tags`：写曲风、人声、器乐、BPM、调式。**严禁写入 `no vocals`、`instrumental` 等互斥词**，也**严禁在 `tags` 里写死 `short piano intro` / `long intro`**（前奏长短统一交给下方的 `tags_extra` 控制，防止左右互搏）。
+  - `tags`：写曲风、人声、器乐，关键词控制在 **5～12 个**（过多会稀释风格）。BPM / 调式交给 `bpm` / `keyscale` 参数，写了也会被脚本自动剔除。**严禁写入 `no vocals`、`instrumental` 等互斥词**，也**严禁在 `tags` 里写死 `short piano intro` / `long intro`**（前奏长短统一交给下方的 `tags_extra` 控制，防止左右互搏）。
   - `tags_extra`（弹性结构后缀）：默认可填 `"clean ending, tight arrangement"`；若用户要求史诗长前奏或长尾奏余韵，则填 `"long instrumental intro, extended instrumental outro, long fade out ending, spacious arrangement"`，**必须与下方的 `max_intro` / `tail_pad` 保持方向一致**。
-  - `max_intro` / `intro_keep` / `tail_pad`（ASR 修剪阈值，必须与 `tags_extra` 联动）：
+  - `intro_target` / `outro_target`（**生成预算**，默认 8 / 7 秒）：预留给原生前奏与尾奏的预算，参与 `duration` 下界计算；与下面的 ASR 修剪阈值用途不同——前者管"生成时留够空间"，后者管"生成后砍掉过长部分"。用户明确要求长前奏 / 长尾奏时可上调，且必须与 `tags_extra` 方向一致。
+  - `max_intro` / `intro_keep` / `tail_pad`（**ASR 修剪阈值**，必须与 `tags_extra` 联动）：
     - **标准紧凑型**：`max_intro: 14.0`、`intro_keep: 7.5`、`tail_pad: 4.5`。
     - **长前奏/长尾奏型**：`max_intro: 18.0`、`intro_keep: 12.0`、`tail_pad: 10.0`（防止长前奏刚生成出来就被脚本砍短）。
-  - `lyrics`：与 `duration` 字数匹配，小写标签，顶部写 `[intro]\n(instrumental intro)`（不写死 short/long）。
+  - `lyrics`：与 `duration` 字数匹配，小写标签；顶部写**空的** `[intro]`，空一行再写 `[verse]`，**不要写 `(instrumental intro)` 或 `[end]`**。
 - `shots`（**严禁输出空数组 `[]`，必须写全所有分镜，且所有 `duration` 之和必须严格等于 `music.duration`**）：
   - **一对一音画对轴铁律**：除开头前奏空镜（`narration: ""`）外，**后面带歌词的镜头数量必须与 `music.lyrics` 中的实际歌词行数严格一一对应（一句歌词对应一个镜头）**，确保 ASR 识别唱词后每个切换点都精准踩在起唱瞬间。
   - **配角与空镜防串脸铁律**：凡是**无人空镜**或**仅出现配角/路人（非主角本人）**的镜头，必须在 JSON 中显式加上 **`"no_anchor": true`**。

@@ -20,7 +20,7 @@ def _mv(durations=(7.5, 4.0), narrations=("", "歌词一句")):
         "title": "测试歌曲",
         "music": {
             "duration": sum(durations),
-            "lyrics": "[intro]\n(instrumental intro)\n[verse]\n" + "\n".join(
+            "lyrics": "[Intro]\n\n[verse]\n" + "\n".join(
                 n for n in narrations if n
             ),
         },

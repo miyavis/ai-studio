@@ -9,7 +9,7 @@
     "bpm": 90,
     "keyscale": "C major",
     "tags": "cinematic pop, female vocal, piano",
-    "lyrics": "[intro]\n(instrumental intro)\n[verse]\n一句示例歌词",
+    "lyrics": "[intro]\n\n[verse]\n一句示例歌词",
     "max_intro": 14.0,
     "intro_keep": 7.5,
     "tail_pad": 4.5
