@@ -31,7 +31,7 @@
 | 14 | 首帧 cfg=2 | 同一提示词同一种子分别用 `cfg=1` / `cfg=2` / `cfg=4` 各出一张首帧：`cfg=2` 不出现 `cfg=4` 的偏亮/偏暗或细节脏噪，负向提示词（`negative_prompt`）确实生效 | ☐ | |
 | 15 | 二采真放大 | 高潮镜二采后成片分辨率高于一采素材（`mode=latent_upscale` 生效）；`res_multistep` 不报错；若 OOM 可按第 7 项降级 | ☐ | |
 | 16 | 漫剧环境音 | 漫剧成片含 H3 原生环境音层（默认 `-18dB`），人声与 BGM 不被盖住；`"h3_ambience": false` 时与旧版一致 | ☐ | |
-| 17 | 角色参考图（可选） | `project.json` 填 `character_ref_image` 后首帧工作流多出"角色参考图" LoadImage 节点（`TextEncodeQwenImage21` 的 `image_1`），提示词含 "Picture 1" 且不报错，跨镜主角外貌更一致；不填时行为与旧版一致 | ☐ | |
+| 17 | 角色参考图（可选） | `project.json` 填 `character_ref_image` 后首帧工作流多出"角色参考图" LoadImage 节点（`TextEncodeQwenImage21` 的 `image_1`），提示词含 "Picture 1" 且不报错，跨镜主角外貌更一致，但首帧不是参考图本身的复制（保留 `keyframe_t2i_prompt` 的构图与场景）；不填时行为与旧版一致 | ☐ | |
 
 ## 结果记录
 

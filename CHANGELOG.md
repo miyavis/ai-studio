@@ -4,6 +4,13 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+### Docs
+
+- `0.1.0` 段整体规模改为标注"截至 `7802cdf`"，避免 CHANGELOG 追加自身记录后行数自指失效。
+- 真实环境验证清单第 17 项补充判据：首帧应保留 `keyframe_t2i_prompt` 的构图与场景，不是参考图本身的复制。
+
 ## [0.1.3] - 2026-12-09
 
 > 自 `0.1.2`（`24c2350`）以来的增量；提交 `7802cdf`。
@@ -69,7 +76,7 @@
 | `ae0dab1` | Improve ACE-Step song duration budget and structure markers |
 | `8be1381` | Align ACE-Step practices with official docs |
 
-整体规模（`git diff main..HEAD`，全部已提交）：40 个文件变更，+3252 / -404 行。
+整体规模（截至 `7802cdf`，`git diff main..7802cdf`）：40 个文件变更，+3252 / -404 行。
 
 ### Added
 
