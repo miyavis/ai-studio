@@ -43,7 +43,7 @@
 
 ### Verification
 
-- `python -m unittest discover -s tests -t .` → 96 项通过；`compileall` 通过；`git diff --check` 干净。
+- `python -m unittest discover -s tests -t .` → 96 项通过；`compileall` 通过；工作区范围 `git diff --check` 干净（exit 0）。`git diff --check main` 仍 exit 2，仅 3 个 markdown 文件的引用块行尾硬换行（有意保留的换行语法），与下方 `0.1.0` 段表述一致。
 - 真实环境验证清单扩充至 17 项（`docs/REAL_ENV_VERIFICATION.md`）。
 
 ## [0.1.0] - 2026-12-09
@@ -60,7 +60,7 @@
 | `ae0dab1` | Improve ACE-Step song duration budget and structure markers |
 | `8be1381` | Align ACE-Step practices with official docs |
 
-整体规模（`git diff main` 含当前未提交改动与新增文件）：40 个文件变更，+3149 / -404 行。
+整体规模（`git diff main..HEAD`，全部已提交）：40 个文件变更，+3252 / -404 行。
 
 ### Added
 
