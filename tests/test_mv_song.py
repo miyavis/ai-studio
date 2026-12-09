@@ -60,6 +60,13 @@ class StructureMarkerTests(unittest.TestCase):
     self.assertEqual(lyrics.count("[Intro]"), 1)
     self.assertEqual(lyrics.count("[Outro]"), 1)
 
+  def test_authored_parenthetical_instruction_is_stripped(self):
+    authored = "[intro]\n(instrumental intro)\n\n[verse]\n" + LONG_LYRICS
+    _tags, lyrics, _duration = _generate({"lyrics": authored, "duration": 60.0})
+    self.assertNotIn("(instrumental intro)", lyrics)
+    self.assertIn("[intro]", lyrics)
+    self.assertIn("第1句歌词内容", lyrics)
+
 
 class TagSanitisingTests(unittest.TestCase):
   def test_bpm_and_key_are_dropped_when_params_are_set(self):
@@ -97,7 +104,7 @@ class ProjectValidationTests(unittest.TestCase):
     for key in ("intro_target", "outro_target"):
       with self.subTest(key=key):
         project = {
-            "music": {"lyrics": "[inst]", key: 0},
+            "music": {"lyrics": "[Instrumental]", key: 0},
             "shots": [{"shot_id": 1, "duration": 5.0, "h3_motion_prompt": "pan"}],
         }
         with self.assertRaises(ValueError) as ctx:

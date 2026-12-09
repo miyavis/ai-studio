@@ -76,7 +76,7 @@ def validate_project(project: Any, source: str = "project.json") -> dict:
       ]
 
     # MV 铁律（docs/SKILL.md:163）：带词镜头一一对应歌词行，镜头时长总和等于
-    # music.duration。漫剧 music.lyrics 通常为 "[inst]"，无歌词行时跳过。
+    # music.duration。漫剧 music.lyrics 通常为 "[Instrumental]"，无歌词行时跳过。
     if lyric_lines:
       if narrated != len(lyric_lines):
         raise ValueError(

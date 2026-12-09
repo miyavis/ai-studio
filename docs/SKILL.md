@@ -76,7 +76,9 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - **原生前奏与结尾收束写法（不再拼接独立钢琴前奏）**：
   - 段落标记一律用小写英文方括号：`[intro]`、`[verse]`、`[pre-chorus]`、`[chorus]`、`[bridge]`、`[outro]`（脚本注入时写作 `[Intro]` / `[Outro]`，大小写均可，但不能重复）。
   - **开头**：最顶部写**空的** `[intro]`，空一行再写 `[verse]`；**不要写 `(instrumental intro)` 这类括号说明文字**，ACE-Step 可能把括号文本当歌词唱出来。前奏由 ACE-Step 1.5 一次性原生编曲生成（过长部分再由 ASR 后处理修剪并平滑淡入淡出）。
-  - **结尾**：`[outro]` 写 1～2 句短收尾词即可，不要重复整段副歌；**不要写 `[end]`**（不在官方标记清单内）。脚本不会自动补 `(instrumental intro)` 或 `[end]`。
+  - **结尾**：`[outro]` 写 1～2 句短收尾词即可，不要重复整段副歌；**不要写 `[end]`**（不在官方标记清单内）。脚本不会自动补 `(instrumental intro)` 或 `[end]`，且会剔除用户写成的独立器乐说明行（如 `(instrumental intro)`）。
+  - **括号的真实含义**：官方把歌词里的 `(...)` 当作**背景和声**，不是器乐提示；真正的器乐段用 `[Intro]` / `[Instrumental]` / `[Fade Out]` 等方括号标记。
+  - **歌词行节奏**：每行 **6～10 个音节**通常效果最好，同一位置的行（如各段第一行）长度尽量接近（偏差 ±1～2），避免一行过长被硬切到节拍。
 
 > **交互确认**：展示完小说或歌词后问：*「这版剧本/歌词（预计时长约 XX 秒）是否满意？满意回复【确认生成】或【开跑】，我直接生成分镜并启动本地渲染。」*（用户一开始就说「不用确认直接开跑」才可跳过）
 
@@ -97,7 +99,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - `character_anchor`：英文，锁定主角外貌 + 服装。
 - `style_suffix`：英文，锁定本剧统一画风（如 `"Japanese anime style, vertical 9:16 composition, dramatic lighting, high contrast, no text"`）。
 - `negative_prompt`：英文负面提示词。
-- `music`：`duration` 设为 120～150（全片超长时脚本自动无缝循环铺满并压低至 `-20dB`）；`tags` 含 `cinematic score, no vocals, instrumental`；`lyrics`=`"[inst]"`。
+- `music`：`duration` 设为 120～150（全片超长时脚本自动无缝循环铺满并压低至 `-20dB`）；`tags` 含 `cinematic score, no vocals, instrumental`；`lyrics`=`"[Instrumental]"`。
 - `shots`（根据剧情长度动态安排约 20～36 个 4～5 秒镜头）：
   - `keyframe_t2i_prompt`：静态首帧英文提示词（构图留出适当头顶空间 Headroom）；**凡是无人空镜或仅出现配角的镜头，必须加上 `"no_anchor": true`**。
   - `h3_motion_prompt`：只写动作与运镜，按 `[0s-2s]` / `[2s-5s]` 两段拆分。
@@ -147,7 +149,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
     "max_intro": 18.0,
     "intro_keep": 12.0,
     "tail_pad": 10.0,
-    "lyrics": "[intro]\n(instrumental intro)\n\n[verse]\n...\n[chorus]\n...\n[outro]\n..."
+    "lyrics": "[intro]\n\n[verse]\n...\n[chorus]\n...\n[outro]\n..."
   },
   "shots": [
     {
@@ -165,7 +167,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 > **写完后必须自检**：`shots` 不能为空、带词 `narration` 条数必须等于歌词行数、所有镜头 `duration` 总和必须严格等于 `music.duration`。任一不满足不许落盘开跑。
 >
-> **脚本侧强校验**：入口在任何渲染前调用 `validate_project()`——根节点为对象、`shots` 非空、`shot_id` 正整数且唯一、每镜 `h3_motion_prompt` 非空、`music.duration` 与所有镜头 `duration` 为有限正数；对含真实歌词行的 MV 还会强制校验上面两项铁律（漫剧 `lyrics: "[inst]"` 无歌词行时跳过）。错误消息含项目路径、镜号与字段路径。
+> **脚本侧强校验**：入口在任何渲染前调用 `validate_project()`——根节点为对象、`shots` 非空、`shot_id` 正整数且唯一、每镜 `h3_motion_prompt` 非空、`music.duration` 与所有镜头 `duration` 为有限正数；对含真实歌词行的 MV 还会强制校验上面两项铁律（漫剧 `lyrics: "[Instrumental]"` 无歌词行时跳过）。错误消息含项目路径、镜号与字段路径。
 
 ---
 

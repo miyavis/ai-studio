@@ -2,7 +2,7 @@
 
 > 分支：`optimize/pipeline-reliability`  
 > 用途：在装有秋叶 ComfyUI 整合包、模型与 GPU 的机器上逐项实跑确认。  
-> 说明：以下项目**不覆盖**离线单测（`python -m unittest discover -s tests`，55 项已通过），需人工执行并填写结果。  
+> 说明：以下项目**不覆盖**离线单测（`python -m unittest discover -s tests`，68 项已通过），需人工执行并填写结果。
 > 本清单与 `docs/OPTIMIZATION_PLAN.md`「真实环境验证清单」章节内容一致，可单独复制带走。
 
 ## 准备
@@ -23,9 +23,9 @@
 | 6 | 断点续跑 | 删除单个 `keyframes\00X.png` / `output\shot_00X.mp4` 后重跑，只补该镜并重新合成，其余镜头不重渲 | ☐ | |
 | 7 | 二采 OOM 降级 | 制造高潮镜 OOM 后，将 `refine.enabled` 设为 `false` 或降低 `steps` / `denoise`，重跑可继续出片 | ☐ | |
 | 8 | 缺依赖降级 | 分别临时移除 FFmpeg / ffprobe / `mediakit-cli` / `edge-tts`，确认报错可读、不静默假装成功 | ☐ | |
-| 9 | 旧版 `project.json` 兼容 | 用缺少 `voice_design` / `voice_seed` 等可选字段的旧工程运行，能正常启动（漫剧 `lyrics: "[inst]"` 不触发 MV 铁律） | ☐ | |
+| 9 | 旧版 `project.json` 兼容 | 用缺少 `voice_design` / `voice_seed` 等可选字段的旧工程运行，能正常启动（漫剧 `lyrics: "[Instrumental]"` 不触发 MV 铁律） | ☐ | |
 | 10 | 成片归档与素材保留 | 重跑成片时旧版归档为 `成片_旧版_HHMMSS.mp4`；`keyframes`、`shot_*`、`tts/voice_*`、字幕、`project.json` 均未被清理 | ☐ | |
-| 11 | ACE-Step 结构标记与时长预算 | 同一首歌用旧写法 `[intro]\n(instrumental intro)` 与新写法空 `[Intro]` 各生成一次：确认新写法不吐出括号文本、前奏/尾奏长度符合 `intro_target`/`outro_target` 预算，且无中途硬切；`bpm`/`keyscale` 已设时 tags 中不再出现 BPM / 调性描述 | ☐ | |
+| 11 | ACE-Step 结构标记与时长预算 | **固定 seed** 后同一首歌用旧写法 `[intro]\n(instrumental intro)` 与新写法空 `[Intro]` 各生成一次：确认新写法与自动剔除逻辑都不吐出括号说明、前奏/尾奏长度符合 `intro_target`/`outro_target` 预算且无中途硬切；`bpm`/`keyscale` 已设时 tags 中不再出现 BPM / 调性描述；另对比一次 `duration` 强制预算与 `duration=-1` 自动检测的实际差异 | ☐ | |
 
 ## 结果记录
 

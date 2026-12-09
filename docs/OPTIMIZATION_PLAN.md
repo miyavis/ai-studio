@@ -18,7 +18,7 @@
 | 入口 FFmpeg 调用统一迁移（新增） | ✅ 已完成（并入步骤 6） | 5 个位置共 7 次 `subprocess.run([ffmpeg_bin()/ff, ...])` 已改为 `run_ffmpeg()`；剩余的 `subprocess.run` 仅用于 mediakit-cli 与 pip。 |
 | 失败语义与退出码（新增） | ✅ 已落地（步骤 8） | 首帧 / 视频 / 配音逐镜记录 `success`/`failed`/`skipped`/`fallback`；阶段异常记录后抛出；有失败时入口 `sys.exit(1)`，两个 `.ps1` / `.bat` 传递退出码；完成文案只在零失败时打印。 |
 | 配置与文档同步（新增） | ✅ 已落地（步骤 10） | `config.json` 已加三个批量字段；`README.md` 同步了校验 / 批量 / 退出码；`docs/SKILL.md` 同步了批量配置、强校验规则、退出码与逐镜汇总要求。 |
-| 自动化测试 | ✅ 已落地（步骤 9，离线部分） | 已建 `tests/`：`test_comfy_client.py` / `test_comfy_batch.py` / `test_batch_integration.py` / `test_project.py` / `test_pipeline.py` / `test_entrypoints.py` / `test_media_utils.py` 共 55 项离线测试通过；`tests/fixtures/project.sample.json` 与 `comic.sample.json` 提供兼容基线；真实环境验证清单已列入本计划（待在有 GPU / ComfyUI 的机器上执行）。 |
+| 自动化测试 | ✅ 已落地（步骤 9，离线部分） | 已建 `tests/`：`test_comfy_client.py` / `test_comfy_batch.py` / `test_batch_integration.py` / `test_project.py` / `test_pipeline.py` / `test_entrypoints.py` / `test_media_utils.py` / `test_mv_song.py` 共 68 项离线测试通过；`tests/fixtures/project.sample.json` 与 `comic.sample.json` 提供兼容基线；真实环境验证清单已列入本计划（待在有 GPU / ComfyUI 的机器上执行）。 |
 
 ## 本轮进展（2026-12-09）
 
@@ -29,11 +29,11 @@
   - `_read_response` 把 HTTP 错误、`URLError`、读超时 / 连接重置 / `HTTPException` 分别归类；4xx 与无效 JSON 为永久错误，429 / 5xx / 网络与读取中断为瞬时错误。
   - `_get_json` 只对瞬时错误退避重试；`wait_for_completion` 只重试瞬时错误，永久错误立即抛出，整体超时抛独立的 `ComfyDeadlineError`。
   - 轮询单次读取超时改用 `max(0.001, min(15, remaining))`，不再超出 deadline。
-- **步骤 5 要点**：`validate_project()` 在两个入口加载 JSON 后立即调用；MV 铁律仅在 `music.lyrics` 含真实歌词行时生效（漫剧 `[inst]` 跳过时长总和 / 台词行数检查），避免误伤旧漫剧工程；`run_pipeline` 用共享 `state` 传递 `audio` / `durations`，两入口拆为 6 个命名阶段并配置 `logging.INFO`。
+- **步骤 5 要点**：`validate_project()` 在两个入口加载 JSON 后立即调用；MV 铁律仅在 `music.lyrics` 含真实歌词行时生效（漫剧 `[Instrumental]` 跳过时长总和 / 台词行数检查），避免误伤旧漫剧工程；`run_pipeline` 用共享 `state` 传递 `audio` / `durations`，两入口拆为 6 个命名阶段并配置 `logging.INFO`。
 - **步骤 6–8 要点**：入口内 7 次 ffmpeg 直调全部改为 `run_ffmpeg()`；合成缺素材由静默跳过改为抛错；`temporary_work_dir()` 改为每次创建唯一 `_run_*` 子目录，只清理本次运行内容；`render_keyframes` / `render_h3_videos` 按镜返回 `success`/`failed`/`skipped`，配音记录 `success`/`fallback`/`failed`；`run_pipeline` 记录阶段状态并打印汇总，有失败时入口 `sys.exit(1)`，启动器透传 `$LASTEXITCODE`。
 - **步骤 1–4 要点**：新增 `queue_prompts()` / `wait_for_all()` / `batched()` / `set_output_prefix()`；首帧与视频先准备全部待渲染工作流（视频先完成所有首帧上传），再按配置分批提交、统一等待，按 `prompt_id → 镜号 → 目标文件` 拷贝输出；本地 Qwen3-TTS 按镜批量合成，失败按镜回退 Edge-TTS；`config.json` 增加三个批量字段。
 - **步骤 9–10 要点**：新增 MV / 漫剧两个 sample `project.json` 夹具并纳入校验测试；`docs/SKILL.md` 同步批量配置、强校验规则、退出码与逐镜汇总；本计划新增"真实环境验证清单"（10 项需在有 GPU / ComfyUI 的机器上执行）。
-- **验证**：`python -m unittest discover -s tests -q` → 55 项通过（请求 12 + 批量 API 10 + 批量接入 5 + 校验 12 + Pipeline 8 + 入口冒烟 5 + FFmpeg 3）；`python -m compileall -q core run_mv.py run_comic.py tests` → 通过；两个 `.ps1` 经 PowerShell Parser 检查无语法错误。
+- **验证**：`python -m unittest discover -s tests -q` → 68 项通过（请求 12 + 批量 API 10 + 批量接入 5 + 校验 12 + Pipeline 8 + 入口冒烟 5 + FFmpeg 3 + ACE-Step 13）；`python -m compileall -q core run_mv.py run_comic.py tests` → 通过；两个 `.ps1` 经 PowerShell Parser 检查无语法错误。
 - **下一步**：按本计划"真实环境验证清单"在秋叶整合包上实跑；P2-2 / P2-3 暂不阻塞。
 
 ## 实施顺序
@@ -121,7 +121,7 @@
 ### 9. 测试与验证（✅ 离线部分已完成 2026-12-09）
 
 - 使用标准库 `unittest`（零第三方依赖）建立 `tests/` 目录；不要求测试环境安装 ComfyUI 或 GPU。
-- 使用 mock HTTP（临时 `http.server` 或 mock `urlopen`）测试：批量提交、按 key 映射、合并轮询、超时、单任务失败隔离、唯一 `filename_prefix`。已有 `tests/test_comfy_client.py`（12 项）覆盖请求分类 / 重试 / 读超时不中断 / deadline 类型区分，`tests/test_comfy_batch.py`（10 项）覆盖批量提交 / key 映射 / 合并轮询 / 失败隔离 / 批量上限，`tests/test_project.py`（10 项）、`tests/test_pipeline.py`（8 项）、`tests/test_entrypoints.py`（5 项）、`tests/test_media_utils.py`（3 项）、`tests/test_batch_integration.py`（5 项）覆盖校验 / 阶段编排 / 临时目录 / 入口冒烟 / FFmpeg 封装 / 批量渲染接入，共 55 项通过；`tests/fixtures/project.sample.json` / `comic.sample.json` 为兼容基线。
+- 使用 mock HTTP（临时 `http.server` 或 mock `urlopen`）测试：批量提交、按 key 映射、合并轮询、超时、单任务失败隔离、唯一 `filename_prefix`。已有 `tests/test_comfy_client.py`（12 项）覆盖请求分类 / 重试 / 读超时不中断 / deadline 类型区分，`tests/test_comfy_batch.py`（10 项）覆盖批量提交 / key 映射 / 合并轮询 / 失败隔离 / 批量上限，`tests/test_project.py`（10 项）、`tests/test_pipeline.py`（8 项）、`tests/test_entrypoints.py`（5 项）、`tests/test_media_utils.py`（3 项）、`tests/test_batch_integration.py`（5 项）、`tests/test_mv_song.py`（13 项）覆盖校验 / 阶段编排 / 临时目录 / 入口冒烟 / FFmpeg 封装 / 批量渲染接入 / ACE-Step 参数，共 68 项通过；`tests/fixtures/project.sample.json` / `comic.sample.json` 为兼容基线。
 - **重试语义回归（补充）**：瞬时错误（429 / 5xx / 连接失败 / 读超时 / 连接重置）会重试；永久错误（4xx、无效 JSON）立即抛出且不再退避到 deadline；单次读超时不中断 1200s 等待；读超时与整体 deadline 超时可按类型或消息区分。
 - 测试 `project.json` 合法 / 非法输入、重复镜号、时长总和不等于 `music.duration`、缺失 `h3_motion_prompt`、旧版 JSON 兼容。
 - 新增最小合法工程夹具 `tests/fixtures/project.sample.json`，作为"向后兼容"的可验证基线（当前 `projects/` 目录不存在，无法真实验证兼容性）。
@@ -144,19 +144,32 @@
 **已完成（生成侧 + 后处理侧）**
 
 - `run_mv.py` 的 `_estimate_song_duration` 补下界：预算 = 歌词字数 / 2.7 + `music.intro_target`（默认 8s）+ `music.outro_target`（默认 7s），请求时长低于预算时自动上调（原先只防上界不防下界）。
-- 结构标记改为官方写法：注入空 `[Intro]` / 空 `[Outro]`，不再注入 `(instrumental intro)` 与 `[end]`（`[end]` 不在官方标记清单内，括号文本有被当歌词唱出的风险）。
+- 结构标记改为官方写法：注入空 `[Intro]` / 空 `[Outro]`，不再注入 `(instrumental intro)` 与 `[end]`；官方明确歌词里的 `(...)` 会被当作**背景和声**，所以括号说明行会被"唱"出来，脚本还会主动剔除用户写成的独立器乐说明行。
 - `_sanitize_music_tags` 在 `bpm` / `keyscale` 参数已设置时剔除 tags 中的 BPM / 调性描述（官方要求元数据走参数、不写进 Caption），关键词超过 12 个时提示稀释风险。
 - 后处理已有 `_trim_audio_by_asr`（裁掉过长的前奏与尾奏）与 `step1c_qc_song`（尾部静音 > 3s 重生成），覆盖"太长"一侧。
 - 已同步 `docs/SKILL.md`：歌词改为空 `[Intro]` / `[Outro]`、不再写 `(instrumental intro)` / `[end]`，并补充 `intro_target` / `outro_target` 生成预算字段（与 ASR 修剪阈值的区别）；`tests/fixtures/project.sample.json` 与 `tests/test_project.py` 同步改用新写法；`docs/REAL_ENV_VERIFICATION.md` 新增第 11 项实机验证。
+- 纯器乐标记统一为官方写法 `[Instrumental]`（`[inst]` 不在官方清单内；旧工程仍可运行，校验按"无歌词行"处理）。
+
+**官方实践联网核对（2026-12-09）**
+
+> 来源：[ACE-Step 1.5 README](https://github.com/ACE-Step/ACE-Step-1.5)、[官方中文教程](https://github.com/ACE-Step/ACE-Step-1.5/blob/main/docs/zh/Tutorial.md)、[官方推理 API 文档](https://github.com/ACE-Step/ACE-Step-1.5/blob/main/docs/zh/INFERENCE.md)、[官方 ComfyUI 节点](https://github.com/ACE-Music/ACE-Step-ComfyUI)。
+
+- **已确认正确**：BPM / 调性不写 Caption 而走元数据参数；空 `[Intro]` / `[Outro]`；括号=背景和声；`duration` 是引导而非精确指令；`[end]` 不在官方标记清单内。
+- **新发现需留意**：
+  - 官方对**带歌词歌曲推荐 `duration=-1` 自动检测**；本项目为了音画对轴强制预算时长，属于有意偏离，需实机对比后确认。
+  - `workflows/acestep_api.json` 节点 94 硬编码 `bpm=128`、`keyscale="G major"`、`duration=185.2`；`project.json` 未指定时这些值不会被覆盖，等于禁用 LM 自动推断。若要"自动"需在模板里留空 / 传 None。
+  - 歌词写作补充：每行 **6–10 个音节**、同位置行长度接近；可用 `[Chorus - anthemic]` 这类组合标记，但不要堆叠过多，否则标记本身可能被唱出。
+  - 官方批量 8 + 自动打分用于"同一首歌多变体抽卡"；本项目的批量是"不同镜头并行提交"，两者不要混写。
 
 **待办：Repaint 局部重绘（"太短"一侧后处理救不了）**
 
-- **前置**：确认秋叶 ComfyUI 的 ACE-Step 节点是否提供 Repaint（`task_type=repaint` + `src_audio` + `repainting_start` / `repainting_end`）。若不可用，本项作废，退回"调整预算 / 删歌词行 / 整首重生成"。
+- **前置（已联网修正）**：当前工作流用的是 comfy-core 原生节点 `TextEncodeAceStepAudio1.5`，本地 JSON 里没有 `task_type` / `src_audio` / `repainting_start` / `repainting_end`，不能直接套 Repaint。官方 Repaint 在另一套自定义节点 `ACE-Step-ComfyUI` 中（`is_repaint` 开关 + `repaint_start` / `repaint_end` + `src_audio`），并且依赖 **cloud API key 或本地 server（127.0.0.1:8002）**。先确认整合包是否安装该节点、能否启动本地 server；若不可用，本项作废，退回"调整预算 / 删歌词行 / 整首重生成"。
 - 补前奏：对已生成且主体满意的歌曲，划开头区间重绘延长；续尾：划尾部区间续写并收束。歌词已唱完但仍在循环的尾奏同样用尾部区间重绘收束。
-- 社区 SOP 参数（来源 newvfx，**未在本机验证**）：区间严格 3–90 秒，前后保留 ≥2 秒完整上下文；纯修复 / 续写 `audio_cover_strength` 取 0.8–1.0（改词 / 改结构才用 0.5–0.7）；衔接不自然时优先把 `repainting_start` / `repainting_end` 移动 0.5–1 秒，而不是硬拉参数；同一区间连续重绘不超过 3 次。
-- 接入方式：在 `core/workflow_runner.py` 增加 Repaint 分支，复用现有 `queue_prompt` / `wait_for_completion` 与唯一 `filename_prefix`；由 `run_mv.py` 在检测到"首句入点接近 0"或"末句结束点贴近音频结尾"时触发，产物写入独立文件（如 `song_repaint_*.flac`），不覆盖原曲。
+- 区间参数（官方确认）：3–90 秒；精确区间需 `chunk_mask_mode="explicit"`，否则自动分块可能偏移；`repainting_end=-1` 表示到文件末尾。`audio_cover_strength` 越高越贴近源音频（1.0 强保持、0.5 平衡、0.2 宽松风格迁移）。
+- 社区 SOP 补充（来源 newvfx，**未在本机验证、非官方**）：前后保留 ≥2 秒完整上下文；纯修复 / 续写取 0.8–1.0；衔接不自然时优先把区间移动 0.5–1 秒而不是硬拉参数；同一区间连续重绘不超过 3 次。
+- 接入方式（修订）：不能只在 `core/workflow_runner.py` 的现有原生节点上加分支。需先确认自定义节点与本地 server 可用，再按其工作流（`Text2music Gen Params` → `Text2music Server` → `Save Audio`）构造 Repaint 任务，复用唯一 `filename_prefix` 与结果映射；由 `run_mv.py` 在检测到"首句入点接近 0"或"末句结束点贴近音频结尾"时触发，产物写入独立文件（如 `song_repaint_*.flac`），不覆盖原曲。
 
-**验证（待实跑）**：同一首歌对比改前 / 改后的首句入点、尾部静音时长与是否仍有硬切；Repaint 需额外确认区间边界无节奏 / 和声断层。
+**验证（待实跑）**：固定 `seed` 后同一首歌对比改前 / 改后的首句入点、尾部静音时长与是否仍有硬切；确认旧 `(instrumental intro)` 写法与空 `[Intro]` 写法的实际听感差异；Repaint 需额外确认区间边界无节奏 / 和声断层。
 
 ## 代码审查发现（2026-12-09）
 
@@ -211,6 +224,6 @@
 - 单个任务失败不会误报为其他镜头成功，也不会触发重复入队；逐镜失败汇总与非零退出码对 PowerShell 启动器可见。
 - 两个入口中零直接 `subprocess.run(ffmpeg)` 调用，FFmpeg 缺失时错误可读。
 - 合成临时文件在成功时清理、失败时按策略保留；`docs/SKILL.md` 的"永不清理"清单有测试保障。
-- 有离线 `unittest` 自动化测试覆盖关键逻辑（55 项通过）；无 GPU / ComfyUI 的验证限制以本计划"真实环境验证清单"明确记录，待实跑确认。
+- 有离线 `unittest` 自动化测试覆盖关键逻辑（68 项通过）；无 GPU / ComfyUI 的验证限制以本计划"真实环境验证清单"明确记录，待实跑确认。
 - 旧项目 JSON 的向后兼容性有 sample 夹具验证。
 - 请求错误分类可判定：瞬时错误（429 / 5xx / 连接失败 / 读超时 / 连接重置）会重试，永久错误立即失败且不拖到 1200s；单次读超时不中断长等待；读超时与整体 deadline 超时可区分。

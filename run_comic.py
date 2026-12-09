@@ -65,7 +65,7 @@ def step1_generate_bgm(music_cfg: dict, out_dir: Path):
   ok = run_acestep(
       ACESTEP_WF_PATH,
       tags,
-      "[inst]",
+      "[Instrumental]",
       float(music_cfg.get("duration", 150)),
       out_dir / "bgm.flac",
       bpm=int(music_cfg.get("bpm") or 0),

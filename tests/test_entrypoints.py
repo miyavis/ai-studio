@@ -21,7 +21,7 @@ def _mv_project():
 
 def _comic_project():
     return {
-        "music": {"duration": 120, "lyrics": "[inst]"},
+        "music": {"duration": 120, "lyrics": "[Instrumental]"},
         "shots": [
             {"shot_id": 1, "duration": 5.0, "h3_motion_prompt": "pan"},
             {"shot_id": 2, "duration": 5.0, "h3_motion_prompt": "zoom", "narration": "台词"},

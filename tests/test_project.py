@@ -33,7 +33,7 @@ def _mv(durations=(7.5, 4.0), narrations=("", "歌词一句")):
 def _comic():
     return {
         "title": "测试漫剧 · 第1集",
-        "music": {"duration": 120, "lyrics": "[inst]"},
+        "music": {"duration": 120, "lyrics": "[Instrumental]"},
         "shots": [_shot(1, 5), _shot(2, 5)],
     }
 

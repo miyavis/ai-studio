@@ -34,12 +34,23 @@ _VOCAL_CONFLICT_RE = re.compile(
 _BPM_TAG_RE = re.compile(r",?\s*\b\d{2,3}\s*bpm\b", re.IGNORECASE)
 _KEY_TAG_RE = re.compile(r",?\s*\b[A-G][#b]?\s*(?:major|minor)\b", re.IGNORECASE)
 TAG_KEYWORD_LIMIT = 12
+# Official ACE-Step treats parentheses in lyrics as backing vocals, not as
+# instrumental instructions. Drop standalone instruction lines supplied by users.
+_PARENTHETICAL_INSTRUCTION_RE = re.compile(
+    r"^\s*\((instrumental[^)]*|inst|no vocals[^)]*)\)\s*$", re.IGNORECASE
+)
 
 def _strip_tag(tags: str, pattern: re.Pattern, reason: str) -> str:
   purged = pattern.sub("", tags).strip(", ")
   if purged != tags:
     print(f"  [参数净化] {reason}")
   return purged
+
+def _clean_lyrics(lyrics: str) -> str:
+  """Remove standalone parenthetical instrumental instructions from user lyrics."""
+  lines = [line for line in lyrics.splitlines() if not _PARENTHETICAL_INSTRUCTION_RE.match(line)]
+  return "\n".join(lines)
+
 
 def _sanitize_music_tags(tags: str, has_lyrics: bool, bpm: int = 0, keyscale: str = "") -> str:
   clean = tags.strip()
@@ -100,9 +111,9 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
     return True
 
   print("\n================ [阶段 1/4] 一次性原生编曲生成完整歌曲 ================")
-  norm_lyrics = lyrics.strip()
+  norm_lyrics = _clean_lyrics(lyrics.strip())
   if norm_lyrics:
-    # 空结构标记即器乐段；括号文本有被模型当歌词唱出来的风险，故不再注入 (instrumental intro)。
+    # 空结构标记即器乐段；官方把歌词里的括号当背景和声，故不注入且会剔除独立的器乐说明行。
     if "[intro]" not in norm_lyrics.lower():
       norm_lyrics = "[Intro]\n\n" + norm_lyrics
     if "[outro]" not in norm_lyrics.lower():

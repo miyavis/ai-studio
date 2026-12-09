@@ -30,7 +30,7 @@
      comic/<漫剧名>/<第1集>/project.json
    ```
 
-   字段规范、创作铁律与示例见 `docs/SKILL.md`。脚本会在渲染前校验工程结构：`shot_id` 正整数且唯一、每个镜头 `h3_motion_prompt` 非空、`music.duration` 与镜头 `duration` 为有限正数；对含真实歌词的 MV 还会校验带词镜头数等于歌词行数、镜头时长总和等于 `music.duration`（漫剧 `lyrics: "[inst]"` 跳过后两项）。
+   字段规范、创作铁律与示例见 `docs/SKILL.md`。脚本会在渲染前校验工程结构：`shot_id` 正整数且唯一、每个镜头 `h3_motion_prompt` 非空、`music.duration` 与镜头 `duration` 为有限正数；对含真实歌词的 MV 还会校验带词镜头数等于歌词行数、镜头时长总和等于 `music.duration`（漫剧 `lyrics: "[Instrumental]"` 跳过后两项）。
 
 2. 双击对应启动器（`.bat` 自动设置 UTF-8 并调用 `.ps1`）：
 
