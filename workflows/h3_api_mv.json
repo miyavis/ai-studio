@@ -105,7 +105,7 @@
       "final_step_size_scale": 0.6
     },
     "_meta": {
-      "title": "pi-Flow 2步 sigma"
+      "title": "pi-Flow 2步 sigma（pi-H3 1.0 参数；升级 1.5 适配器需改 max_raw_t=1.0 / final_step_size_scale=0.5）"
     }
   },
   "10": {
@@ -222,17 +222,17 @@
   "15": {
     "class_type": "MiniMaxH3DirectorRefine",
     "inputs": {
-      "mode": "refine",
+      "mode": "latent_upscale",
       "upscale_method": "h3_latent",
       "latent_upscale_model": "minimax_h3_latent_upscaler_3d_bf16.safetensors",
-      "sampler": "euler",
+      "sampler": "res_multistep",
       "passes": 1,
       "sigmas": [
         "16",
         0
       ],
       "seed_mode": "inherit",
-      "skip_fl2v": false,
+      "skip_fl2v": true,
       "confirm_first_pass": false,
       "enable_tiling": false,
       "enable_latent_chunking": false

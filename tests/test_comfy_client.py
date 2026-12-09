@@ -106,6 +106,20 @@ class GetJsonTests(unittest.TestCase):
         self.assertEqual(sleep.call_count, 2)
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [1.0, 2.0])
 
+    def test_retries_stop_at_deadline(self):
+        clock = {"t": 0.0}
+
+        def fake_monotonic():
+            clock["t"] += 1.0
+            return clock["t"]
+
+        with patch.object(cc.urllib.request, "urlopen", side_effect=TimeoutError("read timed out")), \
+             patch.object(cc.time, "monotonic", side_effect=fake_monotonic), \
+             patch.object(cc.time, "sleep") as sleep:
+            with self.assertRaises(cc.ComfyDeadlineError):
+                cc._get_json("http://comfy/history/x", 15, "查询", deadline=3.0)
+        self.assertEqual(sum(c.args[0] for c in sleep.call_args_list), 1.0)
+
 
 class WaitForCompletionTests(unittest.TestCase):
     def test_read_timeout_does_not_abort_long_wait(self):
@@ -134,7 +148,7 @@ class WaitForCompletionTests(unittest.TestCase):
     def test_poll_timeout_is_bounded_by_remaining_time(self):
         captured = {}
 
-        def fake_get_json(url, timeout, operation, retries=cc.GET_RETRIES):
+        def fake_get_json(url, timeout, operation, retries=cc.GET_RETRIES, deadline=None):
             captured["timeout"] = timeout
             raise cc.ComfyRequestError("stop", transient=False)
 
@@ -144,6 +158,21 @@ class WaitForCompletionTests(unittest.TestCase):
                 cc.wait_for_completion("prompt-1", timeout_sec=0.5)
         self.assertLessEqual(captured["timeout"], 0.5)
         self.assertGreater(captured["timeout"], 0)
+
+    def test_retries_never_outlive_overall_deadline(self):
+        clock = {"t": 0.0}
+
+        def fake_monotonic():
+            clock["t"] += 0.5
+            return clock["t"]
+
+        with patch.object(cc.urllib.request, "urlopen", side_effect=TimeoutError("read timed out")), \
+             patch.object(cc.time, "monotonic", side_effect=fake_monotonic), \
+             patch.object(cc.time, "sleep"):
+            with self.assertRaises(cc.ComfyDeadlineError) as ctx:
+                cc.wait_for_completion("prompt-1", timeout_sec=2)
+        self.assertNotIsInstance(ctx.exception, cc.ComfyRequestError)
+        self.assertLessEqual(clock["t"], 4.0)
 
     def test_node_error_is_permanent(self):
         payload = {"prompt-1": {"status": {"status_str": "error", "messages": ["boom"]}}}

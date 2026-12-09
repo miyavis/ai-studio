@@ -3,6 +3,7 @@ import random
 import shutil
 from pathlib import Path
 from .comfy_client import (
+    BASE_DIR,
     COMFY_OUTPUT_DIR,
     FPS,
     REFINE_CFG,
@@ -16,6 +17,8 @@ from .comfy_client import (
     wait_for_all,
     wait_for_completion,
 )
+from .h3_grid import H3_MAX_FRAMES, h3_frames_for_duration
+from .h3_prompt import DEFAULT_MUSIC, DEFAULT_SOUNDSCAPE, build_i2va_prompt, max_time_marker
 
 
 def run_acestep(
@@ -115,6 +118,17 @@ def render_keyframes(
   anchor = project.get("character_anchor", "")
   proj_style = project.get("style_suffix", "")
   proj_neg = project.get("negative_prompt", "")
+  ref_uploaded = None
+  ref_image = str(project.get("character_ref_image", "") or "").strip()
+  if ref_image:
+    ref_path = Path(ref_image)
+    if not ref_path.is_absolute():
+      ref_path = BASE_DIR / ref_image
+    if ref_path.is_file():
+      ref_uploaded = upload_image(ref_path)
+      print(f"  已上传角色参考图：{ref_path.name}")
+    else:
+      print(f"  [提示] character_ref_image 不存在：{ref_path}，本次仍按纯文本锚点生成。")
   status, tasks = {}, []
 
   for shot in shots:
@@ -151,6 +165,20 @@ def render_keyframes(
         t2i_prompt = f"{anchor}, {body}" if use_anchor else body
 
       wf = json.loads(json.dumps(base_wf))
+      if ref_uploaded:
+        ref_node = str(max(int(k) for k in wf if str(k).isdigit()) + 1)
+        wf[ref_node] = {
+            "class_type": "LoadImage",
+            "inputs": {"image": ref_uploaded},
+            "_meta": {"title": "角色参考图"},
+        }
+        for node in wf.values():
+          if node.get("class_type") == "TextEncodeQwenImage21":
+            node.setdefault("inputs", {})["images"] = {"image_1": [ref_node, 0]}
+        t2i_prompt = (
+            "Picture 1 shows the character reference; keep the face, hair and outfit consistent. "
+            + t2i_prompt
+        )
       for node in wf.values():
         ctype = node.get("class_type", "")
         inputs = node.get("inputs", {})
@@ -197,6 +225,7 @@ def render_h3_videos(
     out_dir: Path,
     durations: list = None,
     label: str = "视频",
+    project: dict = None,
 ):
   """Prepare all pending video workflows (uploads first), batch submit, map by key."""
   base_wf = load_json_tolerant(wf_path)
@@ -217,13 +246,31 @@ def render_h3_videos(
     try:
       climax = shot.get("is_climax", False)
       refine_enabled = bool(REFINE_CFG.get("enabled", True)) and climax
-      prompt = shot["h3_motion_prompt"]
+      raw_prompt = shot["h3_motion_prompt"]
+      proj = project or {}
+      prompt = build_i2va_prompt(
+          raw_prompt,
+          soundscape=proj.get("h3_soundscape") or DEFAULT_SOUNDSCAPE,
+          music=proj.get("h3_music") or DEFAULT_MUSIC,
+      )
+      marker_end = max_time_marker(raw_prompt)
+      if marker_end > dur + 1e-3:
+        print(
+            f"  [提示] 第 {sid:03d} 镜提示词时间点到 {marker_end:.2f}s，"
+            f"超过该镜时长 {dur:.2f}s，尾部动作会被截断。"
+        )
       img_file = keyframes_dir / f"{sid:03d}.png"
       uploaded_img_name = upload_image(img_file) if img_file.exists() else None
 
       wf = json.loads(json.dumps(base_wf))
       seed = random.randint(1, 2**32 - 1)
-      target_frames = max(24, int(round(dur * FPS / 4.0)) * 4)
+      requested_frames = int(round(dur * FPS))
+      target_frames = h3_frames_for_duration(dur, FPS)
+      if requested_frames > H3_MAX_FRAMES:
+        print(
+            f"  [提示] 第 {sid:03d} 镜请求 {dur:.2f}s（{requested_frames} 帧），"
+            f"超过 H3 训练上限 15s / {H3_MAX_FRAMES} 帧，已按上限渲染；请拆镜或缩短旁白。"
+        )
 
       refine_ids = [
           k for k, v in wf.items() if v.get("class_type") == "MiniMaxH3DirectorRefine"
@@ -282,7 +329,10 @@ def render_h3_videos(
           if "duration_sec" in inputs:
             inputs["duration_sec"] = round(target_frames / FPS, 3)
 
-      tag = f"{dur:.2f}s | 高潮二采精修" if refine_enabled else f"{dur:.2f}s | 2步极速直出"
+      tag = (
+          f"{dur:.2f}s | 渲染 {target_frames} 帧"
+          + (" | 高潮二采精修" if refine_enabled else " | 2步极速直出")
+      )
       print(f"  已准备第 {sid:03d} 镜{label}工作流 [{tag}]")
       set_output_prefix(wf, f"video/{sid:03d}_")
       tasks.append((sid, wf, dst))

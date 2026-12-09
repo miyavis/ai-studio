@@ -28,5 +28,34 @@ class RunFfmpegTests(unittest.TestCase):
         self.assertEqual(len(ctx.exception.stderr), 2000)
 
 
+class ConcatSegmentTests(unittest.TestCase):
+    def _run(self, native_seconds, frames):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            (out_dir / "shot_001.mp4").write_bytes(b"x")
+            calls = []
+            with patch.object(mu, "ffmpeg_bin", return_value="ffmpeg"), \
+                 patch.object(mu, "media_dur", return_value=native_seconds), \
+                 patch.object(mu, "run_ffmpeg", side_effect=lambda args, **kw: calls.append(args)):
+                mu.concat_video_segments([{"shot_id": 1}], [frames], out_dir, out_dir, "864:480")
+        return calls[0]
+
+    def test_longer_source_is_truncated_not_retimed(self):
+        args = self._run(107 / 24, 96)
+        joined = " ".join(args)
+        self.assertNotIn("setpts", joined)
+        self.assertIn("-frames:v", args)
+        self.assertEqual(args[args.index("-frames:v") + 1], "96")
+
+    def test_shorter_source_is_padded_by_freezing_last_frame(self):
+        args = self._run(2.0, 96)
+        joined = " ".join(args)
+        self.assertNotIn("setpts", joined)
+        self.assertIn("tpad=stop_mode=clone", joined)
+
+
 if __name__ == "__main__":
     unittest.main()

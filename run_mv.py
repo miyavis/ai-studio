@@ -20,6 +20,7 @@ from core.media_utils import (
     srt_time,
     tail_silence,
 )
+from core.music_tags import sanitize_music_tags as _sanitize_music_tags
 from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep
 
 ACESTEP_WF_PATH = BASE_DIR / "workflows" / "acestep_api.json"
@@ -27,52 +28,23 @@ T2I_WF_PATH = BASE_DIR / "workflows" / "t2i_mv_api.json"
 H3_WF_PATH = BASE_DIR / "workflows" / "h3_api_mv.json"
 MV_ROOT = BASE_DIR / "projects" / "mv"
 
-_VOCAL_CONFLICT_RE = re.compile(
-    r",?\s*\b(no vocals|instrumental only|instrumental|solo piano intro)\b",
-    re.IGNORECASE,
-)
-_BPM_TAG_RE = re.compile(r",?\s*\b\d{2,3}\s*bpm\b", re.IGNORECASE)
-_KEY_TAG_RE = re.compile(r",?\s*\b[A-G][#b]?\s*(?:major|minor)\b", re.IGNORECASE)
-TAG_KEYWORD_LIMIT = 12
-# Official ACE-Step treats parentheses in lyrics as backing vocals, not as
-# instrumental instructions. Drop standalone instruction lines supplied by users.
+# 官方把歌词里的括号（半角与中文全角）当背景和声，不是器乐说明；用户写成的独立说明行需剔除。
 _PARENTHETICAL_INSTRUCTION_RE = re.compile(
-    r"^\s*\((instrumental[^)]*|inst|no vocals[^)]*)\)\s*$", re.IGNORECASE
+    r"^\s*[(（](instrumental[^)）]*|inst|no vocals[^)）]*)[)）]\s*$", re.IGNORECASE
 )
-
-def _strip_tag(tags: str, pattern: re.Pattern, reason: str) -> str:
-  purged = pattern.sub("", tags).strip(", ")
-  if purged != tags:
-    print(f"  [参数净化] {reason}")
-  return purged
 
 def _clean_lyrics(lyrics: str) -> str:
-  """Remove standalone parenthetical instrumental instructions from user lyrics."""
+  """剔除用户写成的独立器乐说明行，避免被 ACE-Step 当背景和声唱出。"""
   lines = [line for line in lyrics.splitlines() if not _PARENTHETICAL_INSTRUCTION_RE.match(line)]
   return "\n".join(lines)
 
-
-def _sanitize_music_tags(tags: str, has_lyrics: bool, bpm: int = 0, keyscale: str = "") -> str:
-  clean = tags.strip()
-  if has_lyrics and clean:
-    clean = _strip_tag(
-        clean, _VOCAL_CONFLICT_RE, "已自动剔除与人声演唱冲突的 no vocals / instrumental 标签"
-    )
-  if clean and bpm:
-    clean = _strip_tag(clean, _BPM_TAG_RE, "速度已由 bpm 参数控制，已剔除 tags 中的 BPM 描述")
-  if clean and keyscale:
-    clean = _strip_tag(clean, _KEY_TAG_RE, "调性已由 keyscale 参数控制，已剔除 tags 中的调性描述")
-  count = len([t for t in clean.split(",") if t.strip()])
-  if count > TAG_KEYWORD_LIMIT:
-    print(f"  [提示] tags 共 {count} 项，超出官方建议的 5–12 个关键词，风格可能被稀释")
-  return clean
 
 def _estimate_song_duration(
     lyrics: str, req_duration: float, intro_target: float, outro_target: float
 ) -> float:
   clean_lines = [
       l.strip() for l in lyrics.splitlines()
-      if l.strip() and not l.strip().startswith("[") and not l.strip().startswith("(")
+      if l.strip() and not l.strip().startswith(("[", "(", "（"))
   ]
   zh_chars = len(re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", "".join(clean_lines)))
   if zh_chars < 30:
@@ -118,6 +90,11 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
       norm_lyrics = "[Intro]\n\n" + norm_lyrics
     if "[outro]" not in norm_lyrics.lower():
       norm_lyrics += "\n\n[Outro]"
+  elif lyrics.strip():
+    print(
+        "  [警告] 歌词剔除器乐说明行后为空，ACE-Step 将生成纯器乐；"
+        "MV 的歌词对轴与歌词行数校验不再适用，请确认是否为预期。"
+    )
 
   tail = music_cfg.get("tags_extra", "clean ending, tight arrangement")
   full_tags = f"{tags}, {tail}" if tail else tags
@@ -458,7 +435,7 @@ def main():
     def videos(validated, state):
       result = render_h3_videos(
           H3_WF_PATH, ordered_shots(validated), keyframes_dir, out_dir,
-          state["durations"], label="MV 视频",
+          state["durations"], label="MV 视频", project=validated,
       )
       state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
 

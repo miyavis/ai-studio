@@ -31,7 +31,7 @@ class WaitForAllTests(unittest.TestCase):
     def _fake_get_json(self, seq, urls):
         items = iter(seq)
 
-        def fake(url, timeout, operation, retries=cc.GET_RETRIES):
+        def fake(url, timeout, operation, retries=cc.GET_RETRIES, deadline=None):
             urls.append(url)
             item = next(items)
             if isinstance(item, Exception):
@@ -103,7 +103,7 @@ class WaitForAllTests(unittest.TestCase):
         submissions = {"a": {"prompt_id": "pa"}}
         urls = []
 
-        def fake(url, timeout, operation, retries=cc.GET_RETRIES):
+        def fake(url, timeout, operation, retries=cc.GET_RETRIES, deadline=None):
             urls.append(url)
             return {} if url.endswith("/history") else {"pa": _item("pa")}
 
@@ -113,6 +113,21 @@ class WaitForAllTests(unittest.TestCase):
             result = cc.wait_for_all(submissions)
         self.assertEqual(result["a"]["status"], "success")
         self.assertTrue(any(u.endswith("/history/pa") for u in urls))
+
+    def test_deadline_exceeded_mid_retry_marks_keys_failed(self):
+        submissions = {"a": {"prompt_id": "pa"}}
+        clock = {"t": 0.0}
+
+        def fake_monotonic():
+            clock["t"] += 1.0
+            return clock["t"]
+
+        with patch.object(cc.urllib.request, "urlopen", side_effect=TimeoutError("read timed out")), \
+             patch.object(cc.time, "monotonic", side_effect=fake_monotonic), \
+             patch.object(cc.time, "sleep"):
+            result = cc.wait_for_all(submissions, timeout_sec=2)
+        self.assertEqual(result["a"]["status"], "failed")
+        self.assertIn("超时", result["a"]["error"])
 
 
 class BatchSizeTests(unittest.TestCase):

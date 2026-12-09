@@ -174,13 +174,20 @@ def concat_video_segments(
       raise FileNotFoundError(f"缺少视频片段：{src}")
     frames = frames_all[i]
     native = media_dur(src) or (frames / FPS)
-    factor = (frames / FPS) / native
+    needed = frames / FPS
+    # H3 always renders at least the requested frames (the Director node rounds
+    # up to its 17k+5 grid), so retiming would speed the motion up. Cut the tail
+    # instead; only freeze-pad when the source really is shorter than the slot.
+    pre = ""
+    if native + 1e-3 < needed:
+      pre = f"tpad=stop_mode=clone:stop_duration={needed - native:.6f},"
+      print(f"  [提示] {src.name} 实际 {native:.2f}s 短于所需 {needed:.2f}s，已定格末帧补齐。")
     dst = tmp_dir / f"c{i:03d}.mp4"
     run_ffmpeg(
         [
             "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
             "-an", "-vf",
-            f"setpts=PTS*{factor:.8f},fps={FPS},scale={scale_wh},setsar=1,format=yuv420p",
+            f"{pre}fps={FPS},scale={scale_wh},setsar=1,format=yuv420p",
             "-frames:v", str(frames), "-c:v", "libx264", "-crf", "19",
             "-preset", "veryfast", "-r", str(FPS), str(dst),
         ],

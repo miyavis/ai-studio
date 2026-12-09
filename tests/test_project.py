@@ -103,6 +103,15 @@ class ValidateProjectTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_project({"shots": []}, "bad.json")
 
+    def test_h3_ambience_gain_must_be_finite_number(self):
+        project = _comic()
+        project["h3_ambience_gain_db"] = "loud"
+        with self.assertRaises(ValueError) as ctx:
+            validate_project(project, "comic.json")
+        self.assertIn("h3_ambience_gain_db", str(ctx.exception))
+        project["h3_ambience_gain_db"] = -18.5
+        self.assertIs(validate_project(project, "comic.json"), project)
+
 
 class SampleFixtureTests(unittest.TestCase):
     def test_mv_sample_is_valid_and_backward_compatible(self):

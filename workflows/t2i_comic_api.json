@@ -65,7 +65,7 @@
     "inputs": {
       "seed": 123456,
       "steps": 25,
-      "cfg": 4.0,
+      "cfg": 2.0,
       "sampler_name": "euler",
       "scheduler": "simple",
       "denoise": 1.0,

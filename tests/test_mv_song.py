@@ -1,4 +1,6 @@
 """Offline tests for MV song parameters: duration budget, structure markers, tag sanitising."""
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,6 +47,13 @@ class DurationBudgetTests(unittest.TestCase):
         round(LONG_CHARS / 2.7 + 22.0, 1),
     )
 
+  def test_fullwidth_instruction_line_is_not_counted(self):
+    base = run_mv._estimate_song_duration(LONG_LYRICS, 20.0, 8.0, 7.0)
+    with_note = run_mv._estimate_song_duration(
+        "（instrumental intro）\n" + LONG_LYRICS, 20.0, 8.0, 7.0
+    )
+    self.assertEqual(base, with_note)
+
 
 class StructureMarkerTests(unittest.TestCase):
   def test_injected_markers_are_official_and_empty(self):
@@ -66,6 +75,21 @@ class StructureMarkerTests(unittest.TestCase):
     self.assertNotIn("(instrumental intro)", lyrics)
     self.assertIn("[intro]", lyrics)
     self.assertIn("第1句歌词内容", lyrics)
+
+  def test_fullwidth_parenthetical_instruction_is_stripped(self):
+    authored = "[intro]\n（instrumental intro）\n\n[verse]\n" + LONG_LYRICS
+    _tags, lyrics, _duration = _generate({"lyrics": authored, "duration": 60.0})
+    self.assertNotIn("（instrumental intro）", lyrics)
+    self.assertIn("第1句歌词内容", lyrics)
+
+  def test_lyrics_that_become_empty_warn_about_instrumental(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      buf = io.StringIO()
+      with patch.object(run_mv, "run_acestep", return_value=True) as backend, \
+           contextlib.redirect_stdout(buf):
+        run_mv.step1_generate_song({"lyrics": "(instrumental intro)", "duration": 60.0}, Path(tmp))
+    self.assertEqual(backend.call_args.args[2], "")
+    self.assertIn("纯器乐", buf.getvalue())
 
 
 class TagSanitisingTests(unittest.TestCase):

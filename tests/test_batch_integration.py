@@ -73,6 +73,41 @@ class BatchedKeyframeTests(unittest.TestCase):
                              if n["class_type"] == "SaveImage")
             self.assertEqual(save_node["inputs"]["filename_prefix"], "keyframe/001_")
 
+    def test_character_reference_uses_official_picture_1_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keyframes, ref_image = root / "keyframes", root / "ref.png"
+            keyframes.mkdir()
+            ref_image.write_bytes(b"png")
+            captured = {}
+
+            def fake_queue(tasks):
+                captured["tasks"] = list(tasks)
+                return {1: {"prompt_id": "p1", "error": None}}
+
+            with patch.object(wr, "upload_image", return_value="ref.png") as upload, \
+                 patch.object(wr, "queue_prompts", side_effect=fake_queue), \
+                 patch.object(wr, "wait_for_all", return_value={1: {
+                     "status": "failed", "prompt_id": "p1", "error": "stub", "history": {},
+                 }}), \
+                 patch.object(wr, "free_vram"):
+                render_keyframes(
+                    WF_DIR / "t2i_mv_api.json",
+                    {
+                        "character_anchor": "", "style_suffix": "", "negative_prompt": "",
+                        "character_ref_image": str(ref_image),
+                    },
+                    [{"shot_id": 1, "keyframe_t2i_prompt": "a scene"}],
+                    keyframes, mode="mv",
+                )
+            upload.assert_called_once()
+            wf = captured["tasks"][0][1]
+            encoded = next(n for n in wf.values() if n["class_type"] == "TextEncodeQwenImage21")
+            images = encoded["inputs"]["images"]
+            self.assertIn("image_1", images)
+            self.assertEqual(wf[images["image_1"][0]]["class_type"], "LoadImage")
+            self.assertIn("Picture 1 shows the character reference", encoded["inputs"]["prompt"])
+
 
 class BatchedVideoTests(unittest.TestCase):
     def test_batched_videos_upload_first_and_map_to_shot_file(self):

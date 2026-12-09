@@ -89,4 +89,11 @@ def validate_project(project: Any, source: str = "project.json") -> dict:
               f"{source}: shots 时长总和 {shot_total:.2f}s 与 music.duration "
               f"{music_duration:.2f}s 不一致"
           )
+  if "h3_ambience_gain_db" in project:
+    try:
+      gain = float(project["h3_ambience_gain_db"])
+    except (TypeError, ValueError) as exc:
+      raise ValueError(f"{source}: h3_ambience_gain_db 必须是数字（dB）") from exc
+    if not math.isfinite(gain):
+      raise ValueError(f"{source}: h3_ambience_gain_db 必须是有限数字（dB）")
   return project

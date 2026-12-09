@@ -29,7 +29,11 @@ from core.media_utils import (
     run_ffmpeg,
     srt_time,
 )
+from core.music_tags import sanitize_music_tags
+from core.h3_grid import H3_MAX_FRAMES
 from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep
+
+H3_MAX_SECONDS = H3_MAX_FRAMES / FPS
 
 ACESTEP_WF_PATH = BASE_DIR / "workflows" / "acestep_api.json"
 TTS_QWEN3_WF_PATH = BASE_DIR / "workflows" / "tts_qwen3_api.json"
@@ -61,7 +65,12 @@ def step1_generate_bgm(music_cfg: dict, out_dir: Path):
     return True
   print("\n================ [阶段 1/5] 自动生成漫剧纯器乐配乐 ================")
   raw_tags = music_cfg.get("tags", "cinematic background score, dramatic atmosphere")
-  tags = f"{raw_tags}, instrumental only, no vocals, no singing"
+  tags = sanitize_music_tags(
+      f"{raw_tags}, instrumental only, no vocals, no singing",
+      has_lyrics=False,
+      bpm=int(music_cfg.get("bpm") or 0),
+      keyscale=music_cfg.get("keyscale", ""),
+  )
   ok = run_acestep(
       ACESTEP_WF_PATH,
       tags,
@@ -244,6 +253,11 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
 
     if audio_file and audio_file.exists():
       need = max(orig_dur, round(media_dur(audio_file) + 0.35, 2))
+      if need > H3_MAX_SECONDS:
+        print(
+            f"  [提示] 第 {sid:03d} 镜配音需 {need:.2f}s，超过 H3 训练上限 {H3_MAX_SECONDS:.0f}s，"
+            "视频将按上限渲染并定格补齐；请拆分旁白。"
+        )
       aligned.append(need)
     else:
       aligned.append(orig_dur)
@@ -267,6 +281,43 @@ def _write_comic_subtitles(shots: list, durations: list, out_dir: Path):
     t += dur
   (out_dir / "字幕台词.txt").write_text("\n".join(subtitles), encoding="utf-8")
   (out_dir / "字幕.srt").write_text("\n".join(srt_lines), encoding="utf-8")
+
+def _build_ambience_track(shots: list, frames_all: list, out_dir: Path, tmp: Path):
+  """Concatenate each shot's native H3 audio into one slot-aligned ambience track."""
+  lines, with_audio = [], 0
+  for i, s in enumerate(shots):
+    slot = frames_all[i] / FPS
+    src = out_dir / f"shot_{s['shot_id']:03d}.mp4"
+    dst = tmp / f"amb{i:03d}.wav"
+    ok = False
+    if src.is_file():
+      try:
+        run_ffmpeg([
+            "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn",
+            "-af", f"apad=whole_dur={slot:.6f}", "-t", f"{slot:.6f}",
+            "-ar", "48000", "-ac", "2", str(dst),
+        ], check=True)
+        ok = True
+        with_audio += 1
+      except Exception:
+        ok = False
+    if not ok:
+      run_ffmpeg([
+          "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+          "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{slot:.6f}", str(dst),
+      ], check=True)
+    lines.append(f"file '{dst.as_posix()}'")
+  if not with_audio:
+    return None
+  (tmp / "alist.txt").write_text("\n".join(lines), encoding="utf-8")
+  track = tmp / "full_ambience.wav"
+  run_ffmpeg([
+      "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+      "-i", str(tmp / "alist.txt"), "-c:a", "pcm_s16le", str(track),
+  ], check=True)
+  print(f"  -> 已混入 {with_audio}/{len(shots)} 镜的 H3 原生环境音")
+  return track
+
 
 def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
   bgms = sorted(out_dir.glob("bgm.*"))
@@ -304,6 +355,11 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
           "-i", str(tmp / "vlist.txt"), "-c:a", "pcm_s16le", str(full_voice),
       ], check=True)
 
+    ambience = None
+    if project.get("h3_ambience", True):
+      ambience = _build_ambience_track(shots, frames_all, out_dir, tmp)
+    amb_gain = float(project.get("h3_ambience_gain_db", -18))
+
     srt_path = out_dir / "字幕.srt"
     burn_sub = bool(project.get("burn_subtitles", True)) and srt_path.exists() and srt_path.stat().st_size > 10
     vf_args = []
@@ -313,18 +369,39 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
       vf_args = ["-vf", f"subtitles='{esc}':force_style='{style}'"]
 
     if full_voice and full_voice.exists():
-      cmd = [
-          "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
-          "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]), "-i", str(full_voice),
-          "-filter_complex", "[1:a]volume=-20dB[bgm];[2:a]volume=+2dB[vox];[bgm][vox]amix=inputs=2:duration=shortest:normalize=0[aout]",
-          "-map", "0:v:0", "-map", "[aout]",
-      ]
+      if ambience and ambience.exists():
+        cmd = [
+            "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+            "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]),
+            "-i", str(full_voice), "-i", str(ambience),
+            "-filter_complex",
+            f"[1:a]volume=-20dB[bgm];[2:a]volume=+2dB[vox];[3:a]volume={amb_gain:g}dB[amb];"
+            "[bgm][vox][amb]amix=inputs=3:duration=shortest:normalize=0[aout]",
+            "-map", "0:v:0", "-map", "[aout]",
+        ]
+      else:
+        cmd = [
+            "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+            "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]), "-i", str(full_voice),
+            "-filter_complex", "[1:a]volume=-20dB[bgm];[2:a]volume=+2dB[vox];[bgm][vox]amix=inputs=2:duration=shortest:normalize=0[aout]",
+            "-map", "0:v:0", "-map", "[aout]",
+        ]
     else:
-      cmd = [
-          "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
-          "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]),
-          "-map", "0:v:0", "-map", "1:a:0", "-af", "volume=-16dB",
-      ]
+      if ambience and ambience.exists():
+        cmd = [
+            "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+            "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]), "-i", str(ambience),
+            "-filter_complex",
+            f"[1:a]volume=-16dB[bgm];[2:a]volume={amb_gain:g}dB[amb];"
+            "[bgm][amb]amix=inputs=2:duration=shortest:normalize=0[aout]",
+            "-map", "0:v:0", "-map", "[aout]",
+        ]
+      else:
+        cmd = [
+            "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+            "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]),
+            "-map", "0:v:0", "-map", "1:a:0", "-af", "volume=-16dB",
+        ]
 
     cmd += (vf_args + ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p"]) if vf_args else ["-c:v", "copy"]
     cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{total_target:.3f}", str(dst)]
@@ -364,7 +441,7 @@ def main():
     def videos(validated, state):
       result = render_h3_videos(
           H3_WF_PATH, ordered_shots(validated), keyframes_dir, out_dir,
-          state["durations"], label="漫剧视频",
+          state["durations"], label="漫剧视频", project=validated,
       )
       state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
 

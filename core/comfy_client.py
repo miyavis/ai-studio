@@ -133,10 +133,26 @@ def _read_response(req: urllib.request.Request, timeout: int, operation: str) ->
     ) from e
 
 
-def _get_json(url: str, timeout: int, operation: str, retries: int = GET_RETRIES) -> dict:
-  """GET JSON with bounded retries for transient network/server failures."""
+def _get_json(
+    url: str,
+    timeout: int,
+    operation: str,
+    retries: int = GET_RETRIES,
+    deadline: Optional[float] = None,
+) -> dict:
+  """GET JSON with bounded retries for transient network/server failures.
+
+  `deadline` is an absolute ``time.monotonic()`` value: every read, backoff and
+  retry stays inside it, and running out raises `ComfyDeadlineError` so callers
+  can tell an overall wait timeout from a single transient read timeout.
+  """
   delay = 1.0
   for attempt in range(retries + 1):
+    if deadline is not None:
+      remaining = deadline - time.monotonic()
+      if remaining <= 0:
+        raise ComfyDeadlineError(f"{operation}：已超过整体等待时限，请检查显存或后台日志。")
+      timeout = max(0.001, min(timeout, remaining))
     req = urllib.request.Request(url, method="GET")
     try:
       raw = _read_response(req, timeout, operation)
@@ -147,7 +163,10 @@ def _get_json(url: str, timeout: int, operation: str, retries: int = GET_RETRIES
     except ComfyRequestError as e:
       if not e.transient or attempt >= retries:
         raise
-      time.sleep(delay)
+      if deadline is None:
+        time.sleep(delay)
+      else:
+        time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
       delay = min(delay * 2, 8.0)
   raise ComfyRequestError(f"{operation}失败：重试耗尽", transient=True)  # pragma: no cover
 
@@ -250,9 +269,10 @@ def wait_for_completion(prompt_id: str, timeout_sec: int = 1200) -> dict:
     try:
       history = _get_json(
           f"{COMFY_URL}/history/{prompt_id}",
-          # Never let a single read outlive the overall deadline (<1s case included).
+          # Never let a single read or its retries outlive the overall deadline.
           timeout=max(0.001, min(15, remaining)),
           operation=f"查询 ComfyUI 任务 {prompt_id}",
+          deadline=deadline,
       )
     except ComfyRequestError as e:
       # Permanent failures (4xx, invalid JSON) must surface immediately.
@@ -357,7 +377,11 @@ def wait_for_all(
       history = _get_json(
           url, timeout=max(0.001, min(15, remaining)),
           operation="批量查询 ComfyUI 任务历史",
+          deadline=deadline,
       )
+    except ComfyDeadlineError:
+      # Deadline passed mid-retry: loop back so the remaining<=0 branch records every key.
+      continue
     except ComfyRequestError as exc:
       if not exc.transient:
         raise
@@ -382,8 +406,9 @@ def wait_for_all(
               f"{COMFY_URL}/history/{prompt_id}",
               timeout=max(0.001, min(15, deadline - time.monotonic())),
               operation=f"补查 ComfyUI 任务 {prompt_id}",
+              deadline=deadline,
           )
-        except ComfyRequestError:
+        except (ComfyRequestError, ComfyDeadlineError):
           continue
         if isinstance(single, dict) and prompt_id in single:
           history[prompt_id] = single[prompt_id]

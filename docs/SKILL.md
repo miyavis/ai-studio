@@ -76,7 +76,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - **原生前奏与结尾收束写法（不再拼接独立钢琴前奏）**：
   - 段落标记一律用小写英文方括号：`[intro]`、`[verse]`、`[pre-chorus]`、`[chorus]`、`[bridge]`、`[outro]`（脚本注入时写作 `[Intro]` / `[Outro]`，大小写均可，但不能重复）。
   - **开头**：最顶部写**空的** `[intro]`，空一行再写 `[verse]`；**不要写 `(instrumental intro)` 这类括号说明文字**，ACE-Step 可能把括号文本当歌词唱出来。前奏由 ACE-Step 1.5 一次性原生编曲生成（过长部分再由 ASR 后处理修剪并平滑淡入淡出）。
-  - **结尾**：`[outro]` 写 1～2 句短收尾词即可，不要重复整段副歌；**不要写 `[end]`**（不在官方标记清单内）。脚本不会自动补 `(instrumental intro)` 或 `[end]`，且会剔除用户写成的独立器乐说明行（如 `(instrumental intro)`）。
+  - **结尾**：`[outro]` 写 1～2 句短收尾词即可，不要重复整段副歌；**不要写 `[end]`**（不在官方标记清单内）。脚本不会自动补 `(instrumental intro)` 或 `[end]`，且会剔除用户写成的独立器乐说明行（半角 `(instrumental intro)` 与中文全角 `（instrumental intro）` 都识别）。
   - **括号的真实含义**：官方把歌词里的 `(...)` 当作**背景和声**，不是器乐提示；真正的器乐段用 `[Intro]` / `[Instrumental]` / `[Fade Out]` 等方括号标记。
   - **歌词行节奏**：每行 **6～10 个音节**通常效果最好，同一位置的行（如各段第一行）长度尽量接近（偏差 ±1～2），避免一行过长被硬切到节拍。
 
@@ -102,7 +102,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - `music`：`duration` 设为 120～150（全片超长时脚本自动无缝循环铺满并压低至 `-20dB`）；`tags` 含 `cinematic score, no vocals, instrumental`；`lyrics`=`"[Instrumental]"`。
 - `shots`（根据剧情长度动态安排约 20～36 个 4～5 秒镜头）：
   - `keyframe_t2i_prompt`：静态首帧英文提示词（构图留出适当头顶空间 Headroom）；**凡是无人空镜或仅出现配角的镜头，必须加上 `"no_anchor": true`**。
-  - `h3_motion_prompt`：只写动作与运镜，按 `[0s-2s]` / `[2s-5s]` 两段拆分。
+  - `h3_motion_prompt`：只写动作与运镜，按 `[0s-2s]` / `[2s-5s]` 两段拆分（脚本会自动补齐官方 I2VA 的首行引用句与三个核心字段，时间点须落在该镜 `duration` 之内）。
   - `is_climax`：普通镜 `false`，全集最燃的 6 镜以内填 `true`（触发二采精修）。
   - `speaker`：该镜说话角色标签，严格从 `["旁白", "男主", "女主", "反派", "萝莉", "老者"]` 中选用，脚本会自动锁定对应声线与固定种子。
   - `emotion`（可选）：该镜台词情绪微调指令（如 `"冷笑不屑"`、`"愤怒嘶吼"`、`"惊恐颤抖"`），会自动注入本地 `Qwen3VoiceDesign` 声音设计提示词。
@@ -195,6 +195,8 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
    - 自动根据每句真实配音时长延展对应镜头画面（绝不吞字），并将人声（`+2dB`）、BGM（`-20dB`）与竖屏底部防遮挡硬字幕合成为可直接发布的 `output\成片.mp4`。
 3. **H3 2 步加速与二采联动**：
    - 脚本自动遵循工作流 `pi-Flow Scheduler` 的 2 步设置（渲染速度翻倍），并根据 `config.json` 的 `refine.enabled` / `steps` / `denoise` 动态控制高潮镜二采。
+   - 帧数按官方 `17k+5` 网格请求，合成时截断尾部而非变速；单镜超过 15 秒会按上限渲染并提示拆镜。
+   - 漫剧成片会混入 H3 原生环境音（默认 `-18dB`，`project.json` 可用 `h3_ambience_gain_db` 调整或 `"h3_ambience": false` 关闭）。
 4. **素材保留硬规矩**：
    - **永不清理**：`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*.*`、`song*.flac`、`字幕.srt`、`MV同步歌词.lrc`、`分镜切点表.txt`、`project.json`。
    - **重做不覆盖**：重出成片时旧版自动归档为 `成片_旧版_HHMMSS.mp4`。

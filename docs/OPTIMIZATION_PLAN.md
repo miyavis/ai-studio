@@ -9,7 +9,7 @@
 
 | 优化项 | 状态 | 已有内容 / 后续工作 |
 |---|---|---|
-| ComfyUI 请求可靠性 | ✅ 已落地（含 2026-12-09 P0 修复） | GET 有限重试 / 超时 / 退避；`POST` 不重试防重复入队。已修：新增 `ComfyRequestError(status/transient)` 与 `ComfyDeadlineError`，读超时 / 连接重置（`OSError`、`HTTPException`）归为瞬时并参与重试；4xx / 无效 JSON 等永久错误立即抛出，不再拖满 1200s；轮询单次超时按剩余 deadline 收敛；12 个离线单测通过。合并轮询仍待批量 API（步骤 1）。 |
+| ComfyUI 请求可靠性 | ✅ 已落地（含 2026-12-09 P0 修复） | GET 有限重试 / 超时 / 退避；`POST` 不重试防重复入队。已修：新增 `ComfyRequestError(status/transient)` 与 `ComfyDeadlineError`，读超时 / 连接重置（`OSError`、`HTTPException`）归为瞬时并参与重试；4xx / 无效 JSON 等永久错误立即抛出，不再拖满 1200s；轮询的单次读超时、退避与重试全部受整体 deadline 约束，耗尽抛 `ComfyDeadlineError`；14 个离线单测通过。合并轮询仍待批量 API（步骤 1）。 |
 | FFmpeg 统一封装与媒体时长缓存 | ✅ 已落地（步骤 6） | `core/media_utils.py` 的 `run_ffmpeg()` 统一超时 / 可读报错；两个入口 5 个位置共 7 次直接 `subprocess.run` 已全部迁移，入口中零 ffmpeg 直调；缺素材 / 缺 ffmpeg 由静默跳过改为明确失败。 |
 | 项目 JSON 基础校验 | ✅ 已落地（步骤 5） | `core/project.py` 新增 MV 铁律校验（带词镜头数 = 歌词行数、镜头时长总和 = `music.duration`，仅在有真实歌词行时生效）、`h3_motion_prompt` 必填、`music.duration` 与镜头 duration 有限正数校验；错误含项目路径 / 镜号 / 字段路径。 |
 | 公共 Pipeline 原语 | ✅ 已落地（步骤 5 + 7） | `run_pipeline` 改为 `(project, state)` 回调 + 共享 state，记录阶段状态 / 错误并打印汇总；两个入口按 6 个命名阶段编排并配置 `logging`；`temporary_work_dir` 改为每次创建唯一子目录，不再误删既有内容。 |
@@ -18,22 +18,22 @@
 | 入口 FFmpeg 调用统一迁移（新增） | ✅ 已完成（并入步骤 6） | 5 个位置共 7 次 `subprocess.run([ffmpeg_bin()/ff, ...])` 已改为 `run_ffmpeg()`；剩余的 `subprocess.run` 仅用于 mediakit-cli 与 pip。 |
 | 失败语义与退出码（新增） | ✅ 已落地（步骤 8） | 首帧 / 视频 / 配音逐镜记录 `success`/`failed`/`skipped`/`fallback`；阶段异常记录后抛出；有失败时入口 `sys.exit(1)`，两个 `.ps1` / `.bat` 传递退出码；完成文案只在零失败时打印。 |
 | 配置与文档同步（新增） | ✅ 已落地（步骤 10） | `config.json` 已加三个批量字段；`README.md` 同步了校验 / 批量 / 退出码；`docs/SKILL.md` 同步了批量配置、强校验规则、退出码与逐镜汇总要求。 |
-| 自动化测试 | ✅ 已落地（步骤 9，离线部分） | 已建 `tests/`：`test_comfy_client.py` / `test_comfy_batch.py` / `test_batch_integration.py` / `test_project.py` / `test_pipeline.py` / `test_entrypoints.py` / `test_media_utils.py` / `test_mv_song.py` 共 68 项离线测试通过；`tests/fixtures/project.sample.json` 与 `comic.sample.json` 提供兼容基线；真实环境验证清单已列入本计划（待在有 GPU / ComfyUI 的机器上执行）。 |
+| 自动化测试 | ✅ 已落地（步骤 9，离线部分） | 已建 `tests/`：`test_comfy_client.py` / `test_comfy_batch.py` / `test_batch_integration.py` / `test_project.py` / `test_pipeline.py` / `test_entrypoints.py` / `test_media_utils.py` / `test_mv_song.py` / `test_h3_grid.py` / `test_h3_prompt.py` / `test_music_tags.py` 共 96 项离线测试通过；`tests/fixtures/project.sample.json` 与 `comic.sample.json` 提供兼容基线；真实环境验证清单已列入本计划（待在有 GPU / ComfyUI 的机器上执行）。 |
 
 ## 本轮进展（2026-12-09）
 
 - **已完成**：审查待修项 P0-1 / P0-2 / P1-1 / P2-1；步骤 1–10 的离线可验证部分。
-- **改动文件**：`core/comfy_client.py`、`core/project.py`、`core/pipeline.py`、`core/workflow_runner.py`、`run_mv.py`、`run_comic.py`、两个 `.ps1` / `.bat` 启动器、`config.json`、`tests/`（7 个测试文件 + 2 个 sample 夹具）、`README.md`、`docs/SKILL.md`、本文档。
+- **改动文件**：`core/comfy_client.py`、`core/project.py`、`core/pipeline.py`、`core/workflow_runner.py`、`core/h3_grid.py`、`core/h3_prompt.py`、`core/music_tags.py`、`run_mv.py`、`run_comic.py`、两个 `.ps1` / `.bat` 启动器、`config.json`、`tests/`（11 个测试文件 + 2 个 sample 夹具）、`README.md`、`docs/SKILL.md`、`docs/REAL_ENV_VERIFICATION.md`、本文档。
 - **实现要点**：
   - 新增 `ComfyRequestError(status, transient)` 与 `ComfyDeadlineError`；不再从异常消息正则反解状态码。
   - `_read_response` 把 HTTP 错误、`URLError`、读超时 / 连接重置 / `HTTPException` 分别归类；4xx 与无效 JSON 为永久错误，429 / 5xx / 网络与读取中断为瞬时错误。
   - `_get_json` 只对瞬时错误退避重试；`wait_for_completion` 只重试瞬时错误，永久错误立即抛出，整体超时抛独立的 `ComfyDeadlineError`。
-  - 轮询单次读取超时改用 `max(0.001, min(15, remaining))`，不再超出 deadline。
+  - 轮询的单次读取超时、退避与重试都受整体 deadline 约束（`_get_json(deadline=...)`）：耗尽时抛 `ComfyDeadlineError`（`wait_for_all()` 记为逐镜 `failed`），不再出现整体超时后仍继续重试的情况。
 - **步骤 5 要点**：`validate_project()` 在两个入口加载 JSON 后立即调用；MV 铁律仅在 `music.lyrics` 含真实歌词行时生效（漫剧 `[Instrumental]` 跳过时长总和 / 台词行数检查），避免误伤旧漫剧工程；`run_pipeline` 用共享 `state` 传递 `audio` / `durations`，两入口拆为 6 个命名阶段并配置 `logging.INFO`。
 - **步骤 6–8 要点**：入口内 7 次 ffmpeg 直调全部改为 `run_ffmpeg()`；合成缺素材由静默跳过改为抛错；`temporary_work_dir()` 改为每次创建唯一 `_run_*` 子目录，只清理本次运行内容；`render_keyframes` / `render_h3_videos` 按镜返回 `success`/`failed`/`skipped`，配音记录 `success`/`fallback`/`failed`；`run_pipeline` 记录阶段状态并打印汇总，有失败时入口 `sys.exit(1)`，启动器透传 `$LASTEXITCODE`。
 - **步骤 1–4 要点**：新增 `queue_prompts()` / `wait_for_all()` / `batched()` / `set_output_prefix()`；首帧与视频先准备全部待渲染工作流（视频先完成所有首帧上传），再按配置分批提交、统一等待，按 `prompt_id → 镜号 → 目标文件` 拷贝输出；本地 Qwen3-TTS 按镜批量合成，失败按镜回退 Edge-TTS；`config.json` 增加三个批量字段。
-- **步骤 9–10 要点**：新增 MV / 漫剧两个 sample `project.json` 夹具并纳入校验测试；`docs/SKILL.md` 同步批量配置、强校验规则、退出码与逐镜汇总；本计划新增"真实环境验证清单"（10 项需在有 GPU / ComfyUI 的机器上执行）。
-- **验证**：`python -m unittest discover -s tests -q` → 68 项通过（请求 12 + 批量 API 10 + 批量接入 5 + 校验 12 + Pipeline 8 + 入口冒烟 5 + FFmpeg 3 + ACE-Step 13）；`python -m compileall -q core run_mv.py run_comic.py tests` → 通过；两个 `.ps1` 经 PowerShell Parser 检查无语法错误。
+- **步骤 9–10 要点**：新增 MV / 漫剧两个 sample `project.json` 夹具并纳入校验测试；`docs/SKILL.md` 同步批量配置、强校验规则、退出码与逐镜汇总；本计划新增"真实环境验证清单"（17 项需在有 GPU / ComfyUI 的机器上执行）。
+- **验证**：`python -m unittest discover -s tests -t .` → 96 项通过（请求 14 + 批量 API 11 + 批量接入 6 + 校验 13 + Pipeline 8 + 入口冒烟 5 + FFmpeg 5 + ACE-Step 16 + H3 帧网格 6 + H3 提示词 8 + tags 净化 4）；`python -m compileall -q core run_mv.py run_comic.py tests` → 通过；两个 `.ps1` 经 PowerShell Parser 检查无语法错误。
 - **下一步**：按本计划"真实环境验证清单"在秋叶整合包上实跑；P2-2 / P2-3 暂不阻塞。
 
 ## 实施顺序
@@ -121,8 +121,8 @@
 ### 9. 测试与验证（✅ 离线部分已完成 2026-12-09）
 
 - 使用标准库 `unittest`（零第三方依赖）建立 `tests/` 目录；不要求测试环境安装 ComfyUI 或 GPU。
-- 使用 mock HTTP（临时 `http.server` 或 mock `urlopen`）测试：批量提交、按 key 映射、合并轮询、超时、单任务失败隔离、唯一 `filename_prefix`。已有 `tests/test_comfy_client.py`（12 项）覆盖请求分类 / 重试 / 读超时不中断 / deadline 类型区分，`tests/test_comfy_batch.py`（10 项）覆盖批量提交 / key 映射 / 合并轮询 / 失败隔离 / 批量上限，`tests/test_project.py`（10 项）、`tests/test_pipeline.py`（8 项）、`tests/test_entrypoints.py`（5 项）、`tests/test_media_utils.py`（3 项）、`tests/test_batch_integration.py`（5 项）、`tests/test_mv_song.py`（13 项）覆盖校验 / 阶段编排 / 临时目录 / 入口冒烟 / FFmpeg 封装 / 批量渲染接入 / ACE-Step 参数，共 68 项通过；`tests/fixtures/project.sample.json` / `comic.sample.json` 为兼容基线。
-- **重试语义回归（补充）**：瞬时错误（429 / 5xx / 连接失败 / 读超时 / 连接重置）会重试；永久错误（4xx、无效 JSON）立即抛出且不再退避到 deadline；单次读超时不中断 1200s 等待；读超时与整体 deadline 超时可按类型或消息区分。
+- 使用 mock HTTP（临时 `http.server` 或 mock `urlopen`）测试：批量提交、按 key 映射、合并轮询、超时、单任务失败隔离、唯一 `filename_prefix`。已有 `tests/test_comfy_client.py`（14 项）覆盖请求分类 / 重试 / 读超时不中断 / deadline 类型区分 / 重试不越 deadline，`tests/test_comfy_batch.py`（11 项）覆盖批量提交 / key 映射 / 合并轮询 / 失败隔离 / 批量上限 / 超时逐镜记录，`tests/test_project.py`（13 项）、`tests/test_pipeline.py`（8 项）、`tests/test_entrypoints.py`（5 项）、`tests/test_media_utils.py`（5 项）、`tests/test_batch_integration.py`（6 项）、`tests/test_mv_song.py`（16 项）、`tests/test_h3_grid.py`（6 项）、`tests/test_h3_prompt.py`（8 项）、`tests/test_music_tags.py`（4 项）覆盖校验 / 阶段编排 / 临时目录 / 入口冒烟 / FFmpeg 封装 / 批量渲染接入 / ACE-Step 参数 / H3 帧网格 / I2VA 提示词 / tags 净化，共 96 项通过；`tests/fixtures/project.sample.json` / `comic.sample.json` 为兼容基线。
+- **重试语义回归（补充）**：瞬时错误（429 / 5xx / 连接失败 / 读超时 / 连接重置）会重试；永久错误（4xx、无效 JSON）立即抛出且不再退避到 deadline；单次读超时不中断 1200s 等待；读超时与整体 deadline 超时可按类型或消息区分；重试与退避不越过整体 deadline。
 - 测试 `project.json` 合法 / 非法输入、重复镜号、时长总和不等于 `music.duration`、缺失 `h3_motion_prompt`、旧版 JSON 兼容。
 - 新增最小合法工程夹具 `tests/fixtures/project.sample.json`，作为"向后兼容"的可验证基线（当前 `projects/` 目录不存在，无法真实验证兼容性）。
 - 测试媒体文件 mtime/size 改变后时长缓存失效；测试缺少 FFmpeg 时错误可读。
@@ -157,7 +157,7 @@
 - **已确认正确**：BPM / 调性不写 Caption 而走元数据参数；空 `[Intro]` / `[Outro]`；括号=背景和声；`duration` 是引导而非精确指令；`[end]` 不在官方标记清单内。
 - **新发现需留意**：
   - 官方对**带歌词歌曲推荐 `duration=-1` 自动检测**；本项目为了音画对轴强制预算时长，属于有意偏离，需实机对比后确认。
-  - `workflows/acestep_api.json` 节点 94 硬编码 `bpm=128`、`keyscale="G major"`、`duration=185.2`；`project.json` 未指定时这些值不会被覆盖，等于禁用 LM 自动推断。若要"自动"需在模板里留空 / 传 None。
+  - `workflows/acestep_api.json` 节点 94 硬编码 `bpm=128`、`keyscale="G major"`、`duration=185.2`：`run_acestep()` 对 `duration` / `seconds` 是**无条件写入**（`project.json` 未给时用默认 150s），模板里的 185.2 不会生效；`bpm` / `keyscale` 仅在 `project.json` 显式给出时才写入，未指定时保留模板硬编码值，等于禁用 LM 自动推断。若要"自动"需在模板里留空 / 传 None。
   - 歌词写作补充：每行 **6–10 个音节**、同位置行长度接近；可用 `[Chorus - anthemic]` 这类组合标记，但不要堆叠过多，否则标记本身可能被唱出。
   - 官方批量 8 + 自动打分用于"同一首歌多变体抽卡"；本项目的批量是"不同镜头并行提交"，两者不要混写。
 
@@ -224,6 +224,6 @@
 - 单个任务失败不会误报为其他镜头成功，也不会触发重复入队；逐镜失败汇总与非零退出码对 PowerShell 启动器可见。
 - 两个入口中零直接 `subprocess.run(ffmpeg)` 调用，FFmpeg 缺失时错误可读。
 - 合成临时文件在成功时清理、失败时按策略保留；`docs/SKILL.md` 的"永不清理"清单有测试保障。
-- 有离线 `unittest` 自动化测试覆盖关键逻辑（68 项通过）；无 GPU / ComfyUI 的验证限制以本计划"真实环境验证清单"明确记录，待实跑确认。
+- 有离线 `unittest` 自动化测试覆盖关键逻辑（96 项通过）；无 GPU / ComfyUI 的验证限制以本计划"真实环境验证清单"明确记录，待实跑确认。
 - 旧项目 JSON 的向后兼容性有 sample 夹具验证。
-- 请求错误分类可判定：瞬时错误（429 / 5xx / 连接失败 / 读超时 / 连接重置）会重试，永久错误立即失败且不拖到 1200s；单次读超时不中断长等待；读超时与整体 deadline 超时可区分。
+- 请求错误分类可判定：瞬时错误（429 / 5xx / 连接失败 / 读超时 / 连接重置）会重试，永久错误立即失败且不拖到 1200s；单次读超时不中断长等待；读超时与整体 deadline 超时可区分；重试与退避不越过整体 deadline。

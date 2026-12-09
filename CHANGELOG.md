@@ -18,7 +18,7 @@
 | `ae0dab1` | Improve ACE-Step song duration budget and structure markers |
 | `8be1381` | Align ACE-Step practices with official docs |
 
-整体规模：28 个文件变更，+2563 / -381 行。
+整体规模（`git diff main` 含当前未提交改动与新增文件）：40 个文件变更，+3149 / -404 行。
 
 ### Added
 
@@ -28,12 +28,15 @@
 - **`core/project.py`**：`validate_project()`，校验根节点 / 镜号唯一 / 渲染必填字段 / 时长与 `music.duration` 一致 / MV 歌词行数铁律；新增 `intro_target` / `outro_target` 正数校验。
 - **`core/pipeline.py`**：`run_pipeline()`（`(project, state)` 回调 + 共享 state + 阶段状态记录）、`temporary_work_dir()`（每次创建唯一 `_run_*` 子目录）、`print_status_summary()` / `has_failures()`。
 - **`core/media_utils.py`**：`run_ffmpeg()` 统一 FFmpeg 调用（argv、超时、错误截断、缺二进制可读报错）；ffprobe 优先 + 按 mtime/size 缓存媒体时长。
-- **`core/workflow_runner.py`**：按镜批量准备 / 提交首帧与视频工作流，输出按 `prompt_id → 镜号 → 文件` 映射；`_copy_audio` / `_copy_images` / `_copy_videos` 提取公共输出拷贝逻辑。
-- **`run_comic.py`**：`_build_qwen3_workflow()` / `_qwen3_tts_batch()` / `_voice_request()`，本地 Qwen3-TTS 按镜批量合成并记录 `success`/`fallback`/`failed`。
+- **`core/workflow_runner.py`**：按镜批量准备 / 提交首帧与视频工作流，输出按 `prompt_id → 镜号 → 文件` 映射；`_copy_audio` / `_copy_images` / `_copy_videos` 提取公共输出拷贝逻辑；视频渲染按 H3 帧网格取帧数并套官方 I2VA 提示词结构；首帧支持可选 `character_ref_image`。
+- **`core/h3_grid.py`**：`snap_h3_frames()` / `h3_frames_for_duration()`，按官方 17k+5 网格向上吸附并封顶 362 帧（15s）。
+- **`core/h3_prompt.py`**：`build_i2va_prompt()` 按官方 I2VA 结构包装（首行对齐指令 + `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music`），`max_time_marker()` 检测提示词时间点超出镜头时长。
+- **`core/music_tags.py`**：从 `run_mv.py` 抽出的 ACE-Step tags 净化（人声冲突标签、BPM / 调性描述、关键词数量上限），两个入口共用。
+- **`run_comic.py`**：`_build_qwen3_workflow()` / `_qwen3_tts_batch()` / `_voice_request()`，本地 Qwen3-TTS 按镜批量合成并记录 `success`/`fallback`/`failed`；`_build_ambience_track()` 抽取 H3 原生环境音并按槽位对齐。
 - **`config.json`**：新增 `batch_size` / `max_batch_size` / `poll_history_limit`。
 - **`README.md`**：项目简介、快速开始、配置表、产物与保留规则、失败语义、文档索引。
-- **`tests/`**：7 个离线测试文件 + 2 个 sample 工程夹具，共 **68 项**测试（请求、批量 API、批量接入、校验、Pipeline、入口冒烟、FFmpeg、ACE-Step 参数）。
-- **`docs/REAL_ENV_VERIFICATION.md`**：11 项真实环境验证清单（需在有 GPU / ComfyUI 的机器上执行）。
+- **`tests/`**：11 个离线测试文件 + 2 个 sample 工程夹具，共 **96 项**测试（请求、批量 API、批量接入、校验、Pipeline、入口冒烟、FFmpeg、ACE-Step 参数、H3 帧网格、H3 提示词、tags 净化）。
+- **`docs/REAL_ENV_VERIFICATION.md`**：17 项真实环境验证清单（需在有 GPU / ComfyUI 的机器上执行）。
 
 ### Changed
 
@@ -44,14 +47,17 @@
 - **合成临时目录**：两个 `step4_compose` 使用 `temporary_work_dir()`；成功只清理本次创建的 `_run_*` 子目录，失败保留诊断文件。
 - **ACE-Step 生成侧**：`_estimate_song_duration()` 增加预算下界（`字数/2.7 + intro_target + outro_target`，默认 8+7 秒）；结构标记改为空 `[Intro]` / `[Outro]`；`_sanitize_music_tags()` 在 `bpm` / `keyscale` 参数已设置时剔除 tags 中的 BPM / 调性描述并提示关键词过多。
 - **ACE-Step 官方实践对齐**：纯音乐标记由 `[inst]` 改为官方 `[Instrumental]`；歌词括号统一按"背景和声"语义处理；`docs/SKILL.md` 补充 6–10 音节、组合标记不要堆叠、`intro_target`/`outro_target` 字段说明；`docs/OPTIMIZATION_PLAN.md` 记录联网核对来源与 Repaint 前置条件修正。
+- **首帧与二采工作流参数**：首帧 `cfg` 由 4 改为 2（cfg 1 时负向提示词不生效，cfg 2 更贴合复杂提示词）；`MiniMaxH3DirectorRefine` 改为 `mode=latent_upscale` / `sampler=res_multistep` / `skip_fl2v=true`。
+- **合成时间对齐**：`concat_video_segments()` 去掉 `setpts` 变速，改为"源长于槽位则截断、源短于槽位则 `tpad` 定格末帧补齐"，成片动作速度与渲染素材一致。
 
 ### Fixed
 
-- **请求可靠性 P0**：读超时 / 连接重置（`OSError`、`HTTPException`）归为瞬时错误参与重试；4xx / 无效 JSON 等永久错误立即抛出，不再白等 1200s；轮询单次读超时按剩余 deadline 收敛；整体超时使用独立 `ComfyDeadlineError`，与读超时可区分。
+- **请求可靠性 P0**：读超时 / 连接重置（`OSError`、`HTTPException`）归为瞬时错误参与重试；4xx / 无效 JSON 等永久错误立即抛出，不再白等 1200s；`_get_json()` 的单次读超时、退避与重试全部受整体 deadline 约束，耗尽时抛 `ComfyDeadlineError`（`wait_for_all()` 记为逐镜 `failed`），不再出现"整体超时后仍继续重试"。
 - **Pipeline 原语**：`run_pipeline` 不再丢弃阶段返回值，`state` 可在阶段间传递 `audio` / `durations`；`temporary_work_dir` 修复 `exist_ok=True` 误删既有目录的缺陷。
 - **静默失败**：合成缺素材 / 缺 FFmpeg 从"跳过并假装成功"改为抛错并计入失败汇总；首帧 / 视频未捕获输出、Qwen3-TTS 失败均记录为 `failed`。
-- **歌词标记风险**：不再注入 `(instrumental intro)` / `[end]`；新增 `_clean_lyrics()` 主动剔除用户写成的独立器乐说明行，避免被模型当背景和声唱出。
-- **校验强度**：对齐 `docs/SKILL.md` 铁律（时长总和、narration 行数），并校验渲染必填字段 `h3_motion_prompt`。
+- **歌词标记风险**：不再注入 `(instrumental intro)` / `[end]`；新增 `_clean_lyrics()` 主动剔除用户写成的独立器乐说明行（半角与中文全角括号均识别），避免被模型当背景和声唱出；歌词被剔除为空时显式警告将生成纯器乐。
+- **校验强度**：对齐 `docs/SKILL.md` 铁律（时长总和、narration 行数），并校验渲染必填字段 `h3_motion_prompt`；新增 `h3_ambience_gain_db` 必须是有限数字的校验。
+- **角色参考图**：改用 ComfyUI `TextEncodeQwenImage21` 官方 `image_1` 键与 "Picture 1" 提示词引用，替换非官方的 `image_2` / `<image2>` 写法。
 
 ### Removed / 待办
 
@@ -60,7 +66,7 @@
 
 ### Verification
 
-- `python -m unittest discover -s tests -q` → 68 项通过。
+- `python -m unittest discover -s tests -t .` → 96 项通过。
 - `python -m compileall -q core run_mv.py run_comic.py tests` → 通过。
-- 两个 `.ps1` 经 PowerShell Parser 检查无语法错误；`git diff --check` 干净。
+- 两个 `.ps1` 经 PowerShell Parser 检查无语法错误；`git diff --check main` 仅报 3 个 markdown 文件引用块的行尾硬换行（有意保留的换行语法），无其他空白问题。
 - 无 GPU / ComfyUI 的验证边界已写入 `docs/REAL_ENV_VERIFICATION.md`，待实机逐项确认。

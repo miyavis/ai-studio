@@ -67,7 +67,9 @@ D:\AI_Studio\
    - `comfy_output` 留空时，脚本由 `python.exe` 向上两级反推 `\ComfyUI\output`。
 3. **工作流节点规范**：
    - **音频工作流 (`acestep_api.json`)**：末尾接 **`SaveAudio`** 或 **`SaveAudioAdvanced`**，不能用仅能试听不存盘的 `PreviewAudio`。
-   - **视频工作流 (`h3_api.json` / `h3_api_mv.json`)**：底模 **`fl2va`** + **`pi_h3_2step_adapter`**，`steps=2`、`cfg=1.0`、`euler`，连接 `MiniMaxH3DirectorRefine`；末尾使用 **`SaveVideo`** 或 **`VHS_VideoCombine`**。
+   - **视频工作流 (`h3_api.json` / `h3_api_mv.json`)**：底模 **`fl2va`** + **`pi_h3_2step_adapter`**，一采 `steps=2`、`cfg=1.0`、`euler`；二采 `MiniMaxH3DirectorRefine` 用 `mode=latent_upscale`（真正启用 `h3_latent` 放大器）、`sampler=res_multistep`、`skip_fl2v=true`（保护首尾帧）；末尾使用 **`SaveVideo`** 或 **`VHS_VideoCombine`**。
+   - `pi-Flow Scheduler` 当前是 **pi-H3 1.0** 参数（`max_raw_t=0.93` / `final_step_size_scale=0.6`）；若换成 1.5 适配器，必须同步改为 `1.0` / `0.5`。
+   - **首帧工作流 (`t2i_mv_api.json` / `t2i_comic_api.json`)**：`TextEncodeQwenImage21` + `KSampler`，`steps=25`、`cfg=2.0`、`euler`、`simple`（官方模板为 `cfg=1`，此时负向提示词不生效；`cfg=2` 是保留负向提示词又不明显损伤画质的取值）。
 
 ### 3. 安装豆包桌面端 Skill（实现对话全自动落盘与运行）
 1. 打开 **豆包桌面客户端**，进入 **「技能 / Skills」** 管理面板，新建自定义技能目录（例如 `ai-comic-mv-director`），将本套装 `docs\SKILL.md` 放入其中并启用。
@@ -113,11 +115,16 @@ D:\AI_Studio\
 1. **ACE-Step 1.5 防乱补与智能去尾（`run_mv.py` / `run_comic.py`）**：
    - **纯器乐锁死**：生成 MV 前奏或漫剧 BGM 时，强制注入 `[Instrumental]` 标签并关闭 `generate_audio_codes=False`（禁用 5Hz LM 语义脑补），彻底杜绝纯器乐阶段突然开口哼唱。
    - **字数时长防呆**：自动根据歌词纯字数估算合理演唱时长，防止“词少时长长”逼着模型末尾乱哼凑时长。
-   - **ASR 智能去尾**：利用 `mediakit-cli` 识别末句人声结束时间，若后方拖有超过 6 秒的冗余尾奏，自动在末句后 3.5 秒处截取并做 2.5 秒平滑淡出（输出 `*_trimmed.flac`）。
+   - **ASR 智能去尾**：利用 `mediakit-cli` 识别末句人声结束时间，若后方拖有超过 7.5 秒的冗余尾奏，自动在末句后 4.5 秒处截取并做 2.5 秒平滑淡出（输出 `*_trimmed.flac`；阈值 `tail_pad` / `max_intro` / `intro_keep` 可在 `project.json` 的 `music` 中覆盖）。
 2. **H3 2 步极速 + 二采动态联动**：
    - 尊重工作流 `pi_h3_2step_adapter` 的 `steps=2` 设置，单镜渲染速度提升近一倍。
    - `config.json` 中的 `refine.enabled`、`refine.steps`、`refine.denoise` 已与工作流 `16` 号节点打通，随时可调或一键关闭二采。
-3. **画风与标题动态解耦**：
+3. **H3 帧网格、提示词与原生音频（脚本自动处理）**：
+   - **帧网格**：官方导演台会把帧数向上吸附到 `17k+5`（5 / 22 / 39 / … / 124 / … / 362）。脚本现在直接按网格请求帧数，合成阶段**截断尾部**而不是变速，慢推镜不会被加速。
+   - **时长上限**：单镜超过 15 秒（362 帧，模型训练上限）时按上限渲染并定格补齐，同时打印提示——请把这类镜头拆成两镜或缩短旁白。
+   - **提示词**：`h3_motion_prompt` 仍按 `[0s-2s]` / `[2s-5s]` 简写，脚本会自动补上官方 I2VA 的首行引用句与 `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music` 三个字段；提示词里的时间点超出该镜时长时会提示。
+   - **原生环境音**：漫剧合成时会把 H3 生成的音轨作为环境音层混入（默认 `-18dB`，可用 `project.json` 的 `h3_ambience_gain_db` 调整，`"h3_ambience": false` 关闭）；MV 仍只用歌曲。
+4. **画风与标题动态解耦**：
    - 支持在 `project.json` 中自定义 `title`、`style_suffix`、`negative_prompt`，不同题材自动切换专属画风与 LRC 标题。
-4. **剪映会员与积分提醒**：
+5. **剪映会员与积分提醒**：
    - 剪映的「补分辨率」和「AI 补帧」属于 AI Ultra 积分权益，仅会员无积分时不可用；普通 1080p 导出、字幕导入、拼接不受影响。
