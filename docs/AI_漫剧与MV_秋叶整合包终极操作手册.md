@@ -126,5 +126,6 @@ D:\AI_Studio\
    - **原生环境音**：漫剧合成时会把 H3 生成的音轨作为环境音层混入（默认 `-18dB`，可用 `project.json` 的 `h3_ambience_gain_db` 调整，`"h3_ambience": false` 关闭）；MV 仍只用歌曲。
 4. **画风与标题动态解耦**：
    - 支持在 `project.json` 中自定义 `title`、`style_suffix`、`negative_prompt`，不同题材自动切换专属画风与 LRC 标题。
+   - `character_ref_image`（可选）：主角参考图路径，可写绝对路径或相对 `<STUDIO_DIR>` 的路径。首帧渲染会上传该图并接入 Qwen-Image 2.1 的 `image_1`，提示词中以 "Picture 1" 引用，用于跨镜锁定主角长相与服装；不填则按纯文本 `character_anchor` 生成，行为与旧版一致。
 5. **剪映会员与积分提醒**：
    - 剪映的「补分辨率」和「AI 补帧」属于 AI Ultra 积分权益，仅会员无积分时不可用；普通 1080p 导出、字幕导入、拼接不受影响。

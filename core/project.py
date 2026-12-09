@@ -90,8 +90,11 @@ def validate_project(project: Any, source: str = "project.json") -> dict:
               f"{music_duration:.2f}s 不一致"
           )
   if "h3_ambience_gain_db" in project:
+    raw_gain = project["h3_ambience_gain_db"]
+    if isinstance(raw_gain, bool):
+      raise ValueError(f"{source}: h3_ambience_gain_db 必须是数字（dB），不能是布尔值")
     try:
-      gain = float(project["h3_ambience_gain_db"])
+      gain = float(raw_gain)
     except (TypeError, ValueError) as exc:
       raise ValueError(f"{source}: h3_ambience_gain_db 必须是数字（dB）") from exc
     if not math.isfinite(gain):

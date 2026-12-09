@@ -104,11 +104,14 @@ class ValidateProjectTests(unittest.TestCase):
             validate_project({"shots": []}, "bad.json")
 
     def test_h3_ambience_gain_must_be_finite_number(self):
+        for bad in ("loud", True, False, float("inf"), float("-inf"), float("nan")):
+            with self.subTest(bad=bad):
+                project = _comic()
+                project["h3_ambience_gain_db"] = bad
+                with self.assertRaises(ValueError) as ctx:
+                    validate_project(project, "comic.json")
+                self.assertIn("h3_ambience_gain_db", str(ctx.exception))
         project = _comic()
-        project["h3_ambience_gain_db"] = "loud"
-        with self.assertRaises(ValueError) as ctx:
-            validate_project(project, "comic.json")
-        self.assertIn("h3_ambience_gain_db", str(ctx.exception))
         project["h3_ambience_gain_db"] = -18.5
         self.assertIs(validate_project(project, "comic.json"), project)
 

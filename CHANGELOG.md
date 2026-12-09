@@ -4,6 +4,16 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+### Fixed
+
+- `h3_ambience_gain_db` 明确拒绝布尔值，与 `core/project.py` 中其它数值字段的约定一致；补充 `inf` / `-inf` / `nan` 的校验测试。
+
+### Docs
+
+- `docs/SKILL.md` 与操作手册补充 `character_ref_image` 可选字段说明（路径写法、作为 `image_1` / "Picture 1" 参考的作用、不填时的行为）。
+
 ## [0.1.1] - 2026-12-09
 
 > 自 `0.1.0`（`c7dbd43`）以来的增量；主要提交 `b84b2d4`。

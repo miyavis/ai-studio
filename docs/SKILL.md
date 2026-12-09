@@ -97,6 +97,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - `tts_engine`：`"qwen3"`（默认优先本地 Qwen3-TTS；如需强制用云端高速 Edge-TTS 可填 `"edge"`）。
 - `burn_subtitles`：`true`（开启竖屏底部防遮挡硬字幕自动烧录，出片即成片，无需进剪映直接可发布）。
 - `character_anchor`：英文，锁定主角外貌 + 服装。
+- `character_ref_image`（可选）：主角参考图路径（绝对路径，或相对 `<STUDIO_DIR>` 的路径）。首帧渲染会上传该图并作为 Qwen-Image 2.1 的 `image_1` 参考，在提示词中以 "Picture 1" 引用，用于跨镜锁定长相 / 服装；不填则仍按纯文本锚点生成。
 - `style_suffix`：英文，锁定本剧统一画风（如 `"Japanese anime style, vertical 9:16 composition, dramatic lighting, high contrast, no text"`）。
 - `negative_prompt`：英文负面提示词。
 - `music`：`duration` 设为 120～150（全片超长时脚本自动无缝循环铺满并压低至 `-20dB`）；`tags` 含 `cinematic score, no vocals, instrumental`；`lyrics`=`"[Instrumental]"`。
@@ -112,6 +113,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - `title`：`<歌曲名称>`（脚本自动写入 LRC 标题与素材清单）。
 - `compose`：**默认一律填 `true`**（自动合成完整 `成片.mp4`），只有用户明确要求「不要合成，只要分段素材」时才填 `false`。
 - `character_anchor`：英文，锁定 MV 主角外貌与服装（含「不露肤」等硬约束时也要写进英文锚定）。
+- `character_ref_image`（可选）：主角参考图路径（绝对路径，或相对 `<STUDIO_DIR>` 的路径）。首帧渲染会上传该图并作为 Qwen-Image 2.1 的 `image_1` 参考，提示词中以 "Picture 1" 引用，用于跨镜锁定长相 / 服装；不填则仍按纯文本锚点生成。
 - `style_suffix`：英文，根据当前歌曲题材定制统一美术风格与色调（如 `"Makoto Shinkai anime film style, 2D hand-drawn illustration, cel shaded, volumetric light, no text"`），**禁止硬套无关题材的废墟/夜色词汇**。
 - `negative_prompt`：英文负面提示词。
 - `music`：
