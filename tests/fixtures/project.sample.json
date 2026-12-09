@@ -1,0 +1,35 @@
+{
+  "title": "示例歌曲",
+  "compose": true,
+  "character_anchor": "a young woman with long black hair, wearing a white dress",
+  "style_suffix": "anime illustration, cinematic lighting, no text",
+  "negative_prompt": "text, watermark, low quality",
+  "music": {
+    "duration": 9.0,
+    "bpm": 90,
+    "keyscale": "C major",
+    "tags": "cinematic pop, female vocal, piano",
+    "lyrics": "[intro]\n(instrumental intro)\n[verse]\n一句示例歌词",
+    "max_intro": 14.0,
+    "intro_keep": 7.5,
+    "tail_pad": 4.5
+  },
+  "shots": [
+    {
+      "shot_id": 1,
+      "duration": 4.0,
+      "narration": "",
+      "is_climax": false,
+      "keyframe_t2i_prompt": "widescreen 16:9, empty stage, golden light, nobody, ample headroom",
+      "h3_motion_prompt": "[0s-2s] dust floats in light. [2s-4s] camera slowly pushes forward."
+    },
+    {
+      "shot_id": 2,
+      "duration": 5.0,
+      "narration": "一句示例歌词",
+      "is_climax": true,
+      "keyframe_t2i_prompt": "widescreen 16:9, close-up of singer, stage lights, ample headroom",
+      "h3_motion_prompt": "[0s-2s] singer looks at camera. [2s-5s] camera slowly orbits."
+    }
+  ]
+}

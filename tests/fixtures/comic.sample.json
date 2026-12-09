@@ -1,0 +1,39 @@
+{
+  "title": "示例漫剧 · 第1集",
+  "compose": true,
+  "tts_enabled": true,
+  "tts_engine": "qwen3",
+  "burn_subtitles": true,
+  "character_anchor": "a young swordsman in dark blue armor",
+  "style_suffix": "Japanese anime style, vertical 9:16 composition, dramatic lighting, no text",
+  "negative_prompt": "text, watermark, low quality",
+  "voice_design": {},
+  "voice_seed": 880000,
+  "music": {
+    "duration": 120,
+    "tags": "cinematic score, dramatic atmosphere, instrumental only, no vocals",
+    "lyrics": "[inst]"
+  },
+  "shots": [
+    {
+      "shot_id": 1,
+      "duration": 5.0,
+      "speaker": "旁白",
+      "narration": "夜色沉沉，长街尽头亮起一盏孤灯。",
+      "emotion": "低沉悬念",
+      "is_climax": false,
+      "keyframe_t2i_prompt": "vertical 9:16, empty street at night, single lantern, nobody, ample headroom",
+      "h3_motion_prompt": "[0s-2s] lantern sways. [2s-5s] camera slowly pushes down the street."
+    },
+    {
+      "shot_id": 2,
+      "duration": 5.0,
+      "speaker": "男主",
+      "narration": "这一剑，我等了三年。",
+      "emotion": "冷静决绝",
+      "is_climax": true,
+      "keyframe_t2i_prompt": "vertical 9:16, swordsman standing in the rain, dramatic rim light, ample headroom",
+      "h3_motion_prompt": "[0s-2s] swordsman draws sword. [2s-5s] camera pushes in on his face."
+    }
+  ]
+}

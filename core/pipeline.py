@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
+import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Iterable, Iterator
+from typing import Callable, Iterable, Iterator, Optional
 
 from .project import validate_project
 
@@ -14,32 +16,69 @@ LOG = logging.getLogger(__name__)
 
 @contextmanager
 def temporary_work_dir(path: Path, *, preserve_on_error: bool = True) -> Iterator[Path]:
-  """Create a per-run scratch directory and clean it on success.
+  """Create a unique per-run scratch directory under `path` and clean it on success.
 
-  On failure scratch data is preserved by default to aid diagnosis. Set
+  `path` is only the scratch root; the yielded directory is newly created for
+  this run, so nothing pre-existing (user material, older intermediates) is ever
+  removed. On failure scratch data is preserved by default to aid diagnosis; set
   preserve_on_error=False when all intermediate files are reproducible.
   """
-  path = Path(path)
-  path.mkdir(parents=True, exist_ok=True)
+  root = Path(path)
+  root.mkdir(parents=True, exist_ok=True)
+  scratch = root / f"_run_{time.time_ns()}_{os.getpid()}"
+  scratch.mkdir(parents=True, exist_ok=False)
   try:
-    yield path
+    yield scratch
   except BaseException:
     if not preserve_on_error:
-      shutil.rmtree(path, ignore_errors=True)
+      shutil.rmtree(scratch, ignore_errors=True)
     raise
   else:
-    shutil.rmtree(path, ignore_errors=True)
+    shutil.rmtree(scratch, ignore_errors=True)
 
 
-def run_pipeline(project: dict, steps: Iterable[tuple[str, Callable]], source: str = "project.json") -> dict:
-  """Validate once, run named pipeline stages in order, and log boundaries.
+def run_pipeline(
+    project: dict,
+    steps: Iterable[tuple[str, Callable]],
+    source: str = "project.json",
+    state: Optional[dict] = None,
+) -> dict:
+  """Validate once, run named pipeline stages in order, and return shared state.
 
-  Each callback receives the validated project mapping. This keeps orchestration
-  consistent without forcing the two pipelines to share domain-specific stages.
+  Each callback receives ``(validated_project, state)``. Domain stages exchange
+  intermediate values (e.g. audio and durations) through ``state`` instead of
+  forcing the two pipelines to share domain-specific functions.
   """
   validated = validate_project(project, source)
+  shared = {} if state is None else state
+  shared.setdefault("status", {})
+  shared.setdefault("errors", [])
   for name, callback in steps:
     LOG.info("Pipeline stage started: %s", name)
-    callback(validated)
+    try:
+      callback(validated, shared)
+    except Exception as exc:
+      shared["status"][name] = "failed"
+      shared["errors"].append(f"{name}: {exc}")
+      raise
+    shared["status"].setdefault(name, "success")
     LOG.info("Pipeline stage completed: %s", name)
-  return validated
+  return shared
+
+
+def has_failures(state: dict) -> bool:
+  """True when any recorded stage/shot outcome failed."""
+  return any(v == "failed" for v in (state.get("status") or {}).values()) or bool(state.get("errors"))
+
+
+def print_status_summary(state: dict) -> None:
+  """Print per-stage/per-shot outcomes recorded in the shared pipeline state."""
+  status = state.get("status") or {}
+  errors = state.get("errors") or []
+  if not status and not errors:
+    return
+  print("\n===== 执行结果汇总 =====")
+  for name, outcome in status.items():
+    print(f"  {name}: {outcome}")
+  for error in errors:
+    print(f"  [失败] {error}")

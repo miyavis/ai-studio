@@ -33,7 +33,10 @@ D:\AI_Studio\
 │           ├── keyframes\
 │           └── output\              <-- 自动生成（song*.flac、视频、字幕.srt、MV同步歌词.lrc、成片.mp4）
 │
-├── SKILL.md                         <-- 豆包桌面端技能配置文件（导入豆包即可全自动对话出片）
+├── docs\                            <-- 文档目录（SKILL.md / 操作手册 / 优化计划）
+│   ├── SKILL.md                     <-- 豆包桌面端技能配置文件（导入豆包即可全自动对话出片）
+│   ├── AI_漫剧与MV_秋叶整合包终极操作手册.md  <-- 本文档
+│   └── OPTIMIZATION_PLAN.md         <-- 代码优化落地计划与进度
 ├── config.json                      <-- 全局配置（自动探测 Python 与输出路径）
 ├── run_comic.py                     <-- 竖屏漫剧核心脚本
 ├── run_mv.py                        <-- 横屏 MV 核心脚本
@@ -67,7 +70,7 @@ D:\AI_Studio\
    - **视频工作流 (`h3_api.json` / `h3_api_mv.json`)**：底模 **`fl2va`** + **`pi_h3_2step_adapter`**，`steps=2`、`cfg=1.0`、`euler`，连接 `MiniMaxH3DirectorRefine`；末尾使用 **`SaveVideo`** 或 **`VHS_VideoCombine`**。
 
 ### 3. 安装豆包桌面端 Skill（实现对话全自动落盘与运行）
-1. 打开 **豆包桌面客户端**，进入 **「技能 / Skills」** 管理面板，新建自定义技能目录（例如 `ai-comic-mv-director`），将本套装中的 **`SKILL.md`** 放入其中并启用。
+1. 打开 **豆包桌面客户端**，进入 **「技能 / Skills」** 管理面板，新建自定义技能目录（例如 `ai-comic-mv-director`），将本套装 `docs\SKILL.md` 放入其中并启用。
 2. **授予权限**：在豆包技能权限设置中，允许该技能访问 **`D:\AI_Studio`** 目录的**文件读写权限**以及**本地终端（Shell / PowerShell）命令执行权限**。
 
 ---

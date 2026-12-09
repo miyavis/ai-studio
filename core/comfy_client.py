@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import re
@@ -5,8 +6,25 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Iterable, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class ComfyRequestError(RuntimeError):
+  """ComfyUI request failure carrying status/transient metadata.
+
+  Callers must classify via `.transient` instead of parsing the message text.
+  """
+
+  def __init__(self, message: str, *, status: Optional[int] = None, transient: bool = False):
+    super().__init__(message)
+    self.status = status
+    self.transient = transient
+
+
+class ComfyDeadlineError(TimeoutError):
+  """Overall wait deadline exceeded, distinct from a single transient read timeout."""
 
 
 def _load_cfg() -> dict:
@@ -59,21 +77,65 @@ POLL_INTERVAL_INITIAL = 2.0
 POLL_INTERVAL_MAX = 8.0
 
 
+def _positive_int(value, default: int, cap: Optional[int] = None) -> int:
+  try:
+    number = int(value)
+  except (TypeError, ValueError):
+    return default
+  if number <= 0:
+    return default
+  return min(number, cap) if cap is not None else number
+
+
+MAX_BATCH_SIZE = 8
+BATCH_SIZE = _positive_int(CFG.get("batch_size"), 2, MAX_BATCH_SIZE)
+POLL_HISTORY_LIMIT = _positive_int(CFG.get("poll_history_limit"), 0) or None
+
+
+def batched(items: Iterable, size: Optional[int] = None):
+  """Split tasks into bounded batches; never larger than MAX_BATCH_SIZE."""
+  limit = BATCH_SIZE if size is None else _positive_int(size, BATCH_SIZE, MAX_BATCH_SIZE)
+  batch = []
+  for item in items:
+    batch.append(item)
+    if len(batch) >= limit:
+      yield batch
+      batch = []
+  if batch:
+    yield batch
+
+
 def _read_response(req: urllib.request.Request, timeout: int, operation: str) -> bytes:
+  """Read a response, classifying failures instead of relying on message parsing."""
   try:
     with urllib.request.urlopen(req, timeout=timeout) as resp:
       return resp.read()
   except urllib.error.HTTPError as e:
-    detail = e.read().decode("utf-8", errors="replace")[:1000]
-    raise RuntimeError(f"{operation}失败：HTTP {e.code} {e.reason}" + (f"；响应：{detail}" if detail else "")) from e
+    detail = ""
+    try:
+      detail = e.read().decode("utf-8", errors="replace")[:1000]
+    except Exception:
+      pass
+    transient = e.code == 429 or 500 <= e.code < 600
+    raise ComfyRequestError(
+        f"{operation}失败：HTTP {e.code} {e.reason}" + (f"；响应：{detail}" if detail else ""),
+        status=e.code, transient=transient,
+    ) from e
   except urllib.error.URLError as e:
-    raise RuntimeError(f"{operation}失败：无法连接 ComfyUI（{e.reason}）") from e
+    raise ComfyRequestError(
+        f"{operation}失败：无法连接 ComfyUI（{e.reason}）", transient=True,
+    ) from e
+  except (OSError, http.client.HTTPException) as e:
+    # A read timeout or connection reset happens in resp.read(), after urlopen
+    # returned. Neither is a URLError/RuntimeError, so both used to bypass retries.
+    raise ComfyRequestError(
+        f"{operation}失败：读取响应中断（{e}）", transient=True,
+    ) from e
 
 
 def _get_json(url: str, timeout: int, operation: str, retries: int = GET_RETRIES) -> dict:
   """GET JSON with bounded retries for transient network/server failures."""
   delay = 1.0
-  last_error = None
   for attempt in range(retries + 1):
     req = urllib.request.Request(url, method="GET")
     try:
@@ -81,20 +143,13 @@ def _get_json(url: str, timeout: int, operation: str, retries: int = GET_RETRIES
       try:
         return json.loads(raw.decode("utf-8"))
       except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise RuntimeError(f"{operation}返回了无效 JSON：{e}") from e
-    except RuntimeError as e:
-      last_error = e
-      # HTTP errors are surfaced with the status code; retry only transient statuses.
-      match = re.search(r"HTTP (\d{3})", str(e))
-      status = int(match.group(1)) if match else None
-      transient = status == 429 or (status is not None and 500 <= status < 600)
-      # Connection failures are also transient; malformed JSON and other 4xx are not.
-      transient = transient or "无法连接 ComfyUI" in str(e)
-      if not transient or attempt >= retries:
+        raise ComfyRequestError(f"{operation}返回了无效 JSON：{e}", transient=False) from e
+    except ComfyRequestError as e:
+      if not e.transient or attempt >= retries:
         raise
       time.sleep(delay)
       delay = min(delay * 2, 8.0)
-  raise last_error  # pragma: no cover - loop always returns or raises
+  raise ComfyRequestError(f"{operation}失败：重试耗尽", transient=True)  # pragma: no cover
 
 
 def load_json_tolerant(path: Path) -> dict:
@@ -189,19 +244,24 @@ def wait_for_completion(prompt_id: str, timeout_sec: int = 1200) -> dict:
   while True:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-      raise TimeoutError(
+      raise ComfyDeadlineError(
           f"ComfyUI 任务 {prompt_id} 超时（>{timeout_sec}s），请检查显存或后台日志。"
       )
     try:
       history = _get_json(
           f"{COMFY_URL}/history/{prompt_id}",
-          timeout=max(1, min(15, int(remaining))),
+          # Never let a single read outlive the overall deadline (<1s case included).
+          timeout=max(0.001, min(15, remaining)),
           operation=f"查询 ComfyUI 任务 {prompt_id}",
       )
-    except RuntimeError as e:
-      # Preserve the deadline while allowing brief network/server interruptions.
+    except ComfyRequestError as e:
+      # Permanent failures (4xx, invalid JSON) must surface immediately.
+      if not e.transient:
+        raise
       if time.monotonic() + interval >= deadline:
-        raise RuntimeError(f"查询任务 {prompt_id} 失败：{e}") from e
+        raise ComfyRequestError(
+            f"查询任务 {prompt_id} 失败：{e}", status=e.status, transient=True,
+        ) from e
       time.sleep(min(interval, max(0, deadline - time.monotonic())))
       interval = min(interval * 1.5, POLL_INTERVAL_MAX)
       continue
@@ -211,8 +271,145 @@ def wait_for_completion(prompt_id: str, timeout_sec: int = 1200) -> dict:
       status = item.get("status", {})
       if status.get("status_str") == "error":
         msgs = status.get("messages", [])
-        raise RuntimeError(f"ComfyUI 节点执行报错: {msgs}")
+        raise ComfyRequestError(f"ComfyUI 节点执行报错: {msgs}", transient=False)
       return item
 
     time.sleep(min(interval, max(0, deadline - time.monotonic())))
     interval = min(interval * 1.25, POLL_INTERVAL_MAX)
+
+
+def set_output_prefix(wf: dict, prefix: str) -> None:
+  """Give a workflow's save nodes a unique per-job output prefix.
+
+  Without this, batched jobs writing to the same output directory can overwrite
+  each other's files before the caller maps history outputs to shot files.
+  """
+  for node in wf.values():
+    inputs = node.get("inputs", {})
+    ctype = str(node.get("class_type", ""))
+    if "filename_prefix" not in inputs:
+      continue
+    if "Save" in ctype or "VHS_" in ctype or "VideoCombine" in ctype:
+      inputs["filename_prefix"] = prefix
+
+
+def queue_prompts(tasks: Iterable[tuple]) -> dict:
+  """Submit many workflows, keyed by caller-supplied keys (e.g. shot ids).
+
+  `tasks` is an iterable of ``(key, workflow)`` pairs. Results are keyed by the
+  caller's key, never by submission order. A failed submission is recorded for
+  that key only; other tasks still go through. POST /prompt is never retried.
+  """
+  submissions = {}
+  for key, workflow in tasks:
+    try:
+      submissions[key] = {"prompt_id": queue_prompt(workflow), "error": None}
+    except Exception as exc:
+      submissions[key] = {"prompt_id": None, "error": str(exc)}
+  return submissions
+
+
+def wait_for_all(
+    submissions: dict,
+    *,
+    timeout_sec: int = 1200,
+    poll_interval: float = POLL_INTERVAL_INITIAL,
+) -> dict:
+  """Poll all submissions with one GET /history per round.
+
+  Results are ``{key: {"status", "prompt_id", "error", "history"}}`` where
+  status is ``success`` / ``failed``. The caller owns the ``prompt_id -> key``
+  mapping and can map history outputs to per-shot destination files. When
+  /history is purged or limited to an empty response, fall back to one
+  /history/{prompt_id} query per still-pending id.
+  """
+  results = {}
+  pending = {}
+  owners = {}
+  for key, info in submissions.items():
+    prompt_id = info.get("prompt_id")
+    if not prompt_id:
+      results[key] = {
+          "status": "failed", "prompt_id": None,
+          "error": info.get("error") or "提交失败", "history": None,
+      }
+      continue
+    pending[key] = prompt_id
+    owners.setdefault(prompt_id, []).append(key)
+
+  deadline = time.monotonic() + timeout_sec
+  interval = max(0.001, float(poll_interval))
+  url = f"{COMFY_URL}/history"
+  if POLL_HISTORY_LIMIT:
+    url += f"?max_last_history_items={POLL_HISTORY_LIMIT}"
+
+  while pending:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+      for key, prompt_id in pending.items():
+        results[key] = {
+            "status": "failed", "prompt_id": prompt_id,
+            "error": f"ComfyUI 任务 {prompt_id} 超时（>{timeout_sec}s）", "history": None,
+        }
+      break
+
+    try:
+      history = _get_json(
+          url, timeout=max(0.001, min(15, remaining)),
+          operation="批量查询 ComfyUI 任务历史",
+      )
+    except ComfyRequestError as exc:
+      if not exc.transient:
+        raise
+      if time.monotonic() + interval >= deadline:
+        for key, prompt_id in pending.items():
+          results[key] = {
+              "status": "failed", "prompt_id": prompt_id,
+              "error": f"批量查询任务历史失败：{exc}", "history": None,
+          }
+        break
+      time.sleep(min(interval, max(0, deadline - time.monotonic())))
+      interval = min(interval * 1.5, POLL_INTERVAL_MAX)
+      continue
+
+    if not isinstance(history, dict):
+      history = {}
+    if not history:
+      # History purged / limited away: fall back to per-id queries.
+      for prompt_id in set(pending.values()):
+        try:
+          single = _get_json(
+              f"{COMFY_URL}/history/{prompt_id}",
+              timeout=max(0.001, min(15, deadline - time.monotonic())),
+              operation=f"补查 ComfyUI 任务 {prompt_id}",
+          )
+        except ComfyRequestError:
+          continue
+        if isinstance(single, dict) and prompt_id in single:
+          history[prompt_id] = single[prompt_id]
+
+    for prompt_id, keys in owners.items():
+      item = history.get(prompt_id)
+      if item is None:
+        continue
+      state = item.get("status", {})
+      if state.get("status_str") == "error":
+        message = f"ComfyUI 节点执行报错: {state.get('messages', [])}"
+        for key in keys:
+          results[key] = {
+              "status": "failed", "prompt_id": prompt_id,
+              "error": message, "history": None,
+          }
+      else:
+        for key in keys:
+          results[key] = {
+              "status": "success", "prompt_id": prompt_id,
+              "error": None, "history": item,
+          }
+      for key in keys:
+        pending.pop(key, None)
+
+    if pending:
+      time.sleep(min(interval, max(0, deadline - time.monotonic())))
+      interval = min(interval * 1.25, POLL_INTERVAL_MAX)
+  return results

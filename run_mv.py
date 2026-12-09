@@ -1,5 +1,6 @@
 import difflib
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -8,11 +9,13 @@ import time
 from pathlib import Path
 
 from core.comfy_client import BASE_DIR, FPS, load_json_tolerant, resolve_target_dir
+from core.pipeline import has_failures, print_status_summary, run_pipeline, temporary_work_dir
+from core.project import validate_project
 from core.media_utils import (
     archive_existing_movie,
     concat_video_segments,
-    ffmpeg_bin,
     lrc_time,
+    run_ffmpeg,
     media_dur,
     srt_time,
     tail_silence,
@@ -64,7 +67,7 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
 
   if [p for p in sorted(out_dir.glob("song.*")) if not p.stem.endswith("_clean")]:
     print(">>> 检测到已存在歌曲文件 song.*，跳过重复生成。")
-    return
+    return True
 
   print("\n================ [阶段 1/4] 一次性原生编曲生成完整歌曲 ================")
   norm_lyrics = lyrics.strip()
@@ -88,6 +91,7 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
   )
   if not ok:
     print("  [警告] 未捕获到音频输出，请检查 acestep_api.json 节点配置。")
+  return bool(ok)
 
 def step1c_qc_song(music_cfg: dict, out_dir: Path, max_retry: int = 2):
   songs = [p for p in sorted(out_dir.glob("song.*")) if not p.stem.endswith("_clean")]
@@ -135,9 +139,9 @@ def _trim_audio_by_asr(
     af.append("afade=t=in:st=0:d=1.5")
   af.append(f"afade=t=out:st={max(0.0, clean_dur - 2.5):.3f}:d=2.5")
 
-  subprocess.run(
+  run_ffmpeg(
       [
-          ffmpeg_bin(), "-y", "-hide_banner", "-loglevel", "error",
+          "-y", "-hide_banner", "-loglevel", "error",
           "-ss", f"{trim_start:.3f}", "-i", str(audio), "-t", f"{clean_dur:.3f}",
           "-af", ",".join(af), "-c:a", "flac", str(cleaned),
       ],
@@ -162,8 +166,8 @@ def _asr_lines(audio: Path, out_dir: Path) -> list:
   if not exe:
     return []
   wav = out_dir / "_asr.wav"
-  subprocess.run(
-      [ffmpeg_bin(), "-y", "-hide_banner", "-loglevel", "error", "-i", str(audio),
+  run_ffmpeg(
+      ["-y", "-hide_banner", "-loglevel", "error", "-i", str(audio),
        "-ac", "1", "-ar", "16000", str(wav)],
       check=True,
   )
@@ -352,12 +356,10 @@ def _write_subtitles(project: dict, shots: list, durations: list, out_dir: Path)
   (out_dir / "分镜切点表.txt").write_text("\n".join(rows), encoding="utf-8")
 
 def step4_compose(project: dict, shots: list, out_dir: Path, durations: list, audio: Path):
-  ff = ffmpeg_bin()
-  if not ff or not audio or not Path(audio).exists():
-    return
+  if not audio or not Path(audio).exists():
+    raise RuntimeError("缺少可用音轨，无法合成 MV 成片")
   if any(not (out_dir / f"shot_{s['shot_id']:03d}.mp4").exists() for s in shots):
-    print(">>> 缺少部分镜头素材，跳过自动合成。")
-    return
+    raise RuntimeError("缺少部分镜头视频，无法合成 MV 成片")
 
   print("\n================ [阶段 4/4] 逐段重编码 + 合成 MV 成片 ================")
   total = media_dur(audio)
@@ -366,51 +368,88 @@ def step4_compose(project: dict, shots: list, out_dir: Path, durations: list, au
   if gap:
     frames_all[-1] = max(1, frames_all[-1] + gap)
 
-  tmp = out_dir / "_compose"
-  tmp.mkdir(exist_ok=True)
-  listfile = concat_video_segments(shots, frames_all, out_dir, tmp, "864:480")
   dst = archive_existing_movie(out_dir)
-
-  subprocess.run(
-      [
-          ff, "-y", "-hide_banner", "-loglevel", "error",
-          "-f", "concat", "-safe", "0", "-i", str(listfile), "-i", str(audio),
-          "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-          "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-          "-shortest", str(dst),
-      ],
-      check=True,
-  )
-  shutil.rmtree(tmp, ignore_errors=True)
+  with temporary_work_dir(out_dir / "_compose") as tmp:
+    listfile = concat_video_segments(shots, frames_all, out_dir, tmp, "864:480")
+    run_ffmpeg([
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "concat", "-safe", "0", "-i", str(listfile), "-i", str(audio),
+        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        "-shortest", str(dst),
+    ], check=True)
   (out_dir / "_asr.wav").unlink(missing_ok=True)
   print(f"  -> MV 成片已合成: {dst.name}（{media_dur(dst):.2f}s / {sum(frames_all)} 帧）")
   _write_subtitles(project, shots, durations, out_dir)
 
 def main():
+  logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+  state, exit_code = {}, 0
   try:
     work_dir = resolve_target_dir(sys.argv, MV_ROOT, r"projects\mv\歌曲名\project.json")
-    project = load_json_tolerant(work_dir / "project.json")
+    project_path = work_dir / "project.json"
+    project = load_json_tolerant(project_path)
+    validate_project(project, str(project_path))
     keyframes_dir, out_dir = work_dir / "keyframes", work_dir / "output"
     keyframes_dir.mkdir(exist_ok=True)
     out_dir.mkdir(exist_ok=True)
 
     print(f">>> 启动【横屏音乐 MV 生产线】 | 工程目录: {work_dir.relative_to(BASE_DIR)}")
-    shots = sorted(project.get("shots", []), key=lambda s: s.get("shot_id", 0))
-    step1_generate_song(project.get("music", {}), out_dir)
-    step1c_qc_song(project.get("music", {}), out_dir)
-    audio, durations = step1b_prepare(project, out_dir)
-    render_keyframes(T2I_WF_PATH, project, shots, keyframes_dir, mode="mv")
-    render_h3_videos(H3_WF_PATH, shots, keyframes_dir, out_dir, durations, label="MV 视频")
-    if project.get("compose", True):
-      step4_compose(project, shots, out_dir, durations, audio)
+
+    def ordered_shots(validated):
+      return sorted(validated.get("shots", []), key=lambda s: s.get("shot_id", 0))
+
+    def song(validated, state):
+      if not step1_generate_song(validated.get("music", {}), out_dir):
+        raise RuntimeError("歌曲生成失败：未捕获到有效音频输出")
+
+    def qc_song(validated, state):
+      step1c_qc_song(validated.get("music", {}), out_dir)
+
+    def prepare(validated, state):
+      state["audio"], state["durations"] = step1b_prepare(validated, out_dir)
+
+    def frames(validated, state):
+      result = render_keyframes(T2I_WF_PATH, validated, ordered_shots(validated), keyframes_dir, mode="mv")
+      state.setdefault("status", {}).update({f"首帧_{sid}": v for sid, v in result.items()})
+
+    def videos(validated, state):
+      result = render_h3_videos(
+          H3_WF_PATH, ordered_shots(validated), keyframes_dir, out_dir,
+          state["durations"], label="MV 视频",
+      )
+      state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
+
+    def finish(validated, state):
+      shots = ordered_shots(validated)
+      if validated.get("compose", True):
+        step4_compose(validated, shots, out_dir, state["durations"], state["audio"])
+      else:
+        _write_subtitles(validated, shots, state["durations"], out_dir)
+
+    run_pipeline(project, [
+        ("生成完整歌曲", song),
+        ("歌曲收尾质检", qc_song),
+        ("音轨精修与音画对轴", prepare),
+        ("绘制首帧", frames),
+        ("渲染 H3 视频", videos),
+        ("字幕与成片合成", finish),
+    ], str(project_path), state=state)
+    print_status_summary(state)
+    if has_failures(state):
+      exit_code = 1
+      print("\n[完成但有失败] 请查看上方逐镜状态后重跑失败镜头。")
     else:
-      _write_subtitles(project, shots, durations, out_dir)
-    print(f"\n音乐 MV 全自动生产完成！输出位于: {out_dir}")
+      print(f"\n音乐 MV 全自动生产完成！输出位于: {out_dir}")
   except Exception as e:
+    exit_code = 1
     print(f"\n[运行中断] {e}")
+    print_status_summary(state)
   finally:
     if sys.stdin and sys.stdin.isatty():
       input("\n按回车键退出...")
+  if exit_code:
+    sys.exit(exit_code)
 
 if __name__ == "__main__":
   main()

@@ -4,6 +4,9 @@
   "comfy_url": "http://127.0.0.1:8188",
   "comfy_output": "",
   "fps": 24,
+  "batch_size": 2,
+  "max_batch_size": 8,
+  "poll_history_limit": 0,
   "refine": {
     "enabled": true,
     "steps": 6,

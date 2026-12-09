@@ -18,6 +18,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 | **秋叶 Python** | ① `config.json` 的 `aki_python` → ② 环境变量 `COMFY_PYTHON` → ③ 自动扫描 C~G 盘 `ComfyUI-aki*\python\python.exe`（**由启动器完成，你不要自己拼路径、也不要在对话里硬编码盘符**） |
 | **ComfyUI 服务** | `config.json` 的 `comfy_url`，缺省 `http://127.0.0.1:8188` |
 | **ComfyUI 输出目录** | `config.json` 的 `comfy_output` → 否则由 python.exe 反推（整合包根 `\ComfyUI\output`），脚本已内置 |
+| **批量渲染** | `config.json` 的 `batch_size`（默认 2，硬上限 8）与 `poll_history_limit`（0 表示不限制）；首帧 / 视频 / 本地 Qwen3-TTS 按镜批量提交、结果按镜号映射，单镜失败不影响其他镜，Edge-TTS 保持逐镜兜底 |
 
 > 原则：**SKILL.md 里只出现 `<STUDIO_DIR>` 这类占位符**，真实绝对路径只存在于 `config.json` 和启动器运行时解析结果里。
 
@@ -161,6 +162,8 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 ```
 
 > **写完后必须自检**：`shots` 不能为空、带词 `narration` 条数必须等于歌词行数、所有镜头 `duration` 总和必须严格等于 `music.duration`。任一不满足不许落盘开跑。
+>
+> **脚本侧强校验**：入口在任何渲染前调用 `validate_project()`——根节点为对象、`shots` 非空、`shot_id` 正整数且唯一、每镜 `h3_motion_prompt` 非空、`music.duration` 与所有镜头 `duration` 为有限正数；对含真实歌词行的 MV 还会强制校验上面两项铁律（漫剧 `lyrics: "[inst]"` 无歌词行时跳过）。错误消息含项目路径、镜号与字段路径。
 
 ---
 
@@ -203,6 +206,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 3. **二采 OOM**：把 `config.json` 的 `refine.enabled` 设为 `false`，或把 `refine.steps` 降到 4、`denoise` 降到 0.4。
 4. **缺模型**：读 workflow 里的权重名，在 `<整合包\(>\ComfyUI\models\)` 下逐项核对，把缺失清单给用户。
 5. **虚拟桌面不可用（Windows 空密码账户，错误码 1327）**：改用主桌面接管模式继续，并提示用户给账户设非空密码后重启客户端。
+6. **退出码与逐镜汇总**：脚本结束会打印 `success` / `failed` / `skipped` / `fallback` 汇总；任一阶段或镜头失败时以退出码 1 结束，两个启动器会把退出码透传给调用方。只要汇总里出现 `failed`，就**不要**向用户汇报"已全部完成"，应指出失败镜号并引导其删素材单镜重跑（见本节第 2 条）。
 
 ---
 

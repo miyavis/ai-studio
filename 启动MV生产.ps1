@@ -55,3 +55,6 @@ if ([string]::IsNullOrWhiteSpace($TargetDir)) {
 } else {
     & $AkiPython $ScriptPath $TargetDir
 }
+$exitCode = $LASTEXITCODE
+if ($null -eq $exitCode) { $exitCode = 0 }
+exit $exitCode

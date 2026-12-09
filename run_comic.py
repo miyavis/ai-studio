@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -11,17 +12,21 @@ from core.comfy_client import (
     BASE_DIR,
     COMFY_OUTPUT_DIR,
     FPS,
+    batched,
     free_vram,
     load_json_tolerant,
-    queue_prompt,
+    queue_prompts,
     resolve_target_dir,
-    wait_for_completion,
+    set_output_prefix,
+    wait_for_all,
 )
+from core.pipeline import has_failures, print_status_summary, run_pipeline, temporary_work_dir
+from core.project import validate_project
 from core.media_utils import (
     archive_existing_movie,
     concat_video_segments,
-    ffmpeg_bin,
     media_dur,
+    run_ffmpeg,
     srt_time,
 )
 from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep
@@ -53,7 +58,7 @@ EDGE_VOICE_MAP = {
 def step1_generate_bgm(music_cfg: dict, out_dir: Path):
   if list(out_dir.glob("bgm.*")):
     print(">>> 检测到已存在配乐文件 bgm.*，跳过重复生成。")
-    return
+    return True
   print("\n================ [阶段 1/5] 自动生成漫剧纯器乐配乐 ================")
   raw_tags = music_cfg.get("tags", "cinematic background score, dramatic atmosphere")
   tags = f"{raw_tags}, instrumental only, no vocals, no singing"
@@ -69,6 +74,7 @@ def step1_generate_bgm(music_cfg: dict, out_dir: Path):
   )
   if not ok:
     print("  [警告] 未捕获到配乐输出，请检查 acestep_api.json 节点配置。")
+  return bool(ok)
 
 def _norm_speaker(spk: str) -> str:
   s = (spk or "旁白").strip()
@@ -86,7 +92,7 @@ def _norm_speaker(spk: str) -> str:
     return "男主"
   return "旁白"
 
-def _qwen3_tts_one(base_wf: dict, text: str, instruct: str, seed: int, dst: Path):
+def _build_qwen3_workflow(base_wf: dict, sid: int, text: str, instruct: str, seed: int) -> dict:
   wf = json.loads(json.dumps(base_wf))
   for node in wf.values():
     ct, inp = node.get("class_type", ""), node.get("inputs", {})
@@ -98,16 +104,41 @@ def _qwen3_tts_one(base_wf: dict, text: str, instruct: str, seed: int, dst: Path
           wf[str(ref[0])].setdefault("inputs", {})["text"] = val
         else:
           inp[field] = val
-    if "SaveAudio" in ct and "filename_prefix" in inp:
-      inp["filename_prefix"] = f"audio/tts_{dst.stem}"
-  hist = wait_for_completion(queue_prompt(wf))
-  for out in hist.get("outputs", {}).values():
-    for a in out.get("audio") or out.get("audios") or []:
-      src = COMFY_OUTPUT_DIR / a.get("subfolder", "") / a["filename"]
+  set_output_prefix(wf, f"audio/tts_{sid:03d}")
+  return wf
+
+
+def _copy_qwen3_audio(history: dict, dst: Path) -> bool:
+  for out in history.get("outputs", {}).values():
+    for audio in out.get("audio") or out.get("audios") or []:
+      src = COMFY_OUTPUT_DIR / audio.get("subfolder", "") / audio["filename"]
       if src.exists():
         shutil.copy2(src, dst)
-        return
-  raise RuntimeError("Qwen3-TTS 未捕获到音频输出")
+        return True
+  return False
+
+
+def _qwen3_tts_batch(base_wf: dict, tasks: list, tts_dir: Path) -> dict:
+  """tasks: [(sid, text, instruct, seed)] -> {sid: bool}."""
+  built = [(sid, _build_qwen3_workflow(base_wf, sid, text, instruct, seed))
+           for sid, text, instruct, seed in tasks]
+  if not built:
+    return {}
+  submissions = {}
+  for batch in batched(built):
+    submissions.update(queue_prompts(batch))
+  results = wait_for_all(submissions)
+  outcome = {}
+  for sid, _wf in built:
+    result = results.get(sid) or {}
+    dst = tts_dir / f"voice_{sid:03d}.flac"
+    outcome[sid] = (
+        result.get("status") == "success"
+        and _copy_qwen3_audio(result.get("history") or {}, dst)
+    )
+    if not outcome[sid]:
+      print(f"  [提示] 第 {sid:03d} 镜 Qwen3-TTS 失败：{result.get('error') or '未捕获到音频输出'}")
+  return outcome
 
 async def _edge_tts_one(text: str, voice: str, rate: str, pitch: str, dst: Path):
   import edge_tts
@@ -128,8 +159,29 @@ def _find_voice(tts_dir: Path, sid: int) -> Path:
       return p
   return None
 
-def step1b_generate_voices(project: dict, shots: list, out_dir: Path) -> list:
+def _voice_request(shot: dict, custom_design: dict, base_seed: int) -> dict:
+  sid = shot["shot_id"]
+  raw_text = (shot.get("narration") or "").strip()
+  speaker = (shot.get("speaker") or "").strip()
+  match = re.match(r"^([^\s：:]{1,8})[：:]\s*(.+)$", raw_text)
+  clean_text = match.group(2) if (match and not speaker) else raw_text
+  if match and not speaker:
+    speaker = match.group(1)
+  key = _norm_speaker(speaker)
+  instruct, offset = QWEN3_VOICE_DESIGN[key]
+  instruct = custom_design.get(speaker) or custom_design.get(key) or instruct
+  emotion = (shot.get("emotion") or "").strip()
+  if emotion:
+    instruct += f"，当前语气情绪：{emotion}"
+  return {
+      "sid": sid, "speaker": speaker, "key": key, "clean_text": clean_text,
+      "instruct": instruct, "seed": base_seed + offset,
+  }
+
+
+def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=None) -> list:
   base_durs = [float(s.get("duration", 5.0)) for s in shots]
+  report = status if status is not None else {}
   if not project.get("tts_enabled", True) or not any((s.get("narration") or "").strip() for s in shots):
     return base_durs
 
@@ -143,49 +195,52 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path) -> list:
   base_seed = int(project.get("voice_seed") or 880000)
   aligned, used_gpu = [], False
 
+  # 先收集所有需要合成的镜号，统一批量提交本地 TTS；已有缓存的镜号跳过。
+  needs = [
+      _voice_request(shot, custom_design, base_seed)
+      for shot in shots
+      if (shot.get("narration") or "").strip() and not _find_voice(tts_dir, shot["shot_id"])
+  ]
+  qwen3_results = {}
+  if use_qwen3 and qwen3_wf and needs:
+    print(f"  -> 批量提交 {len(needs)} 个本地 Qwen3-TTS 任务")
+    qwen3_results = _qwen3_tts_batch(
+        qwen3_wf,
+        [(r["sid"], r["clean_text"], r["instruct"], r["seed"]) for r in needs],
+        tts_dir,
+    )
+    used_gpu = any(qwen3_results.values())
+
   for shot in shots:
-    sid, raw_text = shot["shot_id"], (shot.get("narration") or "").strip()
-    orig_dur = float(shot.get("duration", 5.0))
-    if not raw_text:
+    sid, orig_dur = shot["shot_id"], float(shot.get("duration", 5.0))
+    if not (shot.get("narration") or "").strip():
       aligned.append(orig_dur)
       continue
 
-    speaker = (shot.get("speaker") or "").strip()
-    emotion = (shot.get("emotion") or "").strip()
-    m = re.match(r"^([^\s：:]{1,8})[：:]\s*(.+)$", raw_text)
-    clean_text = m.group(2) if (m and not speaker) else raw_text
-    if m and not speaker:
-      speaker = m.group(1)
-
+    request = _voice_request(shot, custom_design, base_seed)
     audio_file = _find_voice(tts_dir, sid)
-    if not audio_file:
-      key = _norm_speaker(speaker)
-      if use_qwen3 and qwen3_wf:
-        inst, off = QWEN3_VOICE_DESIGN[key]
-        inst = custom_design.get(speaker) or custom_design.get(key) or inst
-        if emotion:
-          inst += f"，当前语气情绪：{emotion}"
-        try:
-          dst = tts_dir / f"voice_{sid:03d}.flac"
-          print(f"  正在本地合成第 {sid:03d} 镜 [{speaker or '旁白'}]: {clean_text}")
-          _qwen3_tts_one(qwen3_wf, clean_text, inst, base_seed + off, dst)
-          audio_file, used_gpu = dst, True
-        except Exception as e:
-          print(f"  [提示] Qwen3-TTS 失败（{e}），切换 Edge-TTS 兜底...")
+    if not audio_file and sid in qwen3_results:
+      candidate = tts_dir / f"voice_{sid:03d}.flac"
+      if candidate.exists():
+        audio_file = candidate
+        report[f"配音_{sid}"] = "success"
+        print(f"  -> 第 {sid:03d} 镜本地配音已保存 [{request['speaker'] or '旁白'}]")
 
-      if not audio_file:
-        try:
-          import edge_tts  # noqa: F401
-        except ImportError:
-          subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts"], check=False)
-        try:
-          v, r, p = EDGE_VOICE_MAP[key]
-          dst = tts_dir / f"voice_{sid:03d}.mp3"
-          print(f"  正在云端合成第 {sid:03d} 镜 [{speaker or '旁白'}]: {clean_text}")
-          asyncio.run(_edge_tts_one(clean_text, v, r, p, dst))
-          audio_file = dst
-        except Exception as e:
-          print(f"  [警告] 第 {sid:03d} 镜配音失败: {e}")
+    if not audio_file:
+      try:
+        import edge_tts  # noqa: F401
+      except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts"], check=False)
+      try:
+        voice, rate, pitch = EDGE_VOICE_MAP[request["key"]]
+        dst = tts_dir / f"voice_{sid:03d}.mp3"
+        print(f"  正在云端合成第 {sid:03d} 镜 [{request['speaker'] or '旁白'}]: {request['clean_text']}")
+        asyncio.run(_edge_tts_one(request["clean_text"], voice, rate, pitch, dst))
+        audio_file = dst
+        report[f"配音_{sid}"] = "fallback" if (use_qwen3 and qwen3_wf) else "success"
+      except Exception as exc:
+        print(f"  [警告] 第 {sid:03d} 镜配音失败: {exc}")
+        report[f"配音_{sid}"] = "failed"
 
     if audio_file and audio_file.exists():
       need = max(orig_dur, round(media_dur(audio_file) + 0.35, 2))
@@ -214,83 +269,135 @@ def _write_comic_subtitles(shots: list, durations: list, out_dir: Path):
   (out_dir / "字幕.srt").write_text("\n".join(srt_lines), encoding="utf-8")
 
 def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
-  ff = ffmpeg_bin()
   bgms = sorted(out_dir.glob("bgm.*"))
-  if not ff or not bgms or any(not (out_dir / f"shot_{s['shot_id']:03d}.mp4").exists() for s in shots):
-    print(">>> 缺少部分素材或 ffmpeg，跳过自动合成。")
-    return
+  if not bgms or any(not (out_dir / f"shot_{s['shot_id']:03d}.mp4").exists() for s in shots):
+    raise RuntimeError("缺少 BGM 或部分镜头视频，无法合成漫剧成片")
 
   print("\n================ [阶段 5/5] 音画对齐 + 混音 + 硬字幕烧录成片 ================")
   frames_all = [max(1, int(round(float(durations[i]) * FPS))) for i in range(len(shots))]
   total_target = sum(frames_all) / FPS
-  tmp = out_dir / "_compose"
-  tmp.mkdir(exist_ok=True)
-  listfile = concat_video_segments(shots, frames_all, out_dir, tmp, "480:864")
-
-  tts_dir = out_dir / "tts"
-  full_voice = None
-  if tts_dir.exists() and list(tts_dir.glob("voice_*.*")):
-    vlines = []
-    for i, s in enumerate(shots):
-      slot, va, sw = frames_all[i] / FPS, _find_voice(tts_dir, s["shot_id"]), tmp / f"v{i:03d}.wav"
-      if va:
-        subprocess.run([ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(va),
-                        "-af", f"apad=whole_dur={slot:.6f}", "-t", f"{slot:.6f}", "-ar", "48000", "-ac", "2", str(sw)], check=True)
-      else:
-        subprocess.run([ff, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                        "-t", f"{slot:.6f}", "-ar", "48000", "-ac", "2", str(sw)], check=True)
-      vlines.append(f"file '{sw.as_posix()}'")
-    (tmp / "vlist.txt").write_text("\n".join(vlines), encoding="utf-8")
-    full_voice = tmp / "full_voice.wav"
-    subprocess.run([ff, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(tmp / "vlist.txt"), "-c:a", "pcm_s16le", str(full_voice)], check=True)
-
-  srt_path = out_dir / "字幕.srt"
-  burn_sub = bool(project.get("burn_subtitles", True)) and srt_path.exists() and srt_path.stat().st_size > 10
-  vf_args = []
-  if burn_sub:
-    esc = srt_path.as_posix().replace(":", "\\:")
-    style = "FontName=Microsoft YaHei,FontSize=15,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=1.5,Shadow=0.5,Alignment=2,MarginV=58,MarginL=16,MarginR=16"
-    vf_args = ["-vf", f"subtitles='{esc}':force_style='{style}'"]
-
   dst = archive_existing_movie(out_dir)
-  if full_voice and full_voice.exists():
-    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listfile),
-           "-stream_loop", "-1", "-i", str(bgms[0]), "-i", str(full_voice),
-           "-filter_complex", "[1:a]volume=-20dB[bgm];[2:a]volume=+2dB[vox];[bgm][vox]amix=inputs=2:duration=shortest:normalize=0[aout]",
-           "-map", "0:v:0", "-map", "[aout]"]
-  else:
-    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listfile),
-           "-stream_loop", "-1", "-i", str(bgms[0]), "-map", "0:v:0", "-map", "1:a:0", "-af", "volume=-16dB"]
+  with temporary_work_dir(out_dir / "_compose") as tmp:
+    listfile = concat_video_segments(shots, frames_all, out_dir, tmp, "480:864")
 
-  cmd += (vf_args + ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p"]) if vf_args else ["-c:v", "copy"]
-  cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{total_target:.3f}", str(dst)]
-  subprocess.run(cmd, check=True)
-  shutil.rmtree(tmp, ignore_errors=True)
+    tts_dir = out_dir / "tts"
+    full_voice = None
+    if tts_dir.exists() and list(tts_dir.glob("voice_*.*")):
+      vlines = []
+      for i, s in enumerate(shots):
+        slot, va, sw = frames_all[i] / FPS, _find_voice(tts_dir, s["shot_id"]), tmp / f"v{i:03d}.wav"
+        if va:
+          run_ffmpeg([
+              "-y", "-hide_banner", "-loglevel", "error", "-i", str(va),
+              "-af", f"apad=whole_dur={slot:.6f}", "-t", f"{slot:.6f}", "-ar", "48000", "-ac", "2", str(sw),
+          ], check=True)
+        else:
+          run_ffmpeg([
+              "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+              "-t", f"{slot:.6f}", "-ar", "48000", "-ac", "2", str(sw),
+          ], check=True)
+        vlines.append(f"file '{sw.as_posix()}'")
+      (tmp / "vlist.txt").write_text("\n".join(vlines), encoding="utf-8")
+      full_voice = tmp / "full_voice.wav"
+      run_ffmpeg([
+          "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+          "-i", str(tmp / "vlist.txt"), "-c:a", "pcm_s16le", str(full_voice),
+      ], check=True)
+
+    srt_path = out_dir / "字幕.srt"
+    burn_sub = bool(project.get("burn_subtitles", True)) and srt_path.exists() and srt_path.stat().st_size > 10
+    vf_args = []
+    if burn_sub:
+      esc = srt_path.as_posix().replace(":", "\\:")
+      style = "FontName=Microsoft YaHei,FontSize=15,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=1.5,Shadow=0.5,Alignment=2,MarginV=58,MarginL=16,MarginR=16"
+      vf_args = ["-vf", f"subtitles='{esc}':force_style='{style}'"]
+
+    if full_voice and full_voice.exists():
+      cmd = [
+          "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+          "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]), "-i", str(full_voice),
+          "-filter_complex", "[1:a]volume=-20dB[bgm];[2:a]volume=+2dB[vox];[bgm][vox]amix=inputs=2:duration=shortest:normalize=0[aout]",
+          "-map", "0:v:0", "-map", "[aout]",
+      ]
+    else:
+      cmd = [
+          "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+          "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]),
+          "-map", "0:v:0", "-map", "1:a:0", "-af", "volume=-16dB",
+      ]
+
+    cmd += (vf_args + ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p"]) if vf_args else ["-c:v", "copy"]
+    cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{total_target:.3f}", str(dst)]
+    run_ffmpeg(cmd, check=True)
   print(f"  -> 漫剧成片已合成: {dst.name}（{media_dur(dst):.2f}s）")
 
 def main():
+  logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+  state, exit_code = {}, 0
   try:
     work_dir = resolve_target_dir(sys.argv, COMIC_ROOT, r"projects\comic\漫剧名\第1集\project.json")
-    project = load_json_tolerant(work_dir / "project.json")
+    project_path = work_dir / "project.json"
+    project = load_json_tolerant(project_path)
+    validate_project(project, str(project_path))
     keyframes_dir, out_dir = work_dir / "keyframes", work_dir / "output"
     keyframes_dir.mkdir(exist_ok=True)
     out_dir.mkdir(exist_ok=True)
 
     print(f">>> 启动【竖屏漫剧全自动生产线】 | 工程目录: {work_dir.relative_to(BASE_DIR)}")
-    shots = sorted(project.get("shots", []), key=lambda s: s.get("shot_id", 0))
-    step1_generate_bgm(project.get("music", {}), out_dir)
-    durations = step1b_generate_voices(project, shots, out_dir)
-    render_keyframes(T2I_WF_PATH, project, shots, keyframes_dir, mode="comic")
-    render_h3_videos(H3_WF_PATH, shots, keyframes_dir, out_dir, durations, label="漫剧视频")
-    _write_comic_subtitles(shots, durations, out_dir)
-    if project.get("compose", True):
-      step4_compose(project, shots, durations, out_dir)
-    print(f"\n漫剧全自动生产完成！成片位于: {out_dir / '成片.mp4'}")
+
+    def ordered_shots(validated):
+      return sorted(validated.get("shots", []), key=lambda s: s.get("shot_id", 0))
+
+    def bgm(validated, state):
+      if not step1_generate_bgm(validated.get("music", {}), out_dir):
+        raise RuntimeError("配乐生成失败：未捕获到有效音频输出")
+
+    def voices(validated, state):
+      state["durations"] = step1b_generate_voices(
+          validated, ordered_shots(validated), out_dir, status=state.setdefault("status", {})
+      )
+
+    def frames(validated, state):
+      result = render_keyframes(T2I_WF_PATH, validated, ordered_shots(validated), keyframes_dir, mode="comic")
+      state.setdefault("status", {}).update({f"首帧_{sid}": v for sid, v in result.items()})
+
+    def videos(validated, state):
+      result = render_h3_videos(
+          H3_WF_PATH, ordered_shots(validated), keyframes_dir, out_dir,
+          state["durations"], label="漫剧视频",
+      )
+      state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
+
+    def subtitles(validated, state):
+      _write_comic_subtitles(ordered_shots(validated), state["durations"], out_dir)
+
+    def compose(validated, state):
+      if validated.get("compose", True):
+        step4_compose(validated, ordered_shots(validated), state["durations"], out_dir)
+
+    run_pipeline(project, [
+        ("生成器乐配乐", bgm),
+        ("多角色配音与时长对齐", voices),
+        ("绘制首帧", frames),
+        ("渲染 H3 视频", videos),
+        ("生成台词字幕", subtitles),
+        ("混音与成片合成", compose),
+    ], str(project_path), state=state)
+    print_status_summary(state)
+    if has_failures(state):
+      exit_code = 1
+      print("\n[完成但有失败] 请查看上方逐镜状态后重跑失败镜头。")
+    else:
+      print(f"\n漫剧全自动生产完成！成片位于: {out_dir / '成片.mp4'}")
   except Exception as e:
+    exit_code = 1
     print(f"\n[运行中断] {e}")
+    print_status_summary(state)
   finally:
     if sys.stdin and sys.stdin.isatty():
       input("\n按回车键退出...")
+  if exit_code:
+    sys.exit(exit_code)
 
 if __name__ == "__main__":
   main()
