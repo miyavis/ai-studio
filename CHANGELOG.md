@@ -4,7 +4,9 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.1.4] - 2026-12-09
+
+> 自 `0.1.3`（`0c0adc9`）以来的增量；提交 `8dc07c2`。
 
 ### Docs
 
