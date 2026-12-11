@@ -9,11 +9,11 @@ import time
 from pathlib import Path
 
 from core.comfy_client import BASE_DIR, FPS, load_json_tolerant, resolve_target_dir
-from core.pipeline import has_failures, print_status_summary, run_pipeline, temporary_work_dir
+from core.pipeline import has_failures, print_status_summary, run_pipeline, stage_banner, temporary_work_dir
 from core.project import validate_project
 from core.media_utils import (
-    archive_existing_movie,
     concat_video_segments,
+    finalize_movie,
     lrc_time,
     run_ffmpeg,
     media_dur,
@@ -21,12 +21,22 @@ from core.media_utils import (
     tail_silence,
 )
 from core.music_tags import sanitize_music_tags as _sanitize_music_tags
-from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep
+from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep, target_resolution
 
 ACESTEP_WF_PATH = BASE_DIR / "workflows" / "acestep_api.json"
 T2I_WF_PATH = BASE_DIR / "workflows" / "t2i_mv_api.json"
 H3_WF_PATH = BASE_DIR / "workflows" / "h3_api_mv.json"
 MV_ROOT = BASE_DIR / "projects" / "mv"
+
+# 唯一的阶段声明表：编号打印与实际执行顺序都从这里派生。
+MV_STAGES = (
+    "生成完整歌曲",
+    "歌曲收尾质检",
+    "音轨精修与音画对轴",
+    "绘制首帧",
+    "渲染 H3 视频",
+    "字幕与成片合成",
+)
 
 # 官方把歌词里的括号（半角与中文全角）当背景和声，不是器乐说明；用户写成的独立说明行需剔除。
 _PARENTHETICAL_INSTRUCTION_RE = re.compile(
@@ -82,7 +92,7 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
     print(">>> 检测到已存在歌曲文件 song.*，跳过重复生成。")
     return True
 
-  print("\n================ [阶段 1/4] 一次性原生编曲生成完整歌曲 ================")
+  print(stage_banner(MV_STAGES, "生成完整歌曲", "一次性原生编曲生成完整歌曲"))
   norm_lyrics = _clean_lyrics(lyrics.strip())
   if norm_lyrics:
     # 空结构标记即器乐段；官方把歌词里的括号当背景和声，故不注入且会剔除独立的器乐说明行。
@@ -380,25 +390,28 @@ def step4_compose(project: dict, shots: list, out_dir: Path, durations: list, au
   if any(not (out_dir / f"shot_{s['shot_id']:03d}.mp4").exists() for s in shots):
     raise RuntimeError("缺少部分镜头视频，无法合成 MV 成片")
 
-  print("\n================ [阶段 4/4] 逐段重编码 + 合成 MV 成片 ================")
+  print(stage_banner(MV_STAGES, "字幕与成片合成", "逐段重编码 + 合成 MV 成片"))
   total = media_dur(audio)
   frames_all = [max(1, int(round(float(durations[i]) * FPS))) for i in range(len(shots))]
   gap = max(1, int(round(total * FPS))) - sum(frames_all)
   if gap:
     frames_all[-1] = max(1, frames_all[-1] + gap)
 
-  dst = archive_existing_movie(out_dir)
   with temporary_work_dir(out_dir / "_compose") as tmp:
-    listfile = concat_video_segments(shots, frames_all, out_dir, tmp, "864:480")
+    target_size = target_resolution(H3_WF_PATH) or (864, 480)
+    print(f"  -> 合成目标尺寸 {target_size[0]}x{target_size[1]}（保留原比例并补边）")
+    listfile = concat_video_segments(shots, frames_all, out_dir, tmp, target_size)
+    tmp_movie = tmp / "成片.mp4"
     run_ffmpeg([
         "-y", "-hide_banner", "-loglevel", "error",
         "-f", "concat", "-safe", "0", "-i", str(listfile), "-i", str(audio),
         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-        "-shortest", str(dst),
+        "-shortest", str(tmp_movie),
     ], check=True)
+    final = finalize_movie(tmp_movie, out_dir)
   (out_dir / "_asr.wav").unlink(missing_ok=True)
-  print(f"  -> MV 成片已合成: {dst.name}（{media_dur(dst):.2f}s / {sum(frames_all)} 帧）")
+  print(f"  -> MV 成片已合成: {final.name}（{media_dur(final):.2f}s / {sum(frames_all)} 帧）")
   _write_subtitles(project, shots, durations, out_dir)
 
 def main():
@@ -446,14 +459,19 @@ def main():
       else:
         _write_subtitles(validated, shots, state["durations"], out_dir)
 
-    run_pipeline(project, [
-        ("生成完整歌曲", song),
-        ("歌曲收尾质检", qc_song),
-        ("音轨精修与音画对轴", prepare),
-        ("绘制首帧", frames),
-        ("渲染 H3 视频", videos),
-        ("字幕与成片合成", finish),
-    ], str(project_path), state=state)
+    callbacks = {
+        "生成完整歌曲": song,
+        "歌曲收尾质检": qc_song,
+        "音轨精修与音画对轴": prepare,
+        "绘制首帧": frames,
+        "渲染 H3 视频": videos,
+        "字幕与成片合成": finish,
+    }
+    run_pipeline(
+        project,
+        [(name, callbacks[name]) for name in MV_STAGES],
+        str(project_path), state=state,
+    )
     print_status_summary(state)
     if has_failures(state):
       exit_code = 1

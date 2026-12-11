@@ -2,11 +2,14 @@ import http.client
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Iterable, Optional
+
+from .workflow_template import find_nodes
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -196,13 +199,45 @@ def resolve_target_dir(argv: list, sub_root: Path, hint_example: str) -> Path:
     raise FileNotFoundError(f"拖入的路径中未找到 project.json: {p}")
 
   sub_root.mkdir(parents=True, exist_ok=True)
-  candidates = list(sub_root.rglob("project.json"))
+  candidates = sorted(
+      sub_root.rglob("project.json"),
+      key=lambda f: f.stat().st_mtime,
+      reverse=True,
+  )
   if not candidates:
     raise FileNotFoundError(
         f"未在 {sub_root.relative_to(BASE_DIR)} 下找到任何 project.json！\n"
         f"请先建立目录（如 {hint_example}）后再运行。"
     )
-  return max(candidates, key=lambda f: f.stat().st_mtime).parent
+
+  if len(candidates) == 1:
+    return candidates[0].parent
+
+  options = "\n".join(
+      f"  {i}. {candidate.parent.relative_to(BASE_DIR)}"
+      for i, candidate in enumerate(candidates, 1)
+  )
+  if not sys.stdin.isatty():
+    raise RuntimeError(
+        f"有多个工程，请传入 project.json 或目录后再运行：\n{options}"
+    )
+
+  try:
+    raw = input(
+        f"发现多个工程，选择要制作的序号（1-{len(candidates)}，n 取消）: "
+    ).strip()
+  except EOFError:
+    raise RuntimeError(f"已取消选择。可选工程：\n{options}")
+
+  if raw.lower() in ("n", "no", "q", "quit"):
+    raise RuntimeError(f"已取消。可选工程：\n{options}")
+  try:
+    index = int(raw) - 1
+  except ValueError:
+    raise RuntimeError(f"无效选择：{raw!r}\n可选工程：\n{options}")
+  if not 0 <= index < len(candidates):
+    raise RuntimeError(f"序号超出范围：{raw}\n可选工程：\n{options}")
+  return candidates[index].parent
 
 
 def free_vram():
@@ -304,12 +339,9 @@ def set_output_prefix(wf: dict, prefix: str) -> None:
   Without this, batched jobs writing to the same output directory can overwrite
   each other's files before the caller maps history outputs to shot files.
   """
-  for node in wf.values():
+  for _key, node in find_nodes(wf, "save"):
     inputs = node.get("inputs", {})
-    ctype = str(node.get("class_type", ""))
-    if "filename_prefix" not in inputs:
-      continue
-    if "Save" in ctype or "VHS_" in ctype or "VideoCombine" in ctype:
+    if "filename_prefix" in inputs:
       inputs["filename_prefix"] = prefix
 
 

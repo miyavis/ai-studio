@@ -1,5 +1,6 @@
 import functools
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -156,15 +157,35 @@ def lrc_time(seconds: float) -> str:
   return f"[{mins:02d}:{secs:05.2f}]"
 
 
+def parse_target_size(value) -> tuple[int, int]:
+  """Accept ``"W:H"``, ``(W, H)`` or ``{"width": W, "height": H}``."""
+  if isinstance(value, (tuple, list)) and len(value) == 2:
+    w, h = int(value[0]), int(value[1])
+  elif isinstance(value, dict):
+    w, h = int(value["width"]), int(value["height"])
+  elif isinstance(value, str) and re.fullmatch(r"\s*\d+\s*:\s*\d+\s*", value):
+    w, h = (int(v.strip()) for v in value.split(":"))
+  else:
+    raise ValueError(f"无法识别的目标尺寸：{value!r}")
+  if w <= 0 or h <= 0:
+    raise ValueError(f"目标尺寸必须为正数：{value!r}")
+  return w, h
+
+
 def concat_video_segments(
     shots: list,
     frames_all: list,
     out_dir: Path,
     tmp_dir: Path,
-    scale_wh: str,
+    scale_wh,
 ) -> Path:
   if not ffmpeg_bin():
     raise FileNotFoundError("未找到 FFmpeg，无法拼接视频段。")
+  width, height = parse_target_size(scale_wh)
+  scale_filter = (
+      f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+      f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+  )
   tmp_dir.mkdir(parents=True, exist_ok=True)
   listfile = tmp_dir / "list.txt"
   lines = []
@@ -187,7 +208,7 @@ def concat_video_segments(
         [
             "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
             "-an", "-vf",
-            f"{pre}fps={FPS},scale={scale_wh},setsar=1,format=yuv420p",
+            f"{pre}fps={FPS},{scale_filter},setsar=1,format=yuv420p",
             "-frames:v", str(frames), "-c:v", "libx264", "-crf", "19",
             "-preset", "veryfast", "-r", str(FPS), str(dst),
         ],
@@ -200,10 +221,33 @@ def concat_video_segments(
   return listfile
 
 
-def archive_existing_movie(out_dir: Path) -> Path:
+def _archive_current(dst: Path):
+  if not dst.exists():
+    return None
+  stamp = time.strftime("%H%M%S")
+  target = dst.with_name(f"成片_旧版_{stamp}.mp4")
+  counter = 1
+  while target.exists():
+    target = dst.with_name(f"成片_旧版_{stamp}_{counter}.mp4")
+    counter += 1
+  dst.rename(target)
+  print(f"  -> 旧成片已归档为 {target.name}")
+  return target
+
+
+def finalize_movie(tmp_path: Path, out_dir: Path) -> Path:
+  """Publish a finished render without leaving a gap in 成片.mp4.
+
+  The old cut is moved aside first, and if publishing the new file fails it is
+  moved back, so a failed compose never destroys the current deliverable.
+  """
   dst = out_dir / "成片.mp4"
-  if dst.exists():
-    stamp = time.strftime("%H%M%S")
-    dst.rename(out_dir / f"成片_旧版_{stamp}.mp4")
-    print(f"  -> 旧成片已归档为 成片_旧版_{stamp}.mp4")
+  archived = _archive_current(dst)
+  try:
+    os.replace(tmp_path, dst)
+  except Exception:
+    if archived is not None and not dst.exists():
+      archived.rename(dst)
+      print("  [提示] 发布失败，旧成片已恢复")
+    raise
   return dst

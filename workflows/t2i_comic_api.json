@@ -52,12 +52,12 @@
   "5": {
     "class_type": "EmptyLatentImage",
     "inputs": {
-      "width": 736,
+      "width": 720,
       "height": 1280,
       "batch_size": 1
     },
     "_meta": {
-      "title": "画布 736 x 1280"
+      "title": "画布 720 x 1280"
     }
   },
   "6": {

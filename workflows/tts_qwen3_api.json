@@ -1,7 +1,7 @@
 {
   "10": {
     "inputs": {
-      "text": "我想回家"
+      "text": "示例台词"
     },
     "class_type": "CR Text",
     "_meta": {
@@ -13,7 +13,7 @@
   },
   "11": {
     "inputs": {
-      "text": "小女孩，天籁"
+      "text": "示例音色描述"
     },
     "class_type": "CR Text",
     "_meta": {
@@ -65,7 +65,7 @@
         0
       ],
       "language": "Chinese",
-      "seed": 285561420783644,
+      "seed": 880000,
       "model": [
         "13",
         0

@@ -157,7 +157,7 @@
 - **已确认正确**：BPM / 调性不写 Caption 而走元数据参数；空 `[Intro]` / `[Outro]`；括号=背景和声；`duration` 是引导而非精确指令；`[end]` 不在官方标记清单内。
 - **新发现需留意**：
   - 官方对**带歌词歌曲推荐 `duration=-1` 自动检测**；本项目为了音画对轴强制预算时长，属于有意偏离，需实机对比后确认。
-  - `workflows/acestep_api.json` 节点 94 硬编码 `bpm=128`、`keyscale="G major"`、`duration=185.2`：`run_acestep()` 对 `duration` / `seconds` 是**无条件写入**（`project.json` 未给时用默认 150s），模板里的 185.2 不会生效；`bpm` / `keyscale` 仅在 `project.json` 显式给出时才写入，未指定时保留模板硬编码值，等于禁用 LM 自动推断。若要"自动"需在模板里留空 / 传 None。
+  - `workflows/acestep_api.json` 节点 94 硬编码 `bpm=128`、`keyscale="G major"`、`duration=150`（原模板值 185.2，已改为占位）：`run_acestep()` 对 `duration` / `seconds` 是**无条件写入**（`project.json` 未给时用默认 150s），模板里的占位时长不会生效；`bpm` / `keyscale` 仅在 `project.json` 显式给出时才写入，未指定时保留模板硬编码值，等于禁用 LM 自动推断。**节点不支持留空/None 自动推断**：本机 ComfyUI 节点定义（`comfy_extras/nodes_ace.py`）中 `bpm` 为 `Int` 且 `min=10`、`keyscale` 为固定音名 `Combo`，传空值会被校验拒绝；要改变速度/调性只能在 `project.json` 中显式指定。
   - 歌词写作补充：每行 **6–10 个音节**、同位置行长度接近；可用 `[Chorus - anthemic]` 这类组合标记，但不要堆叠过多，否则标记本身可能被唱出。
   - 官方批量 8 + 自动打分用于"同一首歌多变体抽卡"；本项目的批量是"不同镜头并行提交"，两者不要混写。
 

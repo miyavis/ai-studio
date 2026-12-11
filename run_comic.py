@@ -20,18 +20,19 @@ from core.comfy_client import (
     set_output_prefix,
     wait_for_all,
 )
-from core.pipeline import has_failures, print_status_summary, run_pipeline, temporary_work_dir
+from core.pipeline import has_failures, print_status_summary, run_pipeline, stage_banner, temporary_work_dir
 from core.project import validate_project
 from core.media_utils import (
-    archive_existing_movie,
     concat_video_segments,
+    finalize_movie,
     media_dur,
     run_ffmpeg,
     srt_time,
 )
 from core.music_tags import sanitize_music_tags
 from core.h3_grid import H3_MAX_FRAMES
-from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep
+from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep, target_resolution
+from core.workflow_template import find_nodes, set_params
 
 H3_MAX_SECONDS = H3_MAX_FRAMES / FPS
 
@@ -40,6 +41,16 @@ TTS_QWEN3_WF_PATH = BASE_DIR / "workflows" / "tts_qwen3_api.json"
 T2I_WF_PATH = BASE_DIR / "workflows" / "t2i_comic_api.json"
 H3_WF_PATH = BASE_DIR / "workflows" / "h3_api.json"
 COMIC_ROOT = BASE_DIR / "projects" / "comic"
+
+# 唯一的阶段声明表：编号打印与实际执行顺序都从这里派生。
+COMIC_STAGES = (
+    "生成器乐配乐",
+    "多角色配音与时长对齐",
+    "绘制首帧",
+    "渲染 H3 视频",
+    "生成台词字幕",
+    "混音与成片合成",
+)
 
 QWEN3_VOICE_DESIGN = {
     "旁白": ("成熟稳重的男声旁白，吐字清晰，富有故事感与悬念张力，语速适中偏快", 1008601),
@@ -63,7 +74,7 @@ def step1_generate_bgm(music_cfg: dict, out_dir: Path):
   if list(out_dir.glob("bgm.*")):
     print(">>> 检测到已存在配乐文件 bgm.*，跳过重复生成。")
     return True
-  print("\n================ [阶段 1/5] 自动生成漫剧纯器乐配乐 ================")
+  print(stage_banner(COMIC_STAGES, "生成器乐配乐", "自动生成漫剧纯器乐配乐"))
   raw_tags = music_cfg.get("tags", "cinematic background score, dramatic atmosphere")
   tags = sanitize_music_tags(
       f"{raw_tags}, instrumental only, no vocals, no singing",
@@ -103,16 +114,16 @@ def _norm_speaker(spk: str) -> str:
 
 def _build_qwen3_workflow(base_wf: dict, sid: int, text: str, instruct: str, seed: int) -> dict:
   wf = json.loads(json.dumps(base_wf))
-  for node in wf.values():
-    ct, inp = node.get("class_type", ""), node.get("inputs", {})
-    if ct == "Qwen3VoiceDesign":
-      inp["seed"], inp["language"] = int(seed), "Chinese"
-      for field, val in (("text", text), ("instruct", instruct)):
-        ref = inp.get(field)
-        if isinstance(ref, list) and str(ref[0]) in wf:
-          wf[str(ref[0])].setdefault("inputs", {})["text"] = val
-        else:
-          inp[field] = val
+  for _key, node in find_nodes(wf, "voice_design"):
+    inp = node.setdefault("inputs", {})
+    set_params(node, "seed", int(seed))
+    set_params(node, "language", "Chinese")
+    for field, val in (("text", text), ("instruct", instruct)):
+      ref = inp.get(field)
+      if isinstance(ref, list) and str(ref[0]) in wf:
+        wf[str(ref[0])].setdefault("inputs", {})["text"] = val
+      else:
+        inp[field] = val
   set_output_prefix(wf, f"audio/tts_{sid:03d}")
   return wf
 
@@ -196,7 +207,10 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
 
   use_qwen3 = TTS_QWEN3_WF_PATH.exists() and str(project.get("tts_engine", "qwen3")).lower() != "edge"
   qwen3_wf = load_json_tolerant(TTS_QWEN3_WF_PATH) if use_qwen3 else None
-  print(f"\n================ [阶段 2/5] 多角色 AI 自动配音（{'本地 Qwen3-TTS' if use_qwen3 else '云端 Edge-TTS'}） ================")
+  print(stage_banner(
+      COMIC_STAGES, "多角色配音与时长对齐",
+      f"多角色 AI 自动配音（{'本地 Qwen3-TTS' if use_qwen3 else '云端 Edge-TTS'}）",
+  ))
 
   tts_dir = out_dir / "tts"
   tts_dir.mkdir(exist_ok=True)
@@ -324,12 +338,30 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
   if not bgms or any(not (out_dir / f"shot_{s['shot_id']:03d}.mp4").exists() for s in shots):
     raise RuntimeError("缺少 BGM 或部分镜头视频，无法合成漫剧成片")
 
-  print("\n================ [阶段 5/5] 音画对齐 + 混音 + 硬字幕烧录成片 ================")
+  print(stage_banner(COMIC_STAGES, "混音与成片合成", "音画对齐 + 混音 + 硬字幕烧录成片"))
   frames_all = [max(1, int(round(float(durations[i]) * FPS))) for i in range(len(shots))]
   total_target = sum(frames_all) / FPS
-  dst = archive_existing_movie(out_dir)
+  bgm_dur = media_dur(bgms[0])
+  leftover = bgm_dur - total_target
+  fade_tail = leftover > 5.0
+  if fade_tail:
+    print(
+        f"  [警告] 配乐 {bgm_dur:.1f}s 比成片目标 {total_target:.1f}s 长 {leftover:.1f}s，"
+        "结尾将被截断；已加 2.5s 淡出。"
+    )
+  fade_suffix = ""
+  fade_af = ""
+  fade_label = "[aout]"
+  if fade_tail:
+    st = max(0.0, total_target - 2.5)
+    fade_suffix = f";[aout]afade=t=out:st={st:.3f}:d=2.5[aoutf]"
+    fade_af = f",afade=t=out:st={st:.3f}:d=2.5"
+    fade_label = "[aoutf]"
   with temporary_work_dir(out_dir / "_compose") as tmp:
-    listfile = concat_video_segments(shots, frames_all, out_dir, tmp, "480:864")
+    tmp_movie = tmp / "成片.mp4"
+    target_size = target_resolution(H3_WF_PATH) or (480, 864)
+    print(f"  -> 合成目标尺寸 {target_size[0]}x{target_size[1]}（保留原比例并补边）")
+    listfile = concat_video_segments(shots, frames_all, out_dir, tmp, target_size)
 
     tts_dir = out_dir / "tts"
     full_voice = None
@@ -376,15 +408,16 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
             "-i", str(full_voice), "-i", str(ambience),
             "-filter_complex",
             f"[1:a]volume=-20dB[bgm];[2:a]volume=+2dB[vox];[3:a]volume={amb_gain:g}dB[amb];"
-            "[bgm][vox][amb]amix=inputs=3:duration=shortest:normalize=0[aout]",
-            "-map", "0:v:0", "-map", "[aout]",
+            f"[bgm][vox][amb]amix=inputs=3:duration=shortest:normalize=0[aout]{fade_suffix}",
+            "-map", "0:v:0", "-map", fade_label,
         ]
       else:
         cmd = [
             "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
             "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]), "-i", str(full_voice),
-            "-filter_complex", "[1:a]volume=-20dB[bgm];[2:a]volume=+2dB[vox];[bgm][vox]amix=inputs=2:duration=shortest:normalize=0[aout]",
-            "-map", "0:v:0", "-map", "[aout]",
+            "-filter_complex",
+            f"[1:a]volume=-20dB[bgm];[2:a]volume=+2dB[vox];[bgm][vox]amix=inputs=2:duration=shortest:normalize=0[aout]{fade_suffix}",
+            "-map", "0:v:0", "-map", fade_label,
         ]
     else:
       if ambience and ambience.exists():
@@ -393,20 +426,22 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
             "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]), "-i", str(ambience),
             "-filter_complex",
             f"[1:a]volume=-16dB[bgm];[2:a]volume={amb_gain:g}dB[amb];"
-            "[bgm][amb]amix=inputs=2:duration=shortest:normalize=0[aout]",
-            "-map", "0:v:0", "-map", "[aout]",
+            f"[bgm][amb]amix=inputs=2:duration=shortest:normalize=0[aout]{fade_suffix}",
+            "-map", "0:v:0", "-map", fade_label,
         ]
       else:
         cmd = [
             "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
             "-i", str(listfile), "-stream_loop", "-1", "-i", str(bgms[0]),
-            "-map", "0:v:0", "-map", "1:a:0", "-af", "volume=-16dB",
+            "-map", "0:v:0", "-map", "1:a:0", "-af", "volume=-16dB" + fade_af,
         ]
 
     cmd += (vf_args + ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p"]) if vf_args else ["-c:v", "copy"]
-    cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{total_target:.3f}", str(dst)]
+    cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{total_target:.3f}", str(tmp_movie)]
     run_ffmpeg(cmd, check=True)
-  print(f"  -> 漫剧成片已合成: {dst.name}（{media_dur(dst):.2f}s）")
+    final = finalize_movie(tmp_movie, out_dir)
+  print(f"  -> 漫剧成片已合成: {final.name}（{media_dur(final):.2f}s）")
+
 
 def main():
   logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -452,14 +487,19 @@ def main():
       if validated.get("compose", True):
         step4_compose(validated, ordered_shots(validated), state["durations"], out_dir)
 
-    run_pipeline(project, [
-        ("生成器乐配乐", bgm),
-        ("多角色配音与时长对齐", voices),
-        ("绘制首帧", frames),
-        ("渲染 H3 视频", videos),
-        ("生成台词字幕", subtitles),
-        ("混音与成片合成", compose),
-    ], str(project_path), state=state)
+    callbacks = {
+        "生成器乐配乐": bgm,
+        "多角色配音与时长对齐": voices,
+        "绘制首帧": frames,
+        "渲染 H3 视频": videos,
+        "生成台词字幕": subtitles,
+        "混音与成片合成": compose,
+    }
+    run_pipeline(
+        project,
+        [(name, callbacks[name]) for name in COMIC_STAGES],
+        str(project_path), state=state,
+    )
     print_status_summary(state)
     if has_failures(state):
       exit_code = 1

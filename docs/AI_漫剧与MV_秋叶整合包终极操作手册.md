@@ -14,8 +14,8 @@
 D:\AI_Studio\
 ├── workflows\                       <-- 固定工作流模板（配置一次永久复用）
 │   ├── acestep_api.json             <-- ACE-Step 1.5 生歌/配乐工作流
-│   ├── t2i_comic_api.json           <-- 竖屏漫剧文生图首帧工作流（画布固定 736 × 1280）
-│   ├── t2i_mv_api.json              <-- 横屏 MV 文生图首帧工作流（画布固定 1280 × 736）
+│   ├── t2i_comic_api.json           <-- 竖屏漫剧文生图首帧工作流（画布固定 720 × 1280，严格 9:16）
+│   ├── t2i_mv_api.json              <-- 横屏 MV 文生图首帧工作流（画布固定 1280 × 720，严格 16:9）
 │   ├── h3_api.json                  <-- MiniMax H3 竖屏漫剧视频工作流（480 × 864）
 │   └── h3_api_mv.json               <-- MiniMax H3 横屏 MV 视频工作流（864 × 480）
 │

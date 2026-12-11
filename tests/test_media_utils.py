@@ -29,7 +29,7 @@ class RunFfmpegTests(unittest.TestCase):
 
 
 class ConcatSegmentTests(unittest.TestCase):
-    def _run(self, native_seconds, frames):
+    def _run(self, native_seconds, frames, target="864:480"):
         import tempfile
         from pathlib import Path
 
@@ -40,7 +40,7 @@ class ConcatSegmentTests(unittest.TestCase):
             with patch.object(mu, "ffmpeg_bin", return_value="ffmpeg"), \
                  patch.object(mu, "media_dur", return_value=native_seconds), \
                  patch.object(mu, "run_ffmpeg", side_effect=lambda args, **kw: calls.append(args)):
-                mu.concat_video_segments([{"shot_id": 1}], [frames], out_dir, out_dir, "864:480")
+                mu.concat_video_segments([{"shot_id": 1}], [frames], out_dir, out_dir, target)
         return calls[0]
 
     def test_longer_source_is_truncated_not_retimed(self):
@@ -55,6 +55,20 @@ class ConcatSegmentTests(unittest.TestCase):
         joined = " ".join(args)
         self.assertNotIn("setpts", joined)
         self.assertIn("tpad=stop_mode=clone", joined)
+
+    def test_scale_preserves_aspect_and_pads_to_target(self):
+        args = self._run(4.0, 96, (864, 480))
+        joined = " ".join(args)
+        self.assertIn("force_original_aspect_ratio=decrease", joined)
+        self.assertIn("pad=864:480:(ow-iw)/2:(oh-ih)/2", joined)
+        self.assertNotIn("scale=864:480,", joined)
+
+    def test_target_resolution_from_workflow(self):
+        from core.workflow_runner import target_resolution
+        import run_comic
+        import run_mv
+        self.assertEqual(target_resolution(run_comic.H3_WF_PATH), (480, 864))
+        self.assertEqual(target_resolution(run_mv.H3_WF_PATH), (864, 480))
 
 
 if __name__ == "__main__":

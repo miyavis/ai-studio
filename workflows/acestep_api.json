@@ -1,7 +1,7 @@
 {
   "3": {
     "inputs": {
-      "seed": 31,
+      "seed": 0,
       "steps": 8,
       "cfg": 1,
       "sampler_name": "euler",
@@ -82,10 +82,10 @@
   "94": {
     "inputs": {
       "tags": "pop, female vocal, warm and bright, nostalgic, catchy chorus, mandarin chinese lyrics, modern pop production, acoustic guitar, piano, soft synth pads, punchy drums, warm bass, radio-ready mix",
-      "lyrics": "[intro]\n\n[verse]\n晚风把落日染成橘黄\n你骑车经过我身旁\n蝉声把街道吹得好长\n我数着影子跟着你晃\n\n[pre-chorus]\n心跳比蝉鸣更响\n夏天在掌心发烫\n如果时间能放慢\n我想停在这一秒上\n\n[chorus]\n借我一整个夏天的光\n照亮你眼里的晴朗\n不用讲什么地老天荒\n只要你回头，看我在你身旁\n借我一整个夏天的光\n\n[verse]\n自行车的铃声摇碎夕阳\n你笑的时候风都变凉\n我把没说出口的话\n藏在书包最深的地方\n\n[pre-chorus]\n心跳比蝉鸣更响\n夏天在掌心发烫\n如果时间能放慢\n我想停在这一秒上\n\n[chorus]\n借我一整个夏天的光\n照亮你眼里的晴朗\n不用讲什么地老天荒\n只要你回头，看我在你身旁\n借我一整个夏天的光\n\n[bridge]\n多年以后我们都会遗忘\n忘记蝉声，忘记那条巷\n但我会记得那个夏天\n记得你笑得那么亮\n\n[chorus]\n借我一整个夏天的光\n照亮你眼里的晴朗\n不用讲什么地老天荒\n只要你回头，看我在你身旁\n借我一整个夏天的光\n\n[outro]\n夏天的光，还没散场\n还没散场",
-      "seed": 31,
+      "lyrics": "",
+      "seed": 0,
       "bpm": 128,
-      "duration": 185.2,
+      "duration": 150,
       "timesignature": "4",
       "language": "zh",
       "keyscale": "G major",
@@ -120,7 +120,7 @@
   },
   "98": {
     "inputs": {
-      "seconds": 185.2,
+      "seconds": 150,
       "batch_size": 1
     },
     "class_type": "EmptyAceStep1.5LatentAudio",

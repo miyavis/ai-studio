@@ -10,6 +10,7 @@ env/
 
 # 本地运行产物
 output/
+projects/
 *.log
 
 # IDE / 系统

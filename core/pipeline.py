@@ -7,7 +7,7 @@ import shutil
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Optional
+from typing import Callable, Iterable, Iterator, Optional, Sequence
 
 from .project import validate_project
 
@@ -35,6 +35,19 @@ def temporary_work_dir(path: Path, *, preserve_on_error: bool = True) -> Iterato
     raise
   else:
     shutil.rmtree(scratch, ignore_errors=True)
+
+
+def stage_banner(stages: Sequence[str], name: str, text: str = "") -> str:
+  """Build a numbered stage banner from the single declarative stage table.
+
+  Callers pass the same stage names they hand to ``run_pipeline``, so the
+  printed ``x/N`` can never drift from the stages actually executed.
+  """
+  names = list(stages)
+  if name not in names:
+    raise ValueError(f"阶段 {name!r} 不在阶段表中：{names}")
+  index = names.index(name) + 1
+  return f"\n================ [阶段 {index}/{len(names)}] {text or name} ================"
 
 
 def run_pipeline(

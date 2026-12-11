@@ -11,7 +11,7 @@
 | 横屏音乐 MV | `run_mv.py` | 原生编曲一次直出 → ASR 智能掐头去尾 + 音画对轴 → 首帧 → H3 视频 → SRT/LRC/切点表 → 合成 `成片.mp4` |
 | 竖屏漫剧 | `run_comic.py` | 器乐 BGM → 本地 Qwen3-TTS（失败回退 Edge-TTS）多角色配音 → 首帧 → H3 视频 → 台词/字幕 → 混音 + 硬字幕烧录成片 |
 
-两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*` 会自动跳过，便于删掉单镜素材后只重做该镜再重新合成。首帧、视频与本地 Qwen3-TTS 现在按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。高潮镜可按 `refine` 设置做二采精修。
+两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*` 会自动跳过。首帧与视频按**内容指纹**续跑（提示词、时长、seed、首帧素材或工作流变化后会自动重做该镜而不是静默复用旧片），指纹记录在输出目录的 `.render_fingerprints.json`；删掉单镜素材后重跑只补该镜再重新合成。首帧、视频与本地 Qwen3-TTS 现在按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。高潮镜可按 `refine` 设置做二采精修。
 
 ## 前置条件
 
@@ -37,7 +37,7 @@
    - `启动MV生产.bat`
    - `启动漫剧生产.bat`
 
-   不带参数时自动选取对应根目录**最近修改**的 `project.json`；也可把 `project.json` 或其所在目录拖到 `.bat` 上，或传参给 `.ps1`：
+   没有参数时，若根目录只有一个 `project.json` 直接使用；有多个则在终端中选择序号（非交互环境必须传入 `project.json` 或目录）。也可把 `project.json` 或其所在目录拖到 `.bat` 上，或传参给 `.ps1`：
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\启动MV生产.ps1 "D:\ai-studio\projects\mv\示例歌曲\project.json"
