@@ -3,7 +3,6 @@
 Only explicitly selected shots are processed. The rest are covered by shot
 design (back / side / hand / insert shots), so no lip-sync is needed.
 """
-import json
 import os
 import time
 from pathlib import Path
@@ -12,6 +11,15 @@ from .comfy_client import CFG, COMFY_OUTPUT_DIR, queue_prompt, wait_for_completi
 from .media_utils import run_ffmpeg
 
 LIPSYNC_CFG = CFG.get("lipsync") or {}
+
+# Fallback wording only; project.json normally supplies the real description.
+DEFAULT_POSITIVE = (
+    "A character facing the camera and speaking, clear facial features, "
+    "cinematic lighting, detailed face, stable framing"
+)
+DEFAULT_NEGATIVE = (
+    "low quality, blurry, deformed, extra limbs, bad hands, watermark, text")
+SPEAKING_SUFFIX = "speaking, lips moving with the spoken line"
 
 
 def enabled() -> bool:
@@ -35,6 +43,37 @@ def selected_ids(project: dict | None = None) -> set:
     if shot.get("lipsync") is True:
       ids.add(int(shot["shot_id"]))
   return ids
+
+
+def positive_prompt(project: dict | None = None) -> str:
+  """Text prompt for the lip-sync model, derived from the project itself.
+
+  `project.json` may override it with `lipsync.positive_prompt`; otherwise it
+  is assembled from `character_anchor` + `style_suffix`, so any character or
+  art style works without touching this module.
+  """
+  project = project or {}
+  declared = project.get("lipsync") or {}
+  override = str(declared.get("positive_prompt", "") or "").strip()
+  if override:
+    return override
+  parts = [
+      str(project.get("character_anchor", "") or "").strip(),
+      str(project.get("style_suffix", "") or "").strip(),
+  ]
+  parts = [p for p in parts if p]
+  if not parts:
+    return DEFAULT_POSITIVE
+  return f"{' '.join(parts)}, {SPEAKING_SUFFIX}"
+
+
+def negative_prompt(project: dict | None = None) -> str:
+  project = project or {}
+  declared = project.get("lipsync") or {}
+  override = str(declared.get("negative_prompt", "") or "").strip()
+  if override:
+    return override
+  return str(project.get("negative_prompt", "") or "").strip() or DEFAULT_NEGATIVE
 
 
 def frames_for(duration: float, fps: int) -> int:
@@ -72,7 +111,7 @@ def _prepare_inputs(keyframe: Path, voice: Path, width: int, height: int,
 
 
 def build_prompt(kf_name: str, voice_name: str, frames: int, fps: int,
-                 stamp: str) -> dict:
+                 stamp: str, project: dict | None = None) -> dict:
   model = str(LIPSYNC_CFG.get(
       "model", "LongCat\\LongCat-Avatar-15_comfy-Q3_K_M.gguf"))
   blocks = int(LIPSYNC_CFG.get("block_swap", 15))
@@ -106,11 +145,8 @@ def build_prompt(kf_name: str, voice_name: str, frames: int, fps: int,
       "ref_mask_frame_range": 3, "ref_latent": ["6", 0]})
   add(8, "WanVideoTextEncodeCached", {
       "model_name": "umt5-xxl-enc-fp8_e4m3fn.safetensors", "precision": "bf16",
-      "positive_prompt": (
-          "A young woman with long cyan hair and a white lace dress, speaking "
-          "emotionally, cinematic lighting, detailed face, slow camera push-in"),
-      "negative_prompt": (
-          "low quality, blurry, deformed, extra limbs, bad hands, watermark, text"),
+      "positive_prompt": positive_prompt(project),
+      "negative_prompt": negative_prompt(project),
       "quantization": "fp8_e4m3fn", "use_disk_cache": True, "device": "gpu"})
   add(9, "WanVideoBlockSwap", {
       "blocks_to_swap": blocks, "offload_img_emb": False, "offload_txt_emb": False,
@@ -138,14 +174,14 @@ def build_prompt(kf_name: str, voice_name: str, frames: int, fps: int,
 
 
 def run_lipsync(keyframe: Path, voice: Path, dst: Path, duration: float,
-                fps: int) -> bool:
+                fps: int, project: dict | None = None) -> bool:
   """Render a lip-synced replacement for one shot. Never touches dst on failure."""
   frames = frames_for(duration, fps)
   stamp = f"{int(time.time())}_{os.getpid()}"
   kf_name, voice_name = _prepare_inputs(
       keyframe, voice, int(LIPSYNC_CFG.get("width", 480)),
       int(LIPSYNC_CFG.get("height", 864)), frames, fps, stamp)
-  prompt = build_prompt(kf_name, voice_name, frames, fps, stamp)
+  prompt = build_prompt(kf_name, voice_name, frames, fps, stamp, project)
   pid = queue_prompt(prompt)
   print(f"  -> 对口型任务已提交：{pid}（{frames} 帧）", flush=True)
   hist = wait_for_completion(pid, timeout_sec=1800)

@@ -228,6 +228,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 4. **关键镜对口型（可选，`project.json` 的 `lipsync`；config 仅机器参数）**：
    - 只在 `project.json` 的 `lipsync.shot_ids` 指定的正脸镜（默认 15、26）上生效：先按 `width/height`（默认 480×864）缩小首帧、按帧数补齐 TTS，再用 LongCat 1.5 八步蒸馏重生成唇形并替换该镜视频；实机约 10 分钟/镜。
    - 帧数自动满足 `N-1` 可被 4 整除（LongCat 分组约束），音频自动补 20ms 余量；失败时保留原视频并记 `fallback`，不阻断成片。
+   - 提示词不写死：默认由 `project.json` 的 `character_anchor` + `style_suffix` 拼正向提示词、负向提示词取 `negative_prompt`；需要特写镜头可再用 `project.json` 的 `lipsync.positive_prompt` / `lipsync.negative_prompt` 覆盖。
    - 其余镜头靠分镜规避（背/侧/手部/空镜），不做对口型；本项目 5/6/13/17/23 仍是正面/侧面/中景，未重拍前不会对口型。
 5. **素材保留硬规矩**：
    - **永不清理**：`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*.*`、`song*.flac`、`字幕.srt`、`MV同步歌词.lrc`、`分镜切点表.txt`、`project.json`。

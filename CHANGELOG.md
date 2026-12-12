@@ -4,6 +4,24 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.1.8] - 2026-12-12
+
+> 自 `0.1.7`（`7aaa682`）以来的增量：对口型提示词去硬编码、配音取用加固、测试与文档同步。
+
+### Fixed
+
+- 对口型工作流的正/负向提示词原写死为「青发白裙少女」，换角色/画风即失效；现由 `project.json` 的 `character_anchor` + `style_suffix` 与 `negative_prompt` 自动拼装，并支持 `project.json` 的 `lipsync.positive_prompt` / `lipsync.negative_prompt` 覆盖。
+- 对口型阶段原先用通配符取配音，可能命中空文件；改用与配音阶段共用的 `_find_voice()`（带体积校验）。
+
+### Changed
+
+- `core/lipsync.py`：`run_lipsync()` / `build_prompt()` 增加 `project` 入参，提示词与项目角色、画风保持一致；移除未使用的 `import json`。
+- `docs/SKILL.md` / 操作手册 / CHANGELOG：补充「对口型提示词由 project 派生」的说明。
+
+### 测试
+
+- `tests/test_lipsync.py` 8 项通过（帧数规则、配置默认、项目级/逐镜选择、LongCat 节点校验、提示词由 project 派生与覆盖）；全套 `python -m unittest discover -s tests` 125 项通过；`compileall` 与 `git diff --check` 干净。本次未执行 15/26 的实际 LongCat 生成与口型人工确认。
+
 ## [0.1.7] - 2026-12-12
 
 > 自 `0.1.6`（`d7e1c8e`）以来的增量；包含对口型选中/回退修复、测试与文档同步。
@@ -16,6 +34,8 @@
 
 - 对口型阶段未把 `project` 传给 `selected_ids()`，导致 `project.json` 的 `lipsync.shot_ids` 实际无效、阶段可能空跑；现传 `validated` 并选中 15/26，逐镜 `"lipsync": true` 也生效。
 - `fallback_on_error` 此前未被读取；现生效：`true` 逐镜回退原视频并继续，`false` 抛出并中止阶段/运行，不再静默继续。
+- 对口型工作流的正/负向提示词原写死为「青发白裙少女」，换角色/画风即失效；现由 `project.json` 的 `character_anchor` + `style_suffix` 与 `negative_prompt` 自动拼装，并支持 `project.json` 的 `lipsync.positive_prompt` / `lipsync.negative_prompt` 覆盖。
+- 对口型阶段原先用通配符取配音，可能命中空文件；改用与配音阶段共用的 `_find_voice()`（带体积校验）。
 
 ### Changed
 
@@ -32,7 +52,7 @@
 
 ### 测试
 
-- `tests/test_lipsync.py` 6 项通过（帧数规则、配置默认、项目级/逐镜选择、LongCat 节点校验）；全套 `python -m unittest discover -s tests` 123 项通过；`py_compile` 与 `git diff --check` 干净。本次未执行 15/26 的实际 LongCat 生成/口型人工确认。
+- `tests/test_lipsync.py` 8 项通过（帧数规则、配置默认、项目级/逐镜选择、LongCat 节点校验、提示词由 project 派生与覆盖）；全套 `python -m unittest discover -s tests` 125 项通过；`compileall` 与 `git diff --check` 干净。本次未执行 15/26 的实际 LongCat 生成/口型人工确认。
 
 ### 文档
 

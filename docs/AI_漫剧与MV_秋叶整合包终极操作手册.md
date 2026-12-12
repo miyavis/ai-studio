@@ -74,6 +74,7 @@ D:\AI_Studio\
    ```
 
    > `lipsync.shot_ids` 写 `project.json`，不是上面的 `config.json` 块；后者只放机器级参数。
+   > 对口型的提示词也不写死：默认由 `project.json` 的 `character_anchor` + `style_suffix` 与 `negative_prompt` 自动拼装；需要特写镜头可额外写 `project.json` 的 `lipsync.positive_prompt` / `lipsync.negative_prompt` 覆盖。
 
    - `aki_python` 留空时，启动器会按「环境变量 `COMFY_PYTHON` → 扫描 C~G 盘 `ComfyUI-aki*\python\python.exe`」自动找。
    - `comfy_output` 留空时，脚本由 `python.exe` 向上两级反推 `\ComfyUI\output`。

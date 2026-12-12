@@ -499,14 +499,15 @@ def main():
           continue
         video = out_dir / f"shot_{sid:03d}.mp4"
         keyframe = keyframes_dir / f"{sid:03d}.png"
-        voices = sorted((out_dir / "tts").glob(f"voice_{sid:03d}.*"))
-        if not (video.is_file() and keyframe.is_file() and voices):
+        voice = _find_voice(out_dir / "tts", sid)
+        if not (video.is_file() and keyframe.is_file() and voice):
           state.setdefault("status", {})[f"对口型_{sid}"] = "skipped"
           print(f"  [跳过] 第 {sid:03d} 镜对口型：缺少视频/首帧/配音")
           continue
         try:
           ok = lipsync_module.run_lipsync(
-              keyframe, voices[0], video, float(state["durations"][idx]), FPS)
+              keyframe, voice, video, float(state["durations"][idx]), FPS,
+              project=validated)
           if not ok and not fallback:
             raise RuntimeError("对口型返回失败")
           outcome = "success" if ok else "failed"
