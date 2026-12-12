@@ -246,8 +246,9 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
       candidate = tts_dir / f"voice_{sid:03d}.flac"
       if candidate.exists():
         audio_file = candidate
-        report[f"配音_{sid}"] = "success"
-        print(f"  -> 第 {sid:03d} 镜本地配音已保存 [{request['speaker'] or '旁白'}]")
+    if audio_file and sid in qwen3_results and qwen3_results.get(sid):
+      report[f"配音_{sid}"] = "success"
+      print(f"  -> 第 {sid:03d} 镜本地配音已保存/命中 [{request['speaker'] or '旁白'}]")
 
     if not audio_file:
       try:

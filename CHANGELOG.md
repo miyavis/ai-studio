@@ -27,6 +27,7 @@
 
 - `python -m unittest discover -s tests -t .` → 114 项通过；`python -m compileall -q core run_mv.py run_comic.py tests` 通过。
 - 本次增量共 22 个文件，+863 / -175 行。
+- 实机 A/B（ComfyUI 0.48.2 / RTX 5070，详见 `docs/REAL_ENV_VERIFICATION_RESULT.md`）：ACE 空歌词冒烟 7.6s 通过；t2i cfg 2 vs 4 与 H3 2 步 vs 4 步均无明显质量收益，维持 cfg 2.0 / H3 2 步 / ACE 8 步 cfg1。
 
 ## [0.1.5] - 2026-12-09
 
