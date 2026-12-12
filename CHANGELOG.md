@@ -4,7 +4,9 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.1.6] - 2026-12-12
+
+> 自 `0.1.5`（`34deb5e`）以来的增量；提交 `b7a4081`。
 
 ### Fixed
 
@@ -20,6 +22,11 @@
 - 工作流模板清理（仅模板占位值，运行时仍由 runner 覆盖）：漫剧首帧改为 720×1280、MV 首帧改为 1280×720（均为严格 9:16 / 16:9）；ACE-Step 示例歌词清空、时长占位改为 150s、seed 置 0；Qwen3-TTS 种子改为 32 位 880000、示例文案改为占位文本。保留 ACE 8 步/cfg1 与 TTS 节点结构。
 - 工作流注入改为声明式参数模板（`core/workflow_template.py`）：注入点按"角色 + 逻辑参数"查找节点，节点改名只需改一处模板规则，并由离线测试覆盖。
 - `projects/` 默认加入 `.gitignore`，素材与成片不进入版本库（`project.json` 如需追踪需单独处理）。
+
+### 验证
+
+- `python -m unittest discover -s tests -t .` → 114 项通过；`python -m compileall -q core run_mv.py run_comic.py tests` 通过。
+- 本次增量共 22 个文件，+863 / -175 行。
 
 ## [0.1.5] - 2026-12-09
 
