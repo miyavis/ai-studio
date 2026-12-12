@@ -4,13 +4,27 @@
   "comfy_url": "http://127.0.0.1:8188",
   "comfy_output": "",
   "fps": 24,
+  "delivery_size": {
+    "comic": [768, 1376],
+    "mv": [1376, 768]
+  },
   "batch_size": 2,
   "max_batch_size": 8,
   "poll_history_limit": 0,
   "refine": {
     "enabled": true,
+    "apply_to": "all",
     "steps": 6,
     "denoise": 0.5
+  },
+  "lipsync": {
+    "enabled": true,
+    "width": 480,
+    "height": 864,
+    "audio_cfg": 3.0,
+    "block_swap": 15,
+    "model": "LongCat\\LongCat-Avatar-15_comfy-Q3_K_M.gguf",
+    "fallback_on_error": true
   },
   "_说明": "studio_dir / aki_python / comfy_output 全部留空即全自动动态探测，整套文件夹复制到任何路径都能直接运行。"
 }

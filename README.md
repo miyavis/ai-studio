@@ -11,7 +11,7 @@
 | 横屏音乐 MV | `run_mv.py` | 原生编曲一次直出 → ASR 智能掐头去尾 + 音画对轴 → 首帧 → H3 视频 → SRT/LRC/切点表 → 合成 `成片.mp4` |
 | 竖屏漫剧 | `run_comic.py` | 器乐 BGM → 本地 Qwen3-TTS（失败回退 Edge-TTS）多角色配音 → 首帧 → H3 视频 → 台词/字幕 → 混音 + 硬字幕烧录成片 |
 
-两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*` 会自动跳过。首帧与视频按**内容指纹**续跑（提示词、时长、seed、首帧素材或工作流变化后会自动重做该镜而不是静默复用旧片），指纹记录在输出目录的 `.render_fingerprints.json`；删掉单镜素材后重跑只补该镜再重新合成。首帧、视频与本地 Qwen3-TTS 现在按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。高潮镜可按 `refine` 设置做二采精修。
+两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*` 会自动跳过。首帧与视频按**内容指纹**续跑（提示词、时长、seed、首帧素材或工作流变化后会自动重做该镜而不是静默复用旧片），指纹记录在输出目录的 `.render_fingerprints.json`；删掉单镜素材后重跑只补该镜再重新合成。首帧、视频与本地 Qwen3-TTS 现在按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。二采精修范围由 `config.json` 的 `refine.apply_to` 控制：`all` 为全部镜头，`climax` 为仅高潮镜。
 
 ## 前置条件
 
@@ -55,9 +55,11 @@
 | `comfy_url` | ComfyUI 地址，默认 `http://127.0.0.1:8188`；环境变量 `COMFY_URL` 优先 |
 | `comfy_output` | ComfyUI 输出目录；留空时从 `aki_python` 推导 |
 | `fps` | 出片帧率，默认 24 |
+| `delivery_size` | 最终交付尺寸：`comic` / `mv` 各一组 `[宽, 高]`，默认 `768×1376` / `1376×768`（即精修后的物理像素）。可用 `project.json` 的 `delivery_size` 覆盖；要 1080p 需另加最终超分，插值补不了细节 |
 | `batch_size` / `max_batch_size` | 批量提交大小与硬上限（默认 2 / 8）；只减少提交与轮询开销，不并发执行 GPU 作业 |
 | `poll_history_limit` | 批量轮询时 `/history` 的历史条数上限；0 表示不限制 |
-| `refine.enabled` / `steps` / `denoise` | 高潮镜二采精修开关与参数；二采 OOM 时关闭或调低 |
+| `refine.enabled` / `apply_to` / `steps` / `denoise` | 二采精修开关、范围（`all` 全部 / `climax` 仅高潮）、步数与重绘强度；OOM 时先改 `climax` 或关闭、再调低 steps/denoise |
+| `lipsync.enabled` / `width` / `height` / `audio_cfg` / `block_swap` / `model` / `fallback_on_error` | 可选对口型：只对 `project.json` 的 `lipsync.shot_ids`（或逐镜 `"lipsync": true`）里的正脸关键镜做 LongCat 480P 嘴型（默认 15、26）；`config.json` 只放机器参数。其余镜按分镜规避；本项目 5/6/13/17/23 仍是正面/侧面/中景，未重拍前不会对口型。帧数自动满足 `N-1` 可被 4 整除，音频自动补边；失败自动回退原视频 |
 | `studio_dir` | 预留字段，当前脚本未使用；路径由脚本所在目录推导 |
 
 批量配置的上限由 `MAX_BATCH_SIZE` 硬编码为 8，`batch_size` 超过上限时自动收敛到 8。批量提交只减少请求开销，不并发执行 GPU 作业；ComfyUI 仍按自身队列串行渲染。
@@ -66,7 +68,7 @@
 
 - **连不上 8188**：先启动秋叶 ComfyUI，确认网页能打开再重跑；脚本支持断点续跑。
 - **缺模型**：查看对应 `workflows\*.json` 里的权重名，到整合包 `ComfyUI\models` 下逐项核对。
-- **二采 OOM**：把 `refine.enabled` 设为 `false`，或降低 `refine.steps` / `refine.denoise`。
+- **二采 OOM**：先把 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、降低 `refine.steps` / `refine.denoise`。
 - **运行中断 / 部分失败**：脚本会打印逐镜状态汇总（`success` / `failed` / `skipped` / `fallback`）；任一阶段或镜头失败时以退出码 1 结束，启动器（`.bat` / `.ps1`）会把该退出码传给调用方。成功文案只在零失败时打印。详见 `docs/OPTIMIZATION_PLAN.md` 步骤 8。
 
 ## 测试与文档

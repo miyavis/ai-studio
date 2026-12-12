@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Iterable, Optional
 
-from .comfy_client import FPS
+from .comfy_client import CFG, FPS
 
 
 def ffmpeg_bin() -> str:
@@ -170,6 +170,26 @@ def parse_target_size(value) -> tuple[int, int]:
   if w <= 0 or h <= 0:
     raise ValueError(f"目标尺寸必须为正数：{value!r}")
   return w, h
+
+
+def delivery_size(project: dict, mode: str, wf_path: Path, fallback) -> tuple[int, int]:
+  """Final output size: project override > config.json > render workflow.
+
+  Important when latent_upscale refine is enabled: the rendered shots are larger
+  than the H3 workflow canvas, so the compose target must not silently shrink
+  them back to the base resolution.
+  """
+  raw = (project or {}).get("delivery_size")
+  source = "project.json"
+  if raw is None:
+    raw = (CFG.get("delivery_size") or {}).get(mode)
+    source = "config.json"
+  if raw is None:
+    raw = fallback
+    source = "H3 工作流"
+  size = parse_target_size(raw)
+  print(f"  -> 交付尺寸 {size[0]}x{size[1]}（来源：{source}）")
+  return size
 
 
 def concat_video_segments(

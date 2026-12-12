@@ -13,6 +13,7 @@ from core.pipeline import has_failures, print_status_summary, run_pipeline, stag
 from core.project import validate_project
 from core.media_utils import (
     concat_video_segments,
+    delivery_size,
     finalize_movie,
     lrc_time,
     run_ffmpeg,
@@ -398,8 +399,9 @@ def step4_compose(project: dict, shots: list, out_dir: Path, durations: list, au
     frames_all[-1] = max(1, frames_all[-1] + gap)
 
   with temporary_work_dir(out_dir / "_compose") as tmp:
-    target_size = target_resolution(H3_WF_PATH) or (864, 480)
-    print(f"  -> 合成目标尺寸 {target_size[0]}x{target_size[1]}（保留原比例并补边）")
+    target_size = delivery_size(
+        project, "mv", H3_WF_PATH, target_resolution(H3_WF_PATH) or (864, 480)
+    )
     listfile = concat_video_segments(shots, frames_all, out_dir, tmp, target_size)
     tmp_movie = tmp / "成片.mp4"
     run_ffmpeg([

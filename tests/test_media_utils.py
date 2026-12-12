@@ -1,6 +1,7 @@
 """Offline tests for the unified FFmpeg wrapper."""
 import subprocess
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from core import media_utils as mu
@@ -69,6 +70,22 @@ class ConcatSegmentTests(unittest.TestCase):
         import run_mv
         self.assertEqual(target_resolution(run_comic.H3_WF_PATH), (480, 864))
         self.assertEqual(target_resolution(run_mv.H3_WF_PATH), (864, 480))
+
+
+class DeliverySizeTests(unittest.TestCase):
+    def test_project_override_wins(self):
+        with patch.object(mu, "CFG", {"delivery_size": {"comic": [768, 1376]}}):
+            got = mu.delivery_size({"delivery_size": [100, 200]}, "comic", Path("x"), (480, 864))
+        self.assertEqual(got, (100, 200))
+
+    def test_config_fallback(self):
+        with patch.object(mu, "CFG", {"delivery_size": {"comic": [768, 1376], "mv": [1376, 768]}}):
+            self.assertEqual(mu.delivery_size({}, "comic", Path("x"), (480, 864)), (768, 1376))
+            self.assertEqual(mu.delivery_size({}, "mv", Path("x"), (864, 480)), (1376, 768))
+
+    def test_workflow_fallback(self):
+        with patch.object(mu, "CFG", {}):
+            self.assertEqual(mu.delivery_size({}, "mv", Path("x"), (864, 480)), (864, 480))
 
 
 if __name__ == "__main__":

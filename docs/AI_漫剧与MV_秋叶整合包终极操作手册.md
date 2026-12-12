@@ -1,4 +1,4 @@
-# 零基础全链路全自动 AI 漫剧 & 音乐 MV 傻瓜操作手册（秋叶整合包 + 豆包 Skill 终极版）
+﻿# 零基础全链路全自动 AI 漫剧 & 音乐 MV 傻瓜操作手册（秋叶整合包 + 豆包 Skill 终极版）
 
 > **全自动工作流全景**：
 > 在**豆包桌面端**一句话提出脑洞 ➔ 豆包自动写微小说/原创歌词并交互确认 ➔ 豆包自动在本地建目录并写入 `project.json` ➔ 豆包自动调用 **PowerShell 启动器 (`启动漫剧生产.ps1` / `启动MV生产.ps1`)** 拉起秋叶整合包 Python ➔ 自动驱动 ComfyUI 完成 **ACE-Step 1.5 防乱补生歌/配乐 ➔ 清理显存 ➔ 文生图锁定主角外貌绘首帧 ➔ 清理显存 ➔ MiniMax H3 导演台（2步极速 + 高潮二采）按节拍出视频 + 导出本地时间轴歌词** ➔ 自动合成或进剪映成片！
@@ -59,9 +59,21 @@ D:\AI_Studio\
      "comfy_url": "http://127.0.0.1:8188",
      "comfy_output": "",
      "fps": 24,
-     "refine": { "enabled": true, "steps": 6, "denoise": 0.5 }
+     "delivery_size": { "comic": [768, 1376], "mv": [1376, 768] },
+      "refine": { "enabled": true, "apply_to": "all", "steps": 6, "denoise": 0.5 },
+      "lipsync": {
+        "enabled": true,
+        "width": 480,
+        "height": 864,
+        "audio_cfg": 3.0,
+        "block_swap": 15,
+        "model": "LongCat\\LongCat-Avatar-15_comfy-Q3_K_M.gguf",
+        "fallback_on_error": true
+      }
    }
    ```
+
+   > `lipsync.shot_ids` 写 `project.json`，不是上面的 `config.json` 块；后者只放机器级参数。
 
    - `aki_python` 留空时，启动器会按「环境变量 `COMFY_PYTHON` → 扫描 C~G 盘 `ComfyUI-aki*\python\python.exe`」自动找。
    - `comfy_output` 留空时，脚本由 `python.exe` 向上两级反推 `\ComfyUI\output`。
@@ -118,7 +130,8 @@ D:\AI_Studio\
    - **ASR 智能去尾**：利用 `mediakit-cli` 识别末句人声结束时间，若后方拖有超过 7.5 秒的冗余尾奏，自动在末句后 4.5 秒处截取并做 2.5 秒平滑淡出（输出 `*_trimmed.flac`；阈值 `tail_pad` / `max_intro` / `intro_keep` 可在 `project.json` 的 `music` 中覆盖）。
 2. **H3 2 步极速 + 二采动态联动**：
    - 尊重工作流 `pi_h3_2step_adapter` 的 `steps=2` 设置，单镜渲染速度提升近一倍。
-   - `config.json` 中的 `refine.enabled`、`refine.steps`、`refine.denoise` 已与工作流 `16` 号节点打通，随时可调或一键关闭二采。
+   - `config.json` 中的 `refine.enabled`、`refine.apply_to`、`refine.steps`、`refine.denoise` 已与工作流 `16` 号节点打通：`refine.apply_to="all"`（默认）时每镜都做 latent_upscale 精修（输出约 1376×768），`"climax"` 时仅高潮镜精修；OOM 时先改 `"climax"` 或关闭，再调低 steps/denoise。
+   - `project.json` 的 `lipsync.shot_ids` 指定的正脸镜（默认 15、26）会额外做 LongCat 1.5 对口型：首帧缩至 480×864、TTS 按帧数补边、8 步蒸馏生成唇形后替换该镜视频（约 10 分钟/镜）；失败回退原视频。其余镜按背/侧/手部/空镜设计，不做对口型；本项目 5/6/13/17/23 仍是正面/侧面/中景，未重拍前不会对口型。
 3. **H3 帧网格、提示词与原生音频（脚本自动处理）**：
    - **帧网格**：官方导演台会把帧数向上吸附到 `17k+5`（5 / 22 / 39 / … / 124 / … / 362）。脚本现在直接按网格请求帧数，合成阶段**截断尾部**而不是变速，慢推镜不会被加速。
    - **时长上限**：单镜超过 15 秒（362 帧，模型训练上限）时按上限渲染并定格补齐，同时打印提示——请把这类镜头拆成两镜或缩短旁白。

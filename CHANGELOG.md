@@ -4,6 +4,45 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.1.7] - 2026-12-12
+
+> 自 `0.1.6`（`d7e1c8e`）以来的增量；包含对口型选中/回退修复、测试与文档同步。
+
+### Added
+
+- **`core/lipsync.py`** / **`tests/test_lipsync.py`**：LongCat 1.5 480P 对口型工作流、帧数规则、项目级/逐镜选择与节点测试；漫剧阶段表增至 7 阶段。
+
+### Fixed
+
+- 对口型阶段未把 `project` 传给 `selected_ids()`，导致 `project.json` 的 `lipsync.shot_ids` 实际无效、阶段可能空跑；现传 `validated` 并选中 15/26，逐镜 `"lipsync": true` 也生效。
+- `fallback_on_error` 此前未被读取；现生效：`true` 逐镜回退原视频并继续，`false` 抛出并中止阶段/运行，不再静默继续。
+
+### Changed
+
+- `docs/SKILL.md`：运镜/动作设计改为有意图的镜头语言（运镜词库 + 情绪映射表、两段结构、景别节奏、动作具体写法），禁止默认慢推；画风改为「写实 3D（默认）/ 2D 动画」二选一且两套提示词成对使用。
+- 二采精修范围改为配置驱动：`refine.apply_to="all"`（默认，全部镜头）或 `"climax"`（仅高潮镜）；实机 A/B 显示精修后分辨率 864×480 → 1376×768、耗时 +47%、显存未 OOM。
+- 新增 `delivery_size`（`config.json` 的 `comic` / `mv`，或 `project.json` 同名字段覆盖）：合成按精修后的物理尺寸交付（768×1376 / 1376×768），不再被 H3 基础分辨率缩回；要 1080p 需另加最终超分。
+- 现有漫画工程按写实 3D 三件套改写：`style_suffix` / `negative_prompt` / `character_anchor` 同步，避免风格词与 `anime girl` 锚点冲突；修正服装描述自相矛盾（`fully covering` 与 `torn tattered` 冲突导致露肤），并接入 `character_ref_image` 锁角色。
+- `character_ref_image` 只对未标记 `no_anchor` 的镜头注入，空镜/配角/插入镜不再被主角参考图串脸。
+- 新增可选对口型阶段：`project.json` 的 `lipsync.shot_ids` 指定正脸关键镜（默认 15、26），用 LongCat 1.5 八步蒸馏在 480×864 上重生成唇形并替换该镜视频；`config.json` 只放机器参数。帧数满足 `N-1` 可被 4 整除、音频自动补边，失败回退原视频。其余镜按背/侧/手部/空镜规避；本项目 5/6/13/17/23 仍是正面/侧面/中景，未重拍前不会对口型。漫剧阶段表增至 7 阶段。
+
+### 验证
+
+- 实机 A/B（详见 `docs/REAL_ENV_VERIFICATION_RESULT.md`）：t2i cfg 2 vs 4 无质量收益，维持 2.0；H3 2 步 vs 4 步几乎无差别，维持 2 步；画风 2D vs 写实 3D 差距显著，默认改为写实 3D；latent_upscale 精修有效，已推广到全部镜头。
+
+### 测试
+
+- `tests/test_lipsync.py` 6 项通过（帧数规则、配置默认、项目级/逐镜选择、LongCat 节点校验）；全套 `python -m unittest discover -s tests` 123 项通过；`py_compile` 与 `git diff --check` 干净。本次未执行 15/26 的实际 LongCat 生成/口型人工确认。
+
+### 文档
+
+- README / SKILL / 操作手册 / CHANGELOG / 验证结果统一为：`shot_ids` 放 `project.json`，`config.json` 只放机器参数；手册 config 示例移除 `shot_ids` 并加注释。MuseTalk 已装但保留，不进入主流程。
+
+### 已知 / 决策
+
+- MuseTalk 在这张青发写实 3D 脸上 DWPose 检测不到人脸（mask 为空），保留不影响流程；LongCat 1.5 8 步 / 480×864 / Q3_K_M / block_swap 15 为当前对口型路径。
+- 15/26 之外的 5/6/13/17/23 仍是正面/侧面/中景，未重拍前不会对口型；若要“其他镜用背/侧/手部规避”，需重拍/改分镜或把这些镜加入 `shot_ids`，或接受不对口型。
+
 ## [0.1.6] - 2026-12-12
 
 > 自 `0.1.5`（`34deb5e`）以来的增量；提交 `b7a4081`。

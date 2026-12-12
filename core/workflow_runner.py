@@ -155,6 +155,8 @@ def render_keyframes(
       "Picture 1 shows the character reference; keep the face, hair and outfit consistent. "
       if ref_uploaded else ""
   )
+  # Reference is only injected for shots that actually use the character anchor.
+  # no_anchor shots (empty scenes, extras, insert shots) must stay character-free.
   status, tasks, fingerprints = {}, [], {}
 
   for shot in shots:
@@ -185,7 +187,8 @@ def render_keyframes(
         t2i_prompt = f"{body}, character reference: {anchor}" if use_anchor else body
       else:
         t2i_prompt = f"{anchor}, {body}" if use_anchor else body
-      if ref_prefix:
+      shot_ref = bool(ref_uploaded and not shot.get("no_anchor"))
+      if shot_ref:
         t2i_prompt = ref_prefix + t2i_prompt
 
       seed = stable_seed("keyframe", mode, sid, t2i_prompt, anchor, proj_style, proj_neg, ref_image, wf_sig)
@@ -199,7 +202,7 @@ def render_keyframes(
         continue
 
       wf = json.loads(json.dumps(base_wf))
-      if ref_uploaded:
+      if shot_ref:
         ref_node = str(max(int(k) for k in wf if str(k).isdigit()) + 1)
         wf[ref_node] = {
             "class_type": "LoadImage",
@@ -269,7 +272,10 @@ def render_h3_videos(
     dst = out_dir / f"shot_{sid:03d}.mp4"
     try:
       climax = shot.get("is_climax", False)
-      refine_enabled = bool(REFINE_CFG.get("enabled", True)) and climax
+      refine_scope = str(REFINE_CFG.get("apply_to", "climax")).lower()
+      refine_enabled = bool(REFINE_CFG.get("enabled", True)) and (
+          refine_scope == "all" or (refine_scope == "climax" and climax)
+      )
       raw_prompt = shot["h3_motion_prompt"]
       proj = project or {}
       prompt = build_i2va_prompt(
@@ -356,7 +362,7 @@ def render_h3_videos(
 
       tag = (
           f"{dur:.2f}s | 渲染 {target_frames} 帧"
-          + (" | 高潮二采精修" if refine_enabled else " | 2步极速直出")
+          + (f" | latent_upscale 精修（{refine_scope}）" if refine_enabled else " | 2步极速直出")
       )
       print(f"  已准备第 {sid:03d} 镜{label}工作流 [{tag}]")
       set_output_prefix(wf, f"video/{sid:03d}_")
