@@ -1,10 +1,13 @@
 import json
 import random
 import shutil
+import urllib.request
 from pathlib import Path
 from .comfy_client import (
     BASE_DIR,
+    CFG,
     COMFY_OUTPUT_DIR,
+    COMFY_URL,
     FPS,
     REFINE_CFG,
     batched,
@@ -13,12 +16,16 @@ from .comfy_client import (
     queue_prompt,
     queue_prompts,
     set_output_prefix,
+    upload_audio,
     upload_image,
     wait_for_all,
     wait_for_completion,
 )
 from .h3_grid import H3_MAX_FRAMES, h3_frames_for_duration
-from .h3_prompt import DEFAULT_MUSIC, DEFAULT_SOUNDSCAPE, build_i2va_prompt, max_time_marker
+from .h3_prompt import (
+    DEFAULT_MUSIC, DEFAULT_SOUNDSCAPE, build_i2va_prompt, build_r2va_prompt,
+    max_time_marker,
+)
 from .render_cache import (
     file_signature,
     fingerprint,
@@ -28,6 +35,13 @@ from .render_cache import (
     workflow_signature,
 )
 from .workflow_template import find_nodes, matches, set_params
+
+# 全量重渲时一批任务的总等待上限。原来固定 1200s，任务数一多后段必然"假超时"。
+TASK_TIMEOUT_SEC = int(CFG.get("task_timeout_sec", 14400) or 14400)
+# 需要强制重渲的镜号；其余镜头仍严格按指纹判断是否跳过。
+FORCE_SHOTS = {int(i) for i in ((CFG.get("render_cache") or {}).get("force_shots") or [])}
+# 生成时音画联合：有台词的镜用 r2v 接 TTS，让 H3 直接生成对口型。
+AUDIO_DRIVEN_ENABLED = bool((CFG.get("h3_audio_driven") or {}).get("enabled", True))
 
 
 def target_resolution(wf_path: Path) -> tuple[int, int] | None:
@@ -196,7 +210,7 @@ def render_keyframes(
           "keyframe", mode, sid, t2i_prompt, anchor, proj_style,
           proj_neg, ref_image, wf_sig, seed,
       )
-      if is_fresh(keyframes_dir, f"keyframe_{sid}", fp, dst):
+      if is_fresh(keyframes_dir, f"keyframe_{sid}", fp, dst, force=sid in FORCE_SHOTS):
         print(f"  -> 第 {sid:03d} 镜首帧已存在且输入未变，自动跳过。")
         status[sid] = "skipped"
         continue
@@ -233,7 +247,7 @@ def render_keyframes(
     submissions = {}
     for batch in batched(tasks):
       submissions.update(queue_prompts([(sid, wf) for sid, wf, _ in batch]))
-    results = wait_for_all(submissions)
+    results = wait_for_all(submissions, timeout_sec=TASK_TIMEOUT_SEC)
     for sid, _wf, dst in tasks:
       result = results.get(sid) or {}
       if result.get("status") == "success" and _copy_images(result.get("history") or {}, dst):
@@ -247,6 +261,63 @@ def render_keyframes(
   return status
 
 
+def _h3_r2v_task_type() -> str | None:
+  """Ask ComfyUI for the exact r2v task_type label (localised string)."""
+  try:
+    with urllib.request.urlopen(
+        f"{COMFY_URL}/object_info/MiniMaxH3Director", timeout=15) as resp:
+      info = json.load(resp)["MiniMaxH3Director"]
+    for label in info["input"]["required"]["task_type"][0]:
+      if str(label).startswith("r2v"):
+        return label
+  except Exception:
+    pass
+  return None
+
+
+def _find_voice_file(tts_dir: Path, sid: int) -> Path | None:
+  for ext in (".flac", ".wav", ".mp3"):
+    candidate = tts_dir / f"voice_{sid:03d}{ext}"
+    if candidate.is_file() and candidate.stat().st_size > 200:
+      return candidate
+  return None
+
+
+def _apply_r2v_audio(wf: dict, audio_name: str, prompt: str, duration: float,
+                     task_type: str) -> bool:
+  """Convert an i2v workflow to r2v so H3 generates lips from the TTS audio.
+
+  Keeps the existing LoadImage node as <Picture 1>, adds a LoadAudio node as
+  <Audio 1>, and rebinds the Director from i2v_groups to r2v_groups.
+  """
+  image_nodes = find_nodes(wf, "load_image")
+  group_nodes = find_nodes(wf, "i2v_group")
+  if not image_nodes or not group_nodes or not task_type:
+    return False
+  image_id = image_nodes[0][0]
+  audio_id = str(max(int(k) for k in wf if str(k).isdigit()) + 1)
+  wf[audio_id] = {"class_type": "LoadAudio", "inputs": {"audio": audio_name}}
+  group_ids = []
+  for gid, _node in group_nodes:
+    group_ids.append(gid)
+    wf[gid] = {
+        "class_type": "MiniMaxH3DirectorGroupReferenceToVideo",
+        "inputs": {
+            "prompt": prompt,
+            "duration_sec": duration,
+            "ref_image_size": "match",
+            "ref_images": {"ref_image_0": [image_id, 0]},
+            "ref_audios": {"ref_audio_0": [audio_id, 0]},
+        },
+    }
+  for _k, node in find_nodes(wf, "director"):
+    inputs = node.setdefault("inputs", {})
+    inputs.pop("i2v_groups", None)
+    inputs["r2v_groups"] = [group_ids[0], 0]
+    inputs["task_type"] = task_type
+  return True
+
+
 def render_h3_videos(
     wf_path: Path,
     shots: list,
@@ -255,8 +326,11 @@ def render_h3_videos(
     durations: list = None,
     label: str = "视频",
     project: dict = None,
+    audio_driven: bool | None = None,
 ):
   """Prepare all pending video workflows (uploads first), batch submit, map by key."""
+  if audio_driven is None:
+    audio_driven = AUDIO_DRIVEN_ENABLED
   base_wf = load_json_tolerant(wf_path)
   wf_sig = workflow_signature(wf_path)
   refine_sig = fingerprint(json.dumps(REFINE_CFG, sort_keys=True, ensure_ascii=False))
@@ -278,10 +352,20 @@ def render_h3_videos(
       )
       raw_prompt = shot["h3_motion_prompt"]
       proj = project or {}
-      prompt = build_i2va_prompt(
-          raw_prompt,
-          soundscape=proj.get("h3_soundscape") or DEFAULT_SOUNDSCAPE,
-          music=proj.get("h3_music") or DEFAULT_MUSIC,
+      voice_file = (
+          _find_voice_file(out_dir / "tts", sid)
+          if str(shot.get("narration") or "").strip() else None
+      )
+      use_r2v = bool(audio_driven) and voice_file is not None
+      soundscape = proj.get("h3_soundscape") or DEFAULT_SOUNDSCAPE
+      music = proj.get("h3_music") or DEFAULT_MUSIC
+      prompt = (
+          build_r2va_prompt(
+              raw_prompt, proj, soundscape, music,
+              narration=str(shot.get("narration") or ""),
+              emotion=str(shot.get("emotion") or ""),
+          )
+          if use_r2v else build_i2va_prompt(raw_prompt, soundscape, music)
       )
       marker_end = max_time_marker(raw_prompt)
       if marker_end > dur + 1e-3:
@@ -292,18 +376,31 @@ def render_h3_videos(
       img_file = keyframes_dir / f"{sid:03d}.png"
       img_sig = file_signature(img_file)
 
-      seed = stable_seed("video", sid, prompt, dur, wf_sig, img_sig, refine_sig, refine_enabled)
+      voice_sig = (
+          file_signature(voice_file) if use_r2v and voice_file is not None else ""
+      )
+      seed = stable_seed(
+          "video", sid, prompt, dur, wf_sig, img_sig, refine_sig, refine_enabled,
+          voice_sig, use_r2v,
+      )
       fp = fingerprint(
           "video", sid, prompt, dur, wf_sig, img_sig,
-          refine_sig, refine_enabled, seed,
+          refine_sig, refine_enabled, seed, voice_sig, use_r2v,
       )
-      if is_fresh(out_dir, f"video_{sid}", fp, dst):
+      if is_fresh(out_dir, f"video_{sid}", fp, dst, force=sid in FORCE_SHOTS):
         print(f"  -> 第 {sid:03d} 镜{label}已存在且输入未变，自动跳过（支持单镜删除重做）。")
         status[sid] = "skipped"
         continue
 
       uploaded_img_name = upload_image(img_file) if img_file.exists() else None
       wf = json.loads(json.dumps(base_wf))
+      if use_r2v:
+        uploaded_voice = upload_audio(voice_file)
+        duration = round(h3_frames_for_duration(dur, FPS) / FPS, 3)
+        converted = _apply_r2v_audio(
+            wf, uploaded_voice, prompt, duration, _h3_r2v_task_type() or "")
+        if not converted:
+          raise RuntimeError("H3 r2v 改造失败：工作流缺少首帧/i2v 组节点")
       requested_frames = int(round(dur * FPS))
       target_frames = h3_frames_for_duration(dur, FPS)
       if requested_frames > H3_MAX_FRAMES:
@@ -362,6 +459,7 @@ def render_h3_videos(
 
       tag = (
           f"{dur:.2f}s | 渲染 {target_frames} 帧"
+          + (" | r2v 音画联合（TTS 驱动口型）" if use_r2v else " | i2v 首帧直出")
           + (f" | latent_upscale 精修（{refine_scope}）" if refine_enabled else " | 2步极速直出")
       )
       print(f"  已准备第 {sid:03d} 镜{label}工作流 [{tag}]")
@@ -377,7 +475,7 @@ def render_h3_videos(
     submissions = {}
     for batch in batched(tasks):
       submissions.update(queue_prompts([(sid, wf) for sid, wf, _ in batch]))
-    results = wait_for_all(submissions)
+    results = wait_for_all(submissions, timeout_sec=TASK_TIMEOUT_SEC)
     for sid, _wf, dst in tasks:
       result = results.get(sid) or {}
       if result.get("status") == "success" and _copy_videos(result.get("history") or {}, dst):

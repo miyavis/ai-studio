@@ -1,4 +1,4 @@
-﻿# 零基础全链路全自动 AI 漫剧 & 音乐 MV 傻瓜操作手册（秋叶整合包 + 豆包 Skill 终极版）
+# 零基础全链路全自动 AI 漫剧 & 音乐 MV 傻瓜操作手册（秋叶整合包 + 豆包 Skill 终极版）
 
 > **全自动工作流全景**：
 > 在**豆包桌面端**一句话提出脑洞 ➔ 豆包自动写微小说/原创歌词并交互确认 ➔ 豆包自动在本地建目录并写入 `project.json` ➔ 豆包自动调用 **PowerShell 启动器 (`启动漫剧生产.ps1` / `启动MV生产.ps1`)** 拉起秋叶整合包 Python ➔ 自动驱动 ComfyUI 完成 **ACE-Step 1.5 防乱补生歌/配乐 ➔ 清理显存 ➔ 文生图锁定主角外貌绘首帧 ➔ 清理显存 ➔ MiniMax H3 导演台（2步极速 + 高潮二采）按节拍出视频 + 导出本地时间轴歌词** ➔ 自动合成或进剪映成片！
@@ -61,27 +61,20 @@ D:\AI_Studio\
      "fps": 24,
      "delivery_size": { "comic": [768, 1376], "mv": [1376, 768] },
       "refine": { "enabled": true, "apply_to": "all", "steps": 6, "denoise": 0.5 },
-      "lipsync": {
-        "enabled": true,
-        "width": 480,
-        "height": 864,
-        "audio_cfg": 3.0,
-        "block_swap": 15,
-        "model": "LongCat\\LongCat-Avatar-15_comfy-Q3_K_M.gguf",
-        "fallback_on_error": true
-      }
+      "h3_audio_driven": { "enabled": true }
    }
    ```
 
-   > `lipsync.shot_ids` 写 `project.json`，不是上面的 `config.json` 块；后者只放机器级参数。
-   > 对口型的提示词也不写死：默认由 `project.json` 的 `character_anchor` + `style_suffix` 与 `negative_prompt` 自动拼装；需要特写镜头可额外写 `project.json` 的 `lipsync.positive_prompt` / `lipsync.negative_prompt` 覆盖。
+   > 口型在 H3 生成阶段完成，**无需任何后处理嘴型脚本**：有台词的镜自动走 r2v，首帧作 `<Picture 1>`、`tts/voice_{镜号}.*` 作 `<Audio 1>`，H3 直接产出对口型视频（约 90 秒/镜）。无台词镜走 i2v。
+   > r2v 提示词由 `core/h3_prompt.build_r2va_prompt()` 按官方 Ref2VA 格式拼装（`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` + `<d>[Chinese] 台词</d>` + 情绪），完整写入 `project.json` 的角色锚点与画风。模型侧另用 DopeRef LoRA（`models/loras/minimax_h3_DopeRef_lora_diff.safetensors`，3.95GB）经 `LoraLoaderModelOnly@1.0` 锁 `<Picture>` 身份。身份保持仍非像素级一致，需人工检查跨镜一致性。
+   > `h3_audio_driven.enabled=false` 时全部退回 i2v（嘴型不再同步）。旧的 LongCat / LatentSync 后处理已移除。
 
    - `aki_python` 留空时，启动器会按「环境变量 `COMFY_PYTHON` → 扫描 C~G 盘 `ComfyUI-aki*\python\python.exe`」自动找。
    - `comfy_output` 留空时，脚本由 `python.exe` 向上两级反推 `\ComfyUI\output`。
 3. **工作流节点规范**：
    - **音频工作流 (`acestep_api.json`)**：末尾接 **`SaveAudio`** 或 **`SaveAudioAdvanced`**，不能用仅能试听不存盘的 `PreviewAudio`。
-   - **视频工作流 (`h3_api.json` / `h3_api_mv.json`)**：底模 **`fl2va`** + **`pi_h3_2step_adapter`**，一采 `steps=2`、`cfg=1.0`、`euler`；二采 `MiniMaxH3DirectorRefine` 用 `mode=latent_upscale`（真正启用 `h3_latent` 放大器）、`sampler=res_multistep`、`skip_fl2v=true`（保护首尾帧）；末尾使用 **`SaveVideo`** 或 **`VHS_VideoCombine`**。
-   - `pi-Flow Scheduler` 当前是 **pi-H3 1.0** 参数（`max_raw_t=0.93` / `final_step_size_scale=0.6`）；若换成 1.5 适配器，必须同步改为 `1.0` / `0.5`。
+   - **视频工作流 (`h3_api.json` / `h3_api_mv.json`)**：底模 **`fl2va`** + **`pi_h3_1_5_2step_adapter`**，一采 `steps=2`、`cfg=1.0`、`euler`；二采 `MiniMaxH3DirectorRefine` 用 `mode=latent_upscale`（真正启用 `h3_latent` 放大器）、`sampler=res_multistep`、`skip_fl2v=true`（保护首尾帧）；末尾使用 **`SaveVideo`** 或 **`VHS_VideoCombine`**。
+   - `pi-Flow Scheduler` 现为 **pi-H3 1.5** 参数（`max_raw_t=1.0` / `final_step_size_scale=0.5`），与 `pi_h3_1_5_2step_adapter` 配套；1.5 改善 i2v 一致性、减少跨镜身份漂移，但提示词需用官方详细格式（`build_r2va_prompt()` 已自动满足）。旧的 1.0 适配器 `pi_h3_2step_adapter` 可保留作回退。
    - **首帧工作流 (`t2i_mv_api.json` / `t2i_comic_api.json`)**：`TextEncodeQwenImage21` + `KSampler`，`steps=25`、`cfg=2.0`、`euler`、`simple`（官方模板为 `cfg=1`，此时负向提示词不生效；`cfg=2` 是保留负向提示词又不明显损伤画质的取值）。
 
 ### 3. 安装豆包桌面端 Skill（实现对话全自动落盘与运行）
@@ -130,13 +123,13 @@ D:\AI_Studio\
    - **字数时长防呆**：自动根据歌词纯字数估算合理演唱时长，防止“词少时长长”逼着模型末尾乱哼凑时长。
    - **ASR 智能去尾**：利用 `mediakit-cli` 识别末句人声结束时间，若后方拖有超过 7.5 秒的冗余尾奏，自动在末句后 4.5 秒处截取并做 2.5 秒平滑淡出（输出 `*_trimmed.flac`；阈值 `tail_pad` / `max_intro` / `intro_keep` 可在 `project.json` 的 `music` 中覆盖）。
 2. **H3 2 步极速 + 二采动态联动**：
-   - 尊重工作流 `pi_h3_2step_adapter` 的 `steps=2` 设置，单镜渲染速度提升近一倍。
+   - 尊重工作流 `pi_h3_1_5_2step_adapter` 的 `steps=2` 设置，单镜渲染速度提升近一倍；模型链路先经 DopeRef LoRA 锁身份，再挂 1.5 adapter（顺序不可反）。
    - `config.json` 中的 `refine.enabled`、`refine.apply_to`、`refine.steps`、`refine.denoise` 已与工作流 `16` 号节点打通：`refine.apply_to="all"`（默认）时每镜都做 latent_upscale 精修（输出约 1376×768），`"climax"` 时仅高潮镜精修；OOM 时先改 `"climax"` 或关闭，再调低 steps/denoise。
-   - `project.json` 的 `lipsync.shot_ids` 指定的正脸镜（默认 15、26）会额外做 LongCat 1.5 对口型：首帧缩至 480×864、TTS 按帧数补边、8 步蒸馏生成唇形后替换该镜视频（约 10 分钟/镜）；失败回退原视频。其余镜按背/侧/手部/空镜设计，不做对口型；本项目 5/6/13/17/23 仍是正面/侧面/中景，未重拍前不会对口型。
+   - 有台词的镜自动切到 H3 r2v 音画联合：首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 在生成时直接产出对口型（实测约 90–95 秒/镜），无需 LongCat / LatentSync 后处理。无台词镜仍走 i2v。r2v 身份保持接近但不像素级一致，需人工检查跨镜脸/服装。`config.json` 的 `h3_audio_driven.enabled=false` 可关闭。
 3. **H3 帧网格、提示词与原生音频（脚本自动处理）**：
    - **帧网格**：官方导演台会把帧数向上吸附到 `17k+5`（5 / 22 / 39 / … / 124 / … / 362）。脚本现在直接按网格请求帧数，合成阶段**截断尾部**而不是变速，慢推镜不会被加速。
    - **时长上限**：单镜超过 15 秒（362 帧，模型训练上限）时按上限渲染并定格补齐，同时打印提示——请把这类镜头拆成两镜或缩短旁白。
-   - **提示词**：`h3_motion_prompt` 仍按 `[0s-2s]` / `[2s-5s]` 简写，脚本会自动补上官方 I2VA 的首行引用句与 `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music` 三个字段；提示词里的时间点超出该镜时长时会提示。
+   - **提示词**：无台词镜按官方 I2VA 格式（首行引用句 + `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music`）；有台词镜按官方 Ref2VA 格式（含 `<d>[Chinese] 台词</d>` 与 `retention_analysis`）。`h3_motion_prompt` 仍按 `[0s-2s]` / `[2s-5s]` 简写，时间点超出该镜时长时会提示。
    - **原生环境音**：漫剧合成时会把 H3 生成的音轨作为环境音层混入（默认 `-18dB`，可用 `project.json` 的 `h3_ambience_gain_db` 调整，`"h3_ambience": false` 关闭）；MV 仍只用歌曲。
 4. **画风与标题动态解耦**：
    - 支持在 `project.json` 中自定义 `title`、`style_suffix`、`negative_prompt`，不同题材自动切换专属画风与 LRC 标题。

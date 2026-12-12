@@ -45,6 +45,28 @@ class BuildPromptTests(unittest.TestCase):
         self.assertIn("non_diegetic_music: N/A", out)
 
 
+class R2VAPromptTests(unittest.TestCase):
+    def test_official_ref2va_structure(self):
+        out = hp.build_r2va_prompt(
+            "[0s-4s] she plays the piano.",
+            project={"character_anchor": "cyan-haired woman", "style_suffix": "realistic 3D"},
+            narration="这城压着它们，压了七十年。",
+            emotion="平静里带一点恨意",
+        )
+        for field in ("subject_definitions:", "summary:", "retention_analysis:",
+                      "detailed_description:", "overall_soundscape:", "non_diegetic_music:"):
+            self.assertIn(field, out)
+        self.assertIn("<Picture 1>", out)
+        self.assertIn("<Audio 1>", out)
+        self.assertIn("<d>[Chinese] 这城压着它们，压了七十年。</d>", out)
+        self.assertIn("平静里带一点恨意", out)
+        self.assertLess(out.index("retention_analysis:"), out.index("detailed_description:"))
+
+    def test_no_narration_has_no_dialogue_tag(self):
+        out = hp.build_r2va_prompt("pan", narration="")
+        self.assertNotIn("<d>", out)
+
+
 class MarkerTests(unittest.TestCase):
     def test_max_marker_end(self):
         self.assertEqual(hp.max_time_marker("[0s-2s] a. [2s-5.5s] b."), 5.5)

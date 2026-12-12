@@ -34,7 +34,6 @@ from core.music_tags import sanitize_music_tags
 from core.h3_grid import H3_MAX_FRAMES
 from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep, target_resolution
 from core.workflow_template import find_nodes, set_params
-from core import lipsync as lipsync_module
 
 H3_MAX_SECONDS = H3_MAX_FRAMES / FPS
 
@@ -50,7 +49,6 @@ COMIC_STAGES = (
     "多角色配音与时长对齐",
     "绘制首帧",
     "渲染 H3 视频",
-    "对口型精修",
     "生成台词字幕",
     "混音与成片合成",
 )
@@ -485,39 +483,6 @@ def main():
       )
       state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
 
-    def lip_sync(validated, state):
-      if not lipsync_module.enabled():
-        return
-      selected = lipsync_module.selected_ids(validated)
-      if not selected:
-        return
-      print(stage_banner(COMIC_STAGES, "对口型精修", "关键镜对口型（LongCat 480P）"))
-      fallback = lipsync_module.fallback_enabled()
-      for idx, shot in enumerate(ordered_shots(validated)):
-        sid = shot["shot_id"]
-        if sid not in selected or not str(shot.get("narration", "")).strip():
-          continue
-        video = out_dir / f"shot_{sid:03d}.mp4"
-        keyframe = keyframes_dir / f"{sid:03d}.png"
-        voice = _find_voice(out_dir / "tts", sid)
-        if not (video.is_file() and keyframe.is_file() and voice):
-          state.setdefault("status", {})[f"对口型_{sid}"] = "skipped"
-          print(f"  [跳过] 第 {sid:03d} 镜对口型：缺少视频/首帧/配音")
-          continue
-        try:
-          ok = lipsync_module.run_lipsync(
-              keyframe, voice, video, float(state["durations"][idx]), FPS,
-              project=validated)
-          if not ok and not fallback:
-            raise RuntimeError("对口型返回失败")
-          outcome = "success" if ok else "failed"
-        except Exception as exc:
-          if not fallback:
-            raise
-          outcome = "fallback"
-          print(f"  [回退] 第 {sid:03d} 镜对口型失败，保留原视频：{exc}")
-        state.setdefault("status", {})[f"对口型_{sid}"] = outcome
-
     def subtitles(validated, state):
       _write_comic_subtitles(ordered_shots(validated), state["durations"], out_dir)
 
@@ -530,7 +495,6 @@ def main():
         "多角色配音与时长对齐": voices,
         "绘制首帧": frames,
         "渲染 H3 视频": videos,
-        "对口型精修": lip_sync,
         "生成台词字幕": subtitles,
         "混音与成片合成": compose,
     }

@@ -61,8 +61,15 @@ def load_cache(directory: Path) -> dict:
     return {}
 
 
-def is_fresh(directory: Path, key: str, expected: str, dst: Path) -> bool:
-  """True only when the output exists and was produced by the same inputs."""
+def is_fresh(directory: Path, key: str, expected: str, dst: Path,
+             force: bool = False) -> bool:
+  """True only when the output exists and was produced by the same inputs.
+
+  ``force`` lets a caller re-render a specific shot without disabling the
+  fingerprint check for every other shot (config: ``render_cache.force_shots``).
+  """
+  if force:
+    return False
   if not Path(dst).is_file():
     return False
   return load_cache(directory).get(key) == expected

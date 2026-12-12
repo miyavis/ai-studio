@@ -4,6 +4,31 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased] - 2026-12-12
+
+### Changed
+
+- **口型改为生成时音画联合，彻底移除后处理**：有台词的镜自动切 H3 r2v，首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 直接生成与台词同步的嘴型；无台词镜继续 i2v。实测 pi-H3 1.5 2 步约 **90–95 秒/镜**（比 LongCat 10 分钟快 6 倍），抽帧确认嘴型随台词开合、角色/场景基本保持。
+- 删除 `core/lipsync.py`、`core/latentsync.py`、`tests/test_lipsync.py`、`run_comic.py` 第 7 阶段「对口型精修」及 `config.json` 的整个 `lipsync` 段；漫剧阶段数回到 6。
+- 新增 `config.json` 的 `h3_audio_driven.enabled`（默认 `true`，设 `false` 全部退回 i2v）。
+- `core/workflow_runner.py`：按台词自动选 r2v/i2v；`_apply_r2v_audio()` 把 i2v 组换成 r2v 组并接 `LoadAudio`；渲染指纹纳入配音文件签名，改配音自动重渲。
+- `core/h3_prompt.build_r2va_prompt()`：按官方 MiniMax H3 **Ref2VA** 格式（`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` + `<d>[Chinese] 台词</d>` + 情绪）拼装，完整写入 `project.json` 的角色锚点与画风——pi-H3 1.5 对此敏感，简单提示词效果会明显变差。
+- 工作流切换 pi-H3 1.5：两套 `h3_api*.json` 的 adapter 改为 `pi_h3_1_5_2step_adapter.safetensors`，scheduler 改 `max_raw_t=1.0` / `final_step_size_scale=0.5`；并在模型链路插入 DopeRef LoRA（`minimax_h3_DopeRef_lora_diff.safetensors`，3.95GB，`LoraLoaderModelOnly@1.0`）锁 `<Picture>` 身份、减少跨镜换脸。旧 1.0 adapter 保留作回退。
+- `core/comfy_client.upload_audio()`：复制本地音频到 ComfyUI input（本机 `/upload/audio` 返回 405，不用该接口）。
+- `core/render_cache.py` 撤销全局指纹旁路，改为 `render_cache.force_shots` 按镜号强制重渲；`task_timeout_sec` 配置驱动。
+
+### 验证（实测）
+
+| 方案 | 耗时/镜 | 结果 |
+|---|---|---|
+| MuseTalk 1.0 | — | DWPose 检不出风格化 3D 脸 |
+| LongCat 480P | 10.2 分钟 | 可用但太慢 |
+| LatentSync 1.5 | 79 秒 | 嘴部糊化、脸部变形，质量不可用 |
+| **H3 r2v 音画联合** | **94 秒** | **口型同步、身份接近，采用** |
+
+- 端到端验证通过真实流水线 `render_h3_videos()` 跑镜 15，日志显示 `r2v 音画联合（TTS 驱动口型）`，94.4 秒出片 768×1376。
+- 测试：全套 117 项通过，`compileall` / `git diff --check` 干净。
+
 ## [0.1.8] - 2026-12-12
 
 > 自 `0.1.7`（`7aaa682`）以来的增量：对口型提示词去硬编码、配音取用加固、测试与文档同步。

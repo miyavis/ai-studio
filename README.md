@@ -58,8 +58,10 @@
 | `delivery_size` | 最终交付尺寸：`comic` / `mv` 各一组 `[宽, 高]`，默认 `768×1376` / `1376×768`（即精修后的物理像素）。可用 `project.json` 的 `delivery_size` 覆盖；要 1080p 需另加最终超分，插值补不了细节 |
 | `batch_size` / `max_batch_size` | 批量提交大小与硬上限（默认 2 / 8）；只减少提交与轮询开销，不并发执行 GPU 作业 |
 | `poll_history_limit` | 批量轮询时 `/history` 的历史条数上限；0 表示不限制 |
+| `task_timeout_sec` / `render_cache.force_shots` | 批量任务等待上限（默认 14400s）；`force_shots` 里的镜号跳过指纹缓存强制重渲（如 `[26, 28]`），其余镜头仍严格按指纹判断，避免全局旁路导致改了提示词却不重渲 |
 | `refine.enabled` / `apply_to` / `steps` / `denoise` | 二采精修开关、范围（`all` 全部 / `climax` 仅高潮）、步数与重绘强度；OOM 时先改 `climax` 或关闭、再调低 steps/denoise |
-| `lipsync.enabled` / `width` / `height` / `audio_cfg` / `block_swap` / `model` / `fallback_on_error` | 可选对口型：只对 `project.json` 的 `lipsync.shot_ids`（或逐镜 `"lipsync": true`）里的正脸关键镜做 LongCat 480P 嘴型（默认 15、26）；`config.json` 只放机器参数。其余镜按分镜规避；本项目 5/6/13/17/23 仍是正面/侧面/中景，未重拍前不会对口型。帧数自动满足 `N-1` 可被 4 整除，音频自动补边；失败自动回退原视频 |
+| `h3_audio_driven.enabled` | 生成时音画联合（默认 `true`）：**有台词的镜**自动走 MiniMax H3 r2v，把首帧作为 `<Picture 1>`、TTS 作为 `<Audio 1>`，H3 在生成时直接产出对口型视频（pi-H3 1.5 2 步，实测约 90 秒/镜，无需任何后处理嘴型脚本）；无台词镜继续 i2v 首帧直出。设为 `false` 时全部回退 i2v（嘴型不同步）。口型在生成阶段完成，不再需要 LongCat / LatentSync 后处理 |
+| 模型侧：DopeRef LoRA | `models/loras/minimax_h3_DopeRef_lora_diff.safetensors`（3.95 GB）经 `LoraLoaderModelOnly@1.0` 接在 pi-H3 1.5 adapter 之前，给 FL2VA 主干加 `<Picture>` 参考锁定、减少跨镜换脸；与 1.5 非 DWD 工作流兼容。移除该节点即可回退到纯 1.5 |
 | `studio_dir` | 预留字段，当前脚本未使用；路径由脚本所在目录推导 |
 
 批量配置的上限由 `MAX_BATCH_SIZE` 硬编码为 8，`batch_size` 超过上限时自动收敛到 8。批量提交只减少请求开销，不并发执行 GPU 作业；ComfyUI 仍按自身队列串行渲染。

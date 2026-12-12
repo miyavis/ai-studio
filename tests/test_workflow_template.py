@@ -18,7 +18,7 @@ class StageBannerTests(unittest.TestCase):
     banner = stage_banner(
         run_comic.COMIC_STAGES, "混音与成片合成", "音画对齐 + 混音 + 硬字幕烧录成片"
     )
-    self.assertIn("[阶段 7/7]", banner)
+    self.assertIn("[阶段 6/6]", banner)
     self.assertIn("音画对齐", banner)
 
   def test_mv_stage_numbers_match_declaration(self):

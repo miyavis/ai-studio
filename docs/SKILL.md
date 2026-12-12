@@ -159,7 +159,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - **景别节奏**：连续 3 个以上同景别（如全部中景平视）视为不合格；每 3～5 镜至少插入 1 个特写或大远景。
 - **动作写法**：用具体动词 + 身体部位 + 幅度/速度，不要抽象词；例如 `her fingers tremble as she reaches for the door handle, then she freezes`。
 - **环境联动**：写进光、雨、尘、烟雾、发丝、衣摆等能在两帧之间产生明显变化的元素，让 2 步渲染也能看出"在动"。
-- **嘴型规避**：只有 `project.json` 的 `lipsync.shot_ids`（或逐镜 `"lipsync": true`）中的正脸关键镜（默认 15、26）会做 LongCat 对口型；其余带台词镜应写成**背影 / 侧脸 / 手部特写 / 插入镜**，从分镜层面规避音画不同步，不要给它们正脸大特写。
+- **嘴型方案**：**所有带台词的镜**都自动用 H3 r2v 音画联合生成——首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 在生成时直接对上口型（约 90 秒/镜）。r2v 的身份保持不如 i2v，因此 prompt 必须完整写入 `project.json` 的 `character_anchor` / `style_suffix` / `negative_prompt`，并强调「保持 <Picture 1> 的脸、发型、服装、场景不变」。`config.json` 的 `h3_audio_driven.enabled=false` 可关闭此行为（退回 i2v）。无台词镜继续 i2v 首帧直出。
 
 ```json
 {
@@ -225,11 +225,12 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
    - 脚本自动遵循工作流 `pi-Flow Scheduler` 的 2 步设置（渲染速度翻倍），并根据 `config.json` 的 `refine.enabled` / `apply_to` / `steps` / `denoise` 控制二采：**`refine.apply_to="all"`（默认）时每镜都做 latent_upscale 精修，输出约 1376×768；`"climax"` 时仅高潮镜精修**。实机 A/B：精修较基础 2 步耗时 +47%、分辨率 ×1.59，11.9GB 显存未 OOM；精修会轻微改变面部细节，跨镜角色一致性需留意。
    - 帧数按官方 `17k+5` 网格请求，合成时截断尾部而非变速；单镜超过 15 秒会按上限渲染并提示拆镜。
    - 漫剧成片会混入 H3 原生环境音（默认 `-18dB`，`project.json` 可用 `h3_ambience_gain_db` 调整或 `"h3_ambience": false` 关闭）。
-4. **关键镜对口型（可选，`project.json` 的 `lipsync`；config 仅机器参数）**：
-   - 只在 `project.json` 的 `lipsync.shot_ids` 指定的正脸镜（默认 15、26）上生效：先按 `width/height`（默认 480×864）缩小首帧、按帧数补齐 TTS，再用 LongCat 1.5 八步蒸馏重生成唇形并替换该镜视频；实机约 10 分钟/镜。
-   - 帧数自动满足 `N-1` 可被 4 整除（LongCat 分组约束），音频自动补 20ms 余量；失败时保留原视频并记 `fallback`，不阻断成片。
-   - 提示词不写死：默认由 `project.json` 的 `character_anchor` + `style_suffix` 拼正向提示词、负向提示词取 `negative_prompt`；需要特写镜头可再用 `project.json` 的 `lipsync.positive_prompt` / `lipsync.negative_prompt` 覆盖。
-   - 其余镜头靠分镜规避（背/侧/手部/空镜），不做对口型；本项目 5/6/13/17/23 仍是正面/侧面/中景，未重拍前不会对口型。
+4. **口型在生成阶段完成（无需后处理）**：
+   - 有台词的镜（任何正脸镜）在 H3 渲染时自动切到 **r2v 音画联合**：首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 直接生成与台词同步的嘴型（pi-H3 1.5 2 步，实测约 90 秒/镜）。无台词镜继续 i2v 首帧直出。
+   - r2v 提示词由 `core/h3_prompt.build_r2va_prompt()` 按 MiniMax H3 **官方 Ref2VA 格式**拼装：`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` + `<d>[Chinese] 台词</d>` + 情绪，完整写入 `project.json` 的角色锚点与画风。pi-H3 1.5 对提示词敏感，必须用这种详细格式。身份锁定还依赖模型侧的 DopeRef LoRA（经 `LoraLoaderModelOnly@1.0`），实测仍非像素级一致，跨镜需人工检查。
+   - 音频用 `tts/voice_{镜号:03d}.*`，自动复制到 ComfyUI input 并接到 `ref_audios.ref_audio_0`；配音变化会进入渲染指纹，自动触发重渲。
+   - `config.json` 的 `h3_audio_driven.enabled=false` 时所有镜退回 i2v（嘴型不再同步，需靠背/侧/手部/插入镜规避）。
+   - 旧的 LongCat / LatentSync 后处理嘴型方案已移除：前者 10 分钟/镜太慢，后者在这份写实 3D 脸上嘴部糊化。
 5. **素材保留硬规矩**：
    - **永不清理**：`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*.*`、`song*.flac`、`字幕.srt`、`MV同步歌词.lrc`、`分镜切点表.txt`、`project.json`。
    - **重做不覆盖**：重出成片时旧版自动归档为 `成片_旧版_HHMMSS.mp4`。

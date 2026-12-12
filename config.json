@@ -11,20 +11,18 @@
   "batch_size": 2,
   "max_batch_size": 8,
   "poll_history_limit": 0,
+  "task_timeout_sec": 14400,
+  "render_cache": {
+    "force_shots": []
+  },
   "refine": {
     "enabled": true,
     "apply_to": "all",
     "steps": 6,
     "denoise": 0.5
   },
-  "lipsync": {
-    "enabled": true,
-    "width": 480,
-    "height": 864,
-    "audio_cfg": 3.0,
-    "block_swap": 15,
-    "model": "LongCat\\LongCat-Avatar-15_comfy-Q3_K_M.gguf",
-    "fallback_on_error": true
+  "h3_audio_driven": {
+    "enabled": true
   },
   "_说明": "studio_dir / aki_python / comfy_output 全部留空即全自动动态探测，整套文件夹复制到任何路径都能直接运行。"
 }

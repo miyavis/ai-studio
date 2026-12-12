@@ -451,6 +451,7 @@ def main():
       result = render_h3_videos(
           H3_WF_PATH, ordered_shots(validated), keyframes_dir, out_dir,
           state["durations"], label="MV 视频", project=validated,
+          audio_driven=False,
       )
       state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
 

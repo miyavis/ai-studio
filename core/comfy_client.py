@@ -2,6 +2,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import urllib.error
@@ -251,6 +252,22 @@ def free_vram():
     time.sleep(1)
   except Exception as e:
     print(f"  [提示] 释放缓存返回: {e}")
+
+
+def upload_audio(audio_path: Path) -> str:
+  """Place a local audio file in ComfyUI's input dir; return its filename.
+
+  ComfyUI's /upload/audio endpoint is not available on all builds (405 here),
+  and LoadAudio only needs a filename in the input directory.
+  """
+  audio_path = Path(audio_path)
+  if not audio_path.is_file():
+    raise FileNotFoundError(f"待上传音频不存在：{audio_path}")
+  input_dir = COMFY_OUTPUT_DIR.parent / "input"
+  input_dir.mkdir(parents=True, exist_ok=True)
+  dst = input_dir / audio_path.name
+  shutil.copy2(audio_path, dst)
+  return dst.name
 
 
 def upload_image(img_path: Path) -> str:

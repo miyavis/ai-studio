@@ -37,8 +37,10 @@ ROLE_RULES = {
     "director_refine": {"exact": ("MiniMaxH3DirectorRefine",), "contains": ()},
     "scheduler": {"exact": ("pi-Flow Scheduler",), "contains": ()},
     "i2v_group": {"exact": (), "contains": ("GroupImageToVideo",)},
+    "r2v_group": {"exact": (), "contains": ("GroupReferenceToVideo",)},
     "voice_design": {"exact": ("Qwen3VoiceDesign",), "contains": ()},
     "load_image": {"exact": ("LoadImage",), "contains": ()},
+    "load_audio": {"exact": ("LoadAudio",), "contains": ()},
     "save": {"exact": (), "contains": ("Save", "VHS_", "VideoCombine")},
 }
 

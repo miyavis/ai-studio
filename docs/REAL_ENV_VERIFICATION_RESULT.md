@@ -40,7 +40,7 @@
 
 工作流引用的 10 个模型文件全部存在于整合包 `models/` 目录：
 
-`ace_step_1.5_turbo_aio.safetensors`、`minimax_h3_audio_vae_fp32.safetensors`、`minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`minimax_h3_latent_upscaler_3d_bf16.safetensors`、`minimax_h3_video_vae_fp16.safetensors`、`pi_h3_2step_adapter.safetensors`、`qwen_image_2.1_bf16.safetensors`、`qwen_image_2.1_vae_bf16.safetensors`、`qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`、`qwen3vl_8b_int8_convrot.safetensors`。
+`ace_step_1.5_turbo_aio.safetensors`、`minimax_h3_audio_vae_fp32.safetensors`、`minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`minimax_h3_latent_upscaler_3d_bf16.safetensors`、`minimax_h3_video_vae_fp16.safetensors`、`pi_h3_1_5_2step_adapter.safetensors`、`qwen_image_2.1_bf16.safetensors`、`qwen_image_2.1_vae_bf16.safetensors`、`qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`、`qwen3vl_8b_int8_convrot.safetensors`。
 
 ### 外部依赖检查（第 8 项前置，仅检查未移除）—— ⚠️ 部分缺失
 
@@ -146,7 +146,9 @@
 | LongCat 1.5（480×864，Q3_K_M + 30 block swap） | **成功，10.2 分钟/镜**，嘴部开合可见、角色一致 |
 | LongCat Q2_K + 15 block swap | 任务启动后被用户暂停，未取得耗时数据 |
 | MuseTalk 1.0（kijai 节点） | ❌ DWPose 在这张青发写实 3D 脸上检测不到人脸（mask 为空），换检测器/通道均失败，45 秒即报错 |
+| LatentSync 1.5（256/15 步，InsightFace 2.1 + 106 点） | 79 秒/镜、检测 128/129 帧通过（补了阈值/no-face-safe 补丁），但**嘴部糊化、脸部变形，质量不可用** |
+| **MiniMax H3 r2v 音画联合（pi-H3 1.5 2 步）** | **94 秒/镜，口型随台词开合、角色/场景基本保持**；端到端流水线验证通过 |
 
-决策：**只对 15、26 做 LongCat 480P 对口型**；其余 5 个正脸镜（5/6/13/17/23）及所有空镜/背影/手部镜按分镜设计规避，但当前 `project.json` 里 5/6/13/17/23 仍是正面/侧面/中景，未重拍前不会对口型。已写入 `config.json` 的 `lipsync` 机器参数、`project.json` 的 `shot_ids` 与 `core/lipsync.py`，失败自动回退原视频。
+最终决策：**口型放在 H3 生成阶段完成**，有台词的镜自动切 r2v，首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`；无台词镜继续 i2v。不依赖任何后处理嘴型脚本，LongCat / LatentSync / MuseTalk 均已弃用并从代码中移除。r2v 身份保持接近但非像素级一致，需人工检查跨镜脸/服装；`config.json` 的 `h3_audio_driven.enabled=false` 可退回 i2v。
 
 > 未覆盖：清单第 1、2、4～7、9～10、12～17 项仍需完整流水线实跑、破坏性操作或人工判断；当前 ffmpeg/ffprobe 不在 PATH，`mediakit-cli` / `edge-tts` 缺失，端到端合成尚未实测。精修全开 + `batch_size=2` 的组合尚未实测，OOM 时先把 `batch_size` 降到 1。
