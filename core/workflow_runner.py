@@ -524,12 +524,11 @@ def render_h3_videos(
       img_file = keyframes_dir / f"{sid:03d}.png"
       img_sig = file_signature(img_file)
 
+      # r2v 镜必须保证视频时长 >= 音频时长，否则口型会在音频结束前提前收束；
+      # 统一用向上吸附，多余帧由 concat_video_segments 端 tpad 截断/定格补齐，
+      # 绝不让 H3 渲染出的帧数低于音频帧数。
       requested_frames = int(round(dur * FPS))
-      target_frames = (
-          h3_frames_for_duration_nearest(dur, FPS)
-          if use_r2v
-          else h3_frames_for_duration(dur, FPS)
-      )
+      target_frames = h3_frames_for_duration(dur, FPS)
 
       voice_sig = (
           file_signature(voice_file) if use_r2v and voice_file is not None else ""

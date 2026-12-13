@@ -170,7 +170,7 @@ The lantern sways and the wet street throws long reflections; the camera trucks 
 
   | 选项 | `style_suffix` | `negative_prompt` | 适用题材 |
   |---|---|---|---|
-  | **A 写实 3D（默认，市面 AI 漫剧主流）** | `cinematic 3D animation style, detailed skin pores and individual hair strands, glossy eyes, shallow depth of field, dramatic rim light, high contrast` | `low quality, blurry, deformed, extra limbs, bad hands, watermark, on-image text, cartoon, flat shading` | 都市爽文、异能、打脸、悬疑、科幻、现代情感 |
+  | **A 写实 3D（默认，市面 AI 漫剧主流）** | `3D animation style, detailed skin pores and individual hair strands, glossy eyes, shallow depth of field, dramatic rim light, high contrast` | `low quality, blurry, deformed, extra limbs, bad hands, watermark, on-image text, cartoon, flat shading` | 都市爽文、异能、打脸、悬疑、科幻、现代情感 |
   | **B 2D 动画** | `hand-painted Japanese anime style, clean line art, cel shading, dramatic lighting, high contrast` | `photorealistic, 3d render, low quality, extra limbs, watermark, on-image text` | 日漫改编、轻小说、唯美/童话 |
 
 - `music`：`duration` 设为略大于全片分镜总时长（避免片尾断音）；**`lyrics`=`"[Instrumental]"` 负责"纯音乐"这件事**，`tags` 只写曲风与器乐，不要写 `no vocals` / `instrumental`，并加上 `"seed": <整数>` 固定编曲。
@@ -218,7 +218,7 @@ The lantern sways and the wet street throws long reflections; the camera trucks 
 | 危机、对峙、打脸 | `push in at fast speed + hard stop`、`tracking shot with shake slightly` | 猛地抬头、握拳、后退半步、衣摆甩动 |
 | 悬疑、发现、反转 | `arc shot at slow speed around the subject`、`focus shift from foreground to face` | 眼神游移、手指颤动、瞳孔收缩 |
 | 爆发、高潮、副歌 | `pan right at fast speed`、`truck right at fast speed`、`pedestal up + pull out` | 挥臂、跃起、转身、发丝与衣摆大幅扬起 |
-| 悲伤、离别、尾奏 | `pull out at slow speed`、`push in while zooming out` | 垂眼、松手、背影远去、指尖滑落 |
+| 悲伤、离别、尾奏 | `pull out at slow speed`、`push in at fast speed` | 垂眼、松手、背影远去、指尖滑落 |
 | 日常对话、主歌 | `push in with small amplitude`、`tracking shot`、`shake slightly` | 点头、挑眉、转身看向对方、头发被风吹起 |
 | 空镜、前奏 | `pedestal down from sky to stage`、`truck right at slow speed` | 尘埃/雨滴/光柱流动、窗帘轻摆 |
 
@@ -256,7 +256,7 @@ The lantern sways and the wet street throws long reflections; the camera trucks 
    - 自动根据真实配音时长延展对应镜头画面，并将人声（`+2dB`）、BGM（`-20dB`）、H3 原生环境音（`-18dB`，r2v 镜自动静音防重影声）与竖屏底部硬字幕合成为 `output\成片.mp4`。
 3. **H3 2 步加速与二采联动**：
    - 遵循工作流 `pi-Flow Scheduler` 的 2 步设置，并根据 `config.json` 的 `refine` 配置执行 `latent_upscale` 精修。
-   - 帧数按官方 `17k+5` 网格请求（r2v 镜就近吸附以防口型漂移，i2v 镜向上取整并在合成时截断尾部）。
+   - 帧数按官方 17k+5 网格请求（r2v 镜向上吸附确保视频帧数 ≥ 配音帧数，多余帧由合成端截断；i2v 镜向上取整并在合成时截断尾部）。
 4. **口型在生成阶段完成**：
    - 仅 `lip_sync: true` 且画内主角可见的镜头切到 **r2v 音画联合**；提示词由 `core/h3_prompt.build_r2va_prompt()` 按官方 Ref2VA 格式拼装（已彻底隔离 `negative_prompt`，杜绝 `cfg=1` 下的反向概念污染）。
 5. **素材保留硬规矩**：

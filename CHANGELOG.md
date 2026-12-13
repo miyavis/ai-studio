@@ -4,7 +4,7 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased] - 2026-12-12
+## [0.2.0] - 2026-12-13
 
 ### Changed
 
@@ -29,6 +29,11 @@
 - 删除 `project.json` 的死字段 `lipsync.shot_ids`。
 - **尾部空档校验改用实测配音**：`core/project.py` 新增 `measure_voice_durations()`，`validate_project(..., voice_durations=...)` 优先用 `output/tts/voice_XXX` 的实测时长判定空档，没有配音时才退回 0.33 秒/字估算（原先对停顿长的台词误报）。
 - **《废墟星海钢琴曲》第1集 `project.json` 按新版 `docs/SKILL.md` 重生成**：30 镜运镜全部改为官方运镜词、删除锁机位模板句，r2v 收到 2 镜（15、26，女主正脸开口），`detailed_description` 367 / 358 词；镜长按实测配音收紧为「配音 + 0.8 秒（下限 2.0 秒）」，总长 133.0s → 107.9s，`music.duration` 改 112 秒，运镜时间点同步重切。
+- **工作流模板口径对齐**：`workflows/acestep_api.json` 移除硬编码 `bpm=128` / `keyscale=G major` / `duration=150` / `language=zh`，改为由 `apply_acestep_params()` 在运行时注入（未传入则取中性默认）；`workflows/t2i_comic_api.json`、`workflows/t2i_mv_api.json` 的 `negative_prompt` 改为英文官方列表（`low quality, blurry, deformed, extra limbs, bad hands, watermark, on-image text, cartoon, flat shading`），去掉中文否定词。
+- `core/h3_prompt.py`：`dolly zoom` 不再映射为非官方复合短语 `push in while zooming out`，改为官方口径 `push in at fast speed`。
+- `project.json`（第1集）：`style_suffix` 移除 `cinematic`，与 `_adapt_style_for_h3()` 对抽象画质词剥离的口径一致；shot 19 `keyframe_t2i_prompt` 扩充至 240 词、`h3_motion_prompt` 扩充至 ≥150 词，消除剩余 `t2i_thin_prompt` / `h3_thin_prompt` warn。
+- `docs/SKILL.md`：第 173 行 `style_suffix` 示例移除 `cinematic`。
+- **验证**：`config.json` 的 `lint.prompt_lint` 已改为 `error`；`python -m core.prompt_lint` 对第1集工程返回 `0 error / 0 warn`，门禁通过，可安全进 GPU 渲染。
 
 ### 验证（实测）
 
