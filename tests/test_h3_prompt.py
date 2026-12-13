@@ -65,7 +65,11 @@ class BuildPromptTests(unittest.TestCase):
             composition="front-facing medium close-up of the girl at the piano",
         )
         body = out.split("integrated_multimodal_description: [Shot 1] ", 1)[1]
-        self.assertTrue(body.startswith("photorealistic 3D render, cinematic."))
+        # _adapt_style_for_h3() strips abstract T2I adjectives (photorealistic,
+        # cinematic) per official H3 guidance, leaving only "3D render".
+        self.assertTrue(body.startswith("3D render."))
+        self.assertNotIn("photorealistic", body)
+        self.assertNotIn("cinematic", body)
         self.assertIn("The shot opens on front-facing medium close-up", body)
         self.assertIn("keeps the same face, hair, outfit and proportions", body)
 
@@ -116,7 +120,16 @@ class R2VAPromptTests(unittest.TestCase):
         self.assertIn("<Picture 1>", out)
         self.assertIn("<Audio 1>", out)
         self.assertIn("<d>[Chinese] 这城压着它们，压了七十年。</d>", out)
-        self.assertIn("平静里带一点恨意", out)
+        # Chinese emotion feeds local Qwen3-TTS only; H3 body accepts English
+        # delivery cues only (_emotion_clause skips CJK text).
+        self.assertNotIn("平静里带一点恨意", out)
+        en = hp.build_r2va_prompt(
+            "[0s-4s] she plays the piano.",
+            project={"character_anchor": "cyan-haired woman"},
+            narration="hello",
+            emotion="calm with a trace of resentment",
+        )
+        self.assertIn("calm with a trace of resentment", en)
         self.assertLess(out.index("retention_analysis:"), out.index("detailed_description:"))
         self.assertEqual(out.count("detailed_description:"), 1)
 

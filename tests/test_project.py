@@ -224,7 +224,7 @@ class DeadAirLintTests(unittest.TestCase):
     def test_measured_voice_exposes_dead_air_the_estimate_missed(self):
         self.assertNotIn("空档", self._lint(self._project(4.0)))
         report = self._lint(self._project(4.0), voice_durations={1: 2.2})
-        self.assertIn("实测配音 2.2s", report)
+        self.assertIn("台词（实测配音）2.2s", report)
 
     def test_voice_durations_of_a_missing_folder_are_empty(self):
         self.assertEqual(measure_voice_durations(None), {})

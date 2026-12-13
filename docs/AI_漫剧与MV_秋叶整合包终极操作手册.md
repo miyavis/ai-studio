@@ -17,7 +17,9 @@ D:\AI_Studio\
 │   ├── t2i_comic_api.json           <-- 竖屏漫剧文生图首帧工作流（画布固定 720 × 1280，严格 9:16）
 │   ├── t2i_mv_api.json              <-- 横屏 MV 文生图首帧工作流（画布固定 1280 × 720，严格 16:9）
 │   ├── h3_api.json                  <-- MiniMax H3 竖屏漫剧视频工作流（480 × 864）
-│   └── h3_api_mv.json               <-- MiniMax H3 横屏 MV 视频工作流（864 × 480）
+│   ├── h3_api_mv.json               <-- MiniMax H3 横屏 MV 视频工作流（864 × 480）
+│   ├── tts_qwen3_api.json           <-- 本地 Qwen3-TTS 声音设计（Qwen3VoiceDesign），工程写了 voice_design 时走这条
+│   └── tts_qwen3_custom_api.json    <-- 本地 Qwen3-TTS 固定音色（Qwen3CustomVoice），默认走这条（角色 → 音色映射）
 │
 ├── projects\                        <-- 所有作品总仓库（按剧名、歌名分类存放）
 │   ├── comic\                       <-- 【漫剧仓库】
@@ -60,10 +62,19 @@ D:\AI_Studio\
      "comfy_output": "",
      "fps": 24,
      "delivery_size": { "comic": [768, 1376], "mv": [1376, 768] },
-      "refine": { "enabled": true, "apply_to": "all", "steps": 6, "denoise": 0.5 },
-      "h3_audio_driven": { "enabled": true }
+     "batch_size": 2,
+     "max_batch_size": 8,
+     "poll_history_limit": 0,
+     "task_timeout_sec": 14400,
+     "render_cache": { "force_shots": [] },
+     "refine": { "enabled": true, "apply_to": "all", "steps": 6, "denoise": 0.5 },
+     "h3_audio_driven": { "enabled": true },
+     "lint": { "camera_template": "error", "prompt_lint": "warn" }
    }
    ```
+
+   > **`lint` 段不能省**：`lint.camera_template` 管运镜/锁机位校验，`lint.prompt_lint` 管 GPU 前提示词与参数门禁（`off` / `warn` / `error`）。**缺 key 时 `prompt_lint` 默认 `off`，等于把门禁静默关掉**；工程整改完建议改成 `"error"`（违规即阻断，零 GPU 浪费），只有临时兼容未整改老工程才留 `"warn"`。
+   > `batch_size`（默认 2，硬上限 `max_batch_size` 8）控制首帧 / 视频 / 本地配音的按镜批量提交；`poll_history_limit` 0 表示不限制；`task_timeout_sec` 是单任务超时；`render_cache.force_shots` 填镜号列表可强制重渲指定镜。
 
    > 口型在 H3 生成阶段完成，**无需任何后处理嘴型脚本**：**画内角色真的开口的镜**自动走 r2v，首帧作 `<Picture 1>`、`tts/voice_{镜号}.*` 作 `<Audio 1>`，H3 直接产出对口型视频（约 90 秒/镜）。旁白 / 画外音 / 配角 / 背影 / 空镜走 i2v，台词由后期 TTS 轨叠加、不驱动口型。
    > 判定规则：逐镜 `speaker` 等于项目级 `onscreen_speaker`（或该镜没有 `speaker`）**且**该镜不是 `no_anchor`（画面里没有主角）时走 r2v；否则走 i2v。逐镜可用 `lip_sync: true/false` 显式覆盖。
@@ -113,14 +124,16 @@ D:\AI_Studio\
 
 1. **导入成片或分段素材**：将 `output\成片.mp4`（或 `shot_001.mp4` ～ `shot_040.mp4` + 对应音频轨）拖入剪映。
 2. **一键导入时间轴字幕**：在剪映顶部点击 **「文本」->「本地字幕」**，直接导入 **`output\字幕.srt`**（漫剧与 MV 均已自动生成精确时间轴 SRT），所有台词/歌词会自动吸附到对应画面。
-3. **漫剧一键配音**：复制 `字幕台词.txt` 文字，在剪映点击 **「文本」->「文本朗读」** 选择配音音色即可（成片中的 BGM 已自动压低至 `-16dB`）。
+3. **漫剧一键配音**：复制 `字幕台词.txt` 文字，在剪映点击 **「文本」->「文本朗读」** 选择配音音色即可（成片里的 BGM 已自动压低：带配音轨时 `-20dB`，没有配音轨的分支 `-16dB`）。
 
 ---
 
 ## 第四步：核心升级特性说明
 
 1. **ACE-Step 1.5 防乱补与智能去尾（`run_mv.py` / `run_comic.py`）**：
-   - **纯器乐锁死**：生成 MV 前奏或漫剧 BGM 时，强制注入 `[Instrumental]` 标签并关闭 `generate_audio_codes=False`（禁用 5Hz LM 语义脑补），彻底杜绝纯器乐阶段突然开口哼唱。
+   - **纯器乐锁死**：生成 MV 前奏或漫剧 BGM 时，强制注入 `[Instrumental]` 标签并关闭 `generate_audio_codes=False`（禁用 5Hz LM 语义脑补），彻底杜绝纯器乐阶段突然开口哼唱；器乐时脚本还会把 ACE-Step 文本编码节点的 `language` 自动置 `unknown`（带词演唱保留模板值）。
+   - **BGM 可复现**：`project.json` 的 `music.seed` 填整数即固定 seed（同时写入文本编码节点与 KSampler，并打印生效 seed），重跑得到同一首编曲；不填才每次随机。
+   - **caption 不堆否定词**：漫剧 BGM 不再自动追加 `instrumental only, no vocals, no singing`（ACE-Step 官方点名的互斥/否定式 caption 会左右互搏），`music.tags` 只写正面风格词；官方建议 5～12 个关键词，超过 512 字符会被 lint 按 `ace_caption_too_long` 拦下。
    - **字数时长防呆**：自动根据歌词纯字数估算合理演唱时长，防止“词少时长长”逼着模型末尾乱哼凑时长。
    - **ASR 智能去尾**：利用 `mediakit-cli` 识别末句人声结束时间，若后方拖有超过 7.5 秒的冗余尾奏，自动在末句后 4.5 秒处截取并做 2.5 秒平滑淡出（输出 `*_trimmed.flac`；阈值 `tail_pad` / `max_intro` / `intro_keep` 可在 `project.json` 的 `music` 中覆盖）。
 2. **H3 2 步极速 + 二采动态联动**：
@@ -130,10 +143,19 @@ D:\AI_Studio\
 3. **H3 帧网格、提示词与原生音频（脚本自动处理）**：
    - **帧网格**：官方导演台会把帧数向上吸附到 `17k+5`（5 / 22 / 39 / … / 124 / … / 362）。脚本现在直接按网格请求帧数，合成阶段**截断尾部**而不是变速，慢推镜不会被加速。
    - **时长上限**：单镜超过 15 秒（362 帧，模型训练上限）时按上限渲染并定格补齐，同时打印提示——请把这类镜头拆成两镜或缩短旁白。
-   - **提示词**：i2v 镜按官方 I2VA 格式（首行引用句 + `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music`，并写入画风、角色锚点与开场构图）；r2v 镜按官方 Ref2VA 格式（含 `<d>[Chinese] 台词</d>` 与 `retention_analysis`）。`h3_motion_prompt` 按官方口径写成**一条连续散文**：不写 `[Shot N]` 标签（脚本自动补），也不写时间戳——官方把 `At 00:0X.000` 留给真正的切镜点，两段动作用 `then` 顺承。旧的 `[0s-2s]` / `[2s-5s]` 区间写法被官方口径否定，脚本会把它们折叠成 `then` 散文以兼容历史工程，但 `core/prompt_lint` 会按 `h3_range_notation` 报错拦停（详见 `docs/SKILL.md` 阶段三 0.2）。
+   - **提示词**：i2v 镜按官方 I2VA 格式（首行引用句 + `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music`，并写入画风、角色锚点与开场构图）；r2v 镜按官方 Ref2VA 格式（含 `<d>[Chinese] 台词</d>` 与 `retention_analysis`）。`h3_motion_prompt` 按官方口径写成**一条连续散文**：不写 `[Shot N]` 标签（脚本自动补），也不写时间戳——官方把 `At 00:0X.000` 留给真正的切镜点，两段动作用 `then` 顺承。旧的 `[0s-2s]` / `[2s-5s]` 区间写法被官方口径否定，脚本会把它们折叠成 `then` 散文以兼容历史工程，但 `core/prompt_lint` 会按 `h3_range_notation` 判为违规——`lint.prompt_lint` 取 `error` 时直接拦停，取 `warn` 时只打印（详见 `docs/SKILL.md` 阶段三 0.2 与下文第 4 条）。
    - **原生环境音**：漫剧合成时会把 H3 生成的音轨作为环境音层混入（默认 `-18dB`，可用 `project.json` 的 `h3_ambience_gain_db` 调整，`"h3_ambience": false` 关闭）；MV 仍只用歌曲。
-4. **画风与标题动态解耦**：
+4. **GPU 前提示词/参数门禁（`core/prompt_lint.py`，28 条规则）**：
+   - 工程校验时自动跑在 `validate_project()` 里（`run_comic.py` / `run_mv.py` 启动即校验），覆盖 `project.json` 的提示词与参数口径，每条都带官方依据（Qwen-Image 2.1 / MiniMax H3 含 pi-H3 1.5 / Qwen3-TTS / ACE-Step 1.5）。档位取 `config.json` 的 `lint.prompt_lint`（`off` / `warn` / `error`）。
+   - 覆盖的典型问题：`h3_range_notation`（区间写法）、`h3_shot_label_written_in`（手写 `[Shot N]` 或时间戳）、`h3_abstract_adjectives`（`cinematic` 一类抽象画质词）、`h3_thin_prompt` / `t2i_thin_prompt`（提示词过薄）、`tts_speaker_language_mismatch`（中文台词配到英/日原生声线）、`tts_line_overruns_shot`（台词超镜长）、`ace_seed_randomized`（BGM 未固定 seed）等。
+   - 手动复检（零 GPU 成本）：`python -m core.prompt_lint <project.json> --workflows t2i=workflows/t2i_comic_api.json,h3=workflows/h3_api.json,acestep=workflows/acestep_api.json --mode error --out lint.txt`；**工作流节点参数（`t2i_steps_low` 这类步数 / cfg / 画布 / seed 规则）只有带 `--workflows` 才查**，且只认 `t2i` / `h3` / `acestep` 三种 kind。
+5. **本地 Qwen3-TTS 多角色配音（角色音色已真正生效）**：
+   - 默认走 `tts_qwen3_custom_api.json`（`Qwen3CustomVoice`），按 `speaker` 映射到中文原生音色：`旁白` / `老者` → `Uncle_Fu`、`男主` → `Dylan`、`女主` → `Serena`、`反派` → `Eric`、`萝莉` → `Vivian`；工程顶层 `voice_presets` 可覆盖这张表，配音与 lint 读同一张。
+   - 查表顺序是先按原标签、再按归一标签（`女机械师` → `女主`、`地底` → `旁白`），自由写的标签不会静默落到默认音色；lint 与配音共用同一张归一表。
+   - 工程写了 `voice_design` 时改走 `tts_qwen3_api.json`（`Qwen3VoiceDesign`），此时按声音设计提示词出声、不再套固定音色；`tts_engine: "edge"` 则走云端 Edge-TTS 兜底。
+   - **0.1.10 之前渲染的 `output/tts/` 是脏数据**（预设没透传，全片都是模板写死的 `Serena`），重出配音前先把该目录删掉。
+6. **画风与标题动态解耦**：
    - 支持在 `project.json` 中自定义 `title`、`style_suffix`、`negative_prompt`，不同题材自动切换专属画风与 LRC 标题。
    - `character_ref_image`（可选）：主角参考图路径，可写绝对路径或相对 `<STUDIO_DIR>` 的路径。首帧渲染会上传该图并接入 Qwen-Image 2.1 的 `image_1`，提示词中以 "Picture 1" 引用，用于跨镜锁定主角长相与服装；不填则按纯文本 `character_anchor` 生成，行为与旧版一致。
-5. **剪映会员与积分提醒**：
+7. **剪映会员与积分提醒**：
    - 剪映的「补分辨率」和「AI 补帧」属于 AI Ultra 积分权益，仅会员无积分时不可用；普通 1080p 导出、字幕导入、拼接不受影响。
