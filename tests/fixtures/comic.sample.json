@@ -4,14 +4,15 @@
   "tts_enabled": true,
   "tts_engine": "qwen3",
   "burn_subtitles": true,
+  "onscreen_speaker": "男主",
   "character_anchor": "a young swordsman in dark blue armor",
-  "style_suffix": "Japanese anime style, vertical 9:16 composition, dramatic lighting, no text",
-  "negative_prompt": "text, watermark, low quality",
+  "style_suffix": "hand-painted Japanese anime style, clean line art, cel shading, dramatic lighting, high contrast",
+  "negative_prompt": "photorealistic, 3d render, low quality, extra limbs, watermark, on-image text",
   "voice_design": {},
   "voice_seed": 880000,
   "music": {
     "duration": 120,
-    "tags": "cinematic score, dramatic atmosphere, instrumental only, no vocals",
+    "tags": "cinematic orchestral score, dramatic atmosphere, warm string swells, low piano",
     "lyrics": "[Instrumental]"
   },
   "shots": [
@@ -19,11 +20,13 @@
       "shot_id": 1,
       "duration": 5.0,
       "speaker": "旁白",
-      "narration": "夜色沉沉，长街尽头亮起一盏孤灯。",
+      "narration": "长街尽头，亮起一盏孤灯。",
       "emotion": "低沉悬念",
+      "emotion_en": "low and hushed, carrying quiet suspense",
       "is_climax": false,
-      "keyframe_t2i_prompt": "vertical 9:16, empty street at night, single lantern, nobody, ample headroom",
-      "h3_motion_prompt": "[0s-2s] lantern sways. [2s-5s] camera slowly pushes down the street."
+      "no_anchor": true,
+      "keyframe_t2i_prompt": "The image is a vertical hand-painted anime frame of a rain-wet stone street at deep night, lit by a single hanging lantern. Nobody is on the street; the lantern swings on a rusted iron bracket above a shuttered storefront. Puddles stretch along the gutter line and throw a long amber column of light, while the far end of the street dissolves into low blue mist. Wooden shutters, a faded cloth banner and a tipped-over wooden bucket crowd the left side. The lighting is a warm single-source key from the lantern with cool ambient fill falling off quickly into shadow. The color palette is deep indigo and amber, high contrast, saturated near the light and drained in the distance. The overall composition is a low-angle wide shot with the lantern placed high in the upper third, the street running diagonally toward the mist, and generous headroom above the eaves.",
+      "h3_motion_prompt": "The lantern swings on its bracket and the amber reflection slides across the wet stones; the camera trucks left at slow speed past the shuttered storefronts. Then the cloth banner tears loose and flutters into frame, and the camera pushes in with small amplitude at fast speed toward the far end of the street where the mist thickens."
     },
     {
       "shot_id": 2,
@@ -31,9 +34,10 @@
       "speaker": "男主",
       "narration": "这一剑，我等了三年。",
       "emotion": "冷静决绝",
+      "emotion_en": "calm and resolute, with a hard edge",
       "is_climax": true,
-      "keyframe_t2i_prompt": "vertical 9:16, swordsman standing in the rain, dramatic rim light, ample headroom",
-      "h3_motion_prompt": "[0s-2s] swordsman draws sword. [2s-5s] camera pushes in on his face."
+      "keyframe_t2i_prompt": "The image is a vertical hand-painted anime frame of a young swordsman standing in the rain at the end of a stone street. He is a young adult, lean and upright, water running along the ridge of his jaw, dark hair plastered to his temples. His faded blue armor is scarred across the breastplate, the leather straps darkened with rain, a long straight blade held low at his side. Behind him the single lantern glows through the mist, and the shuttered storefronts fall away into indigo shadow. Rain streaks the whole frame and the cobblestones throw broken amber highlights. The lighting is a hard rim light from the lantern behind his left shoulder with soft blue ambient fill on his face. The color palette is indigo, steel grey and amber, high contrast, cel-shaded with clean line art. The overall composition is a low-angle medium close shot with the blade leading the lower third, the face placed left of centre, and ample headroom beneath the falling rain.",
+      "h3_motion_prompt": "Rain runs down the blade and the swordsman rolls his shoulder back; the camera pushes in with small amplitude at slow speed on his face. Then he lifts the sword into a high guard, water flinging off the edge, and the camera arcs around him at fast speed as the lantern light swings across his eyes."
     }
   ]
 }

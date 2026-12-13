@@ -183,5 +183,53 @@ class BatchedTtsTests(unittest.TestCase):
             self.assertEqual(captured["tasks"][0][0], 1)
 
 
+    def test_builder_writes_the_resolved_speaker(self):
+        base = json.loads((WF_DIR / "tts_qwen3_custom_api.json").read_text(encoding="utf-8"))
+        wf = run_comic._build_qwen3_workflow(base, 3, "台词", "温柔", 123, "Uncle_Fu")
+        node = next(n for n in wf.values() if n["class_type"] == "Qwen3CustomVoice")
+        self.assertEqual(node["inputs"]["speaker"], "Uncle_Fu")
+
+    def test_voice_stage_forwards_per_speaker_preset(self):
+        # 模板里 speaker 是写死的 Serena；不透明就把旁白也念成女声
+        with tempfile.TemporaryDirectory() as tmp:
+            tts_dir = Path(tmp) / "tts"
+            tts_dir.mkdir()
+            (tts_dir / "voice_001.flac").write_bytes(b"flac")
+            captured = {}
+
+            def fake_batch(base_wf, tasks, out_dir):
+                captured["tasks"] = list(tasks)
+                return {task[0]: True for task in tasks}
+
+            project = {"tts_enabled": True, "voice_seed": 880000}
+            shots = [{"shot_id": 1, "duration": 5.0, "speaker": "旁白", "narration": "夜色沉沉。"}]
+            with patch.object(run_comic, "TTS_QWEN3_WF_PATH", WF_DIR / "tts_qwen3_custom_api.json"), \
+                 patch.object(run_comic, "_qwen3_tts_batch", side_effect=fake_batch), \
+                 patch.object(run_comic, "media_dur", return_value=3.0), \
+                 patch.object(run_comic, "stage_banner", return_value=""):
+                run_comic.step1b_generate_voices(project, shots, Path(tmp))
+            self.assertEqual(captured["tasks"][0][4], "Uncle_Fu")
+
+    def test_project_voice_presets_override_the_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tts_dir = Path(tmp) / "tts"
+            tts_dir.mkdir()
+            (tts_dir / "voice_001.flac").write_bytes(b"flac")
+            captured = {}
+
+            def fake_batch(base_wf, tasks, out_dir):
+                captured["tasks"] = list(tasks)
+                return {task[0]: True for task in tasks}
+
+            project = {"tts_enabled": True, "voice_presets": {"旁白": "Dylan"}}
+            shots = [{"shot_id": 1, "duration": 5.0, "speaker": "旁白", "narration": "夜色沉沉。"}]
+            with patch.object(run_comic, "TTS_QWEN3_WF_PATH", WF_DIR / "tts_qwen3_custom_api.json"), \
+                 patch.object(run_comic, "_qwen3_tts_batch", side_effect=fake_batch), \
+                 patch.object(run_comic, "media_dur", return_value=3.0), \
+                 patch.object(run_comic, "stage_banner", return_value=""):
+                run_comic.step1b_generate_voices(project, shots, Path(tmp))
+            self.assertEqual(captured["tasks"][0][4], "Dylan")
+
+
 if __name__ == "__main__":
     unittest.main()

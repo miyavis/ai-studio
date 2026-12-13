@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -21,7 +22,7 @@ from core.comfy_client import (
     wait_for_all,
 )
 from core.pipeline import has_failures, print_status_summary, run_pipeline, stage_banner, temporary_work_dir
-from core.project import validate_project
+from core.project import measure_voice_durations, validate_project
 from core.media_utils import (
     concat_video_segments,
     delivery_size,
@@ -32,18 +33,26 @@ from core.media_utils import (
 )
 from core.music_tags import sanitize_music_tags
 from core.h3_grid import H3_MAX_FRAMES
-from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep, target_resolution
+from core.h3_prompt import resolve_voice_mode
+from core.prompt_lint import normalize_speaker_label
+from core.workflow_runner import (
+    AUDIO_DRIVEN_ENABLED,
+    render_h3_videos,
+    render_keyframes,
+    run_acestep,
+    target_resolution,
+)
 from core.workflow_template import find_nodes, set_params
 
 H3_MAX_SECONDS = H3_MAX_FRAMES / FPS
 
 ACESTEP_WF_PATH = BASE_DIR / "workflows" / "acestep_api.json"
 TTS_QWEN3_WF_PATH = BASE_DIR / "workflows" / "tts_qwen3_api.json"
+TTS_QWEN3_CUSTOM_WF_PATH = BASE_DIR / "workflows" / "tts_qwen3_custom_api.json"
 T2I_WF_PATH = BASE_DIR / "workflows" / "t2i_comic_api.json"
 H3_WF_PATH = BASE_DIR / "workflows" / "h3_api.json"
 COMIC_ROOT = BASE_DIR / "projects" / "comic"
 
-# 唯一的阶段声明表：编号打印与实际执行顺序都从这里派生。
 COMIC_STAGES = (
     "生成器乐配乐",
     "多角色配音与时长对齐",
@@ -62,6 +71,21 @@ QWEN3_VOICE_DESIGN = {
     "老者": ("苍老深沉的老者男声，声音沙哑厚重，充满岁月沧桑与威严感", 1008606),
 }
 
+QWEN3_VOICE_PRESETS = {
+    "旁白": "Uncle_Fu",
+    "男主": "Dylan",
+    "女主": "Serena",
+    "反派": "Eric",
+    "萝莉": "Vivian",
+    "老者": "Uncle_Fu",
+}
+
+
+def effective_voice_presets(project: dict) -> dict:
+  """project.json 的 voice_presets 覆盖脚本默认映射（配音与 lint 看同一张表）。"""
+  return {**QWEN3_VOICE_PRESETS, **(project.get("voice_presets") or {})}
+
+
 EDGE_VOICE_MAP = {
     "旁白": ("zh-CN-YunxiNeural", "+12%", "+0Hz"),
     "男主": ("zh-CN-YunjianNeural", "+12%", "-2Hz"),
@@ -71,6 +95,7 @@ EDGE_VOICE_MAP = {
     "老者": ("zh-CN-YunzeNeural", "+5%", "-5Hz"),
 }
 
+
 def step1_generate_bgm(music_cfg: dict, out_dir: Path):
   if list(out_dir.glob("bgm.*")):
     print(">>> 检测到已存在配乐文件 bgm.*，跳过重复生成。")
@@ -78,7 +103,7 @@ def step1_generate_bgm(music_cfg: dict, out_dir: Path):
   print(stage_banner(COMIC_STAGES, "生成器乐配乐", "自动生成漫剧纯器乐配乐"))
   raw_tags = music_cfg.get("tags", "cinematic background score, dramatic atmosphere")
   tags = sanitize_music_tags(
-      f"{raw_tags}, instrumental only, no vocals, no singing",
+      raw_tags,
       has_lyrics=False,
       bpm=int(music_cfg.get("bpm") or 0),
       keyscale=music_cfg.get("keyscale", ""),
@@ -92,33 +117,42 @@ def step1_generate_bgm(music_cfg: dict, out_dir: Path):
       bpm=int(music_cfg.get("bpm") or 0),
       keyscale=music_cfg.get("keyscale", ""),
       use_lm=False,
+      seed=music_cfg.get("seed"),
   )
   if not ok:
     print("  [警告] 未捕获到配乐输出，请检查 acestep_api.json 节点配置。")
   return bool(ok)
 
-def _norm_speaker(spk: str) -> str:
-  s = (spk or "旁白").strip()
-  if s in QWEN3_VOICE_DESIGN:
-    return s
-  if any(k in s for k in ("萝莉", "小女孩", "少女", "萌妹", "妹妹")):
-    return "萝莉"
-  if any(k in s for k in ("女", "姐", "娘", "公主", "皇后", "太太")):
-    return "女主"
-  if any(k in s for k in ("反派", "魔", "恶", "BOSS", "boss")):
-    return "反派"
-  if any(k in s for k in ("老", "爷", "师父", "长老", "系统")):
-    return "老者"
-  if any(k in s for k in ("男主", "少爷", "殿下", "将军", "战神")):
-    return "男主"
-  return "旁白"
 
-def _build_qwen3_workflow(base_wf: dict, sid: int, text: str, instruct: str, seed: int) -> dict:
+def _norm_speaker(spk: str) -> str:
+  return normalize_speaker_label(spk)
+
+
+def _select_qwen3_workflow_path(project: dict) -> Path | None:
+  """优先匹配工程声明的声线模式：含 voice_presets 且无独立 voice_design 时走 CustomVoice。"""
+  has_custom_design = bool(project.get("voice_design"))
+  has_custom_presets = bool(project.get("voice_presets"))
+  if has_custom_presets and not has_custom_design and TTS_QWEN3_CUSTOM_WF_PATH.exists():
+    return TTS_QWEN3_CUSTOM_WF_PATH
+  if has_custom_design and TTS_QWEN3_WF_PATH.exists():
+    return TTS_QWEN3_WF_PATH
+  if TTS_QWEN3_CUSTOM_WF_PATH.exists():
+    return TTS_QWEN3_CUSTOM_WF_PATH
+  if TTS_QWEN3_WF_PATH.exists():
+    return TTS_QWEN3_WF_PATH
+  return None
+
+
+def _build_qwen3_workflow(base_wf: dict, sid: int, text: str, instruct: str,
+                          seed: int, speaker: str = "") -> dict:
   wf = json.loads(json.dumps(base_wf))
-  for _key, node in find_nodes(wf, "voice_design"):
+  nodes = find_nodes(wf, "voice_custom") or find_nodes(wf, "voice_design")
+  for _key, node in nodes:
     inp = node.setdefault("inputs", {})
     set_params(node, "seed", int(seed))
     set_params(node, "language", "Chinese")
+    if speaker and node.get("class_type") == "Qwen3CustomVoice":
+      set_params(node, "speaker", speaker)
     for field, val in (("text", text), ("instruct", instruct)):
       ref = inp.get(field)
       if isinstance(ref, list) and str(ref[0]) in wf:
@@ -140,9 +174,7 @@ def _copy_qwen3_audio(history: dict, dst: Path) -> bool:
 
 
 def _qwen3_tts_batch(base_wf: dict, tasks: list, tts_dir: Path) -> dict:
-  """tasks: [(sid, text, instruct, seed)] -> {sid: bool}."""
-  built = [(sid, _build_qwen3_workflow(base_wf, sid, text, instruct, seed))
-           for sid, text, instruct, seed in tasks]
+  built = [(task[0], _build_qwen3_workflow(base_wf, *task)) for task in tasks]
   if not built:
     return {}
   submissions = {}
@@ -161,6 +193,7 @@ def _qwen3_tts_batch(base_wf: dict, tasks: list, tts_dir: Path) -> dict:
       print(f"  [提示] 第 {sid:03d} 镜 Qwen3-TTS 失败：{result.get('error') or '未捕获到音频输出'}")
   return outcome
 
+
 async def _edge_tts_one(text: str, voice: str, rate: str, pitch: str, dst: Path):
   import edge_tts
   for attempt in range(3):
@@ -173,14 +206,25 @@ async def _edge_tts_one(text: str, voice: str, rate: str, pitch: str, dst: Path)
         raise
       await asyncio.sleep(1.2 * (attempt + 1))
 
-def _find_voice(tts_dir: Path, sid: int) -> Path:
+
+def _find_voice(tts_dir: Path, sid: int) -> Path | None:
   for ext in (".flac", ".wav", ".mp3"):
     p = tts_dir / f"voice_{sid:03d}{ext}"
     if p.exists() and p.stat().st_size > 200:
       return p
   return None
 
-def _voice_request(shot: dict, custom_design: dict, base_seed: int) -> dict:
+
+def _voice_offset(label: str, key: str) -> int:
+  base = QWEN3_VOICE_DESIGN[key][1]
+  if label == key:
+    return base
+  delta = int(hashlib.sha1(label.encode("utf-8")).hexdigest()[:6], 16) % 9000 + 1
+  return base + delta * 1000
+
+
+def _voice_request(shot: dict, custom_design: dict, base_seed: int,
+                   custom_presets: dict | None = None) -> dict:
   sid = shot["shot_id"]
   raw_text = (shot.get("narration") or "").strip()
   speaker = (shot.get("speaker") or "").strip()
@@ -189,14 +233,20 @@ def _voice_request(shot: dict, custom_design: dict, base_seed: int) -> dict:
   if match and not speaker:
     speaker = match.group(1)
   key = _norm_speaker(speaker)
-  instruct, offset = QWEN3_VOICE_DESIGN[key]
+  instruct, _offset = QWEN3_VOICE_DESIGN[key]
   instruct = custom_design.get(speaker) or custom_design.get(key) or instruct
   emotion = (shot.get("emotion") or "").strip()
   if emotion:
     instruct += f"，当前语气情绪：{emotion}"
+  presets = custom_presets or {}
+  preset = str(
+      presets.get(speaker) or presets.get(key) or QWEN3_VOICE_PRESETS.get(key) or ""
+  ).strip()
   return {
       "sid": sid, "speaker": speaker, "key": key, "clean_text": clean_text,
-      "instruct": instruct, "seed": base_seed + offset,
+      "instruct": instruct,
+      "style": f"当前语气情绪：{emotion}" if emotion else "",
+      "preset": preset, "seed": base_seed + _voice_offset(speaker or "旁白", key),
   }
 
 
@@ -206,22 +256,28 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
   if not project.get("tts_enabled", True) or not any((s.get("narration") or "").strip() for s in shots):
     return base_durs
 
-  use_qwen3 = TTS_QWEN3_WF_PATH.exists() and str(project.get("tts_engine", "qwen3")).lower() != "edge"
-  qwen3_wf = load_json_tolerant(TTS_QWEN3_WF_PATH) if use_qwen3 else None
+  qwen3_wf_path = (
+      _select_qwen3_workflow_path(project)
+      if str(project.get("tts_engine", "qwen3")).lower() != "edge"
+      else None
+  )
+  use_qwen3 = qwen3_wf_path is not None
+  qwen3_wf = load_json_tolerant(qwen3_wf_path) if use_qwen3 else None
+  engine_label = f"本地 Qwen3-TTS ({qwen3_wf_path.name})" if use_qwen3 else "云端 Edge-TTS"
   print(stage_banner(
       COMIC_STAGES, "多角色配音与时长对齐",
-      f"多角色 AI 自动配音（{'本地 Qwen3-TTS' if use_qwen3 else '云端 Edge-TTS'}）",
+      f"多角色 AI 自动配音（{engine_label}）",
   ))
 
   tts_dir = out_dir / "tts"
   tts_dir.mkdir(exist_ok=True)
   custom_design = project.get("voice_design") or {}
+  custom_presets = project.get("voice_presets") or {}
   base_seed = int(project.get("voice_seed") or 880000)
   aligned, used_gpu = [], False
 
-  # 先收集所有需要合成的镜号，统一批量提交本地 TTS；已有缓存的镜号跳过。
   needs = [
-      _voice_request(shot, custom_design, base_seed)
+      _voice_request(shot, custom_design, base_seed, custom_presets)
       for shot in shots
       if (shot.get("narration") or "").strip() and not _find_voice(tts_dir, shot["shot_id"])
   ]
@@ -230,7 +286,7 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
     print(f"  -> 批量提交 {len(needs)} 个本地 Qwen3-TTS 任务")
     qwen3_results = _qwen3_tts_batch(
         qwen3_wf,
-        [(r["sid"], r["clean_text"], r["instruct"], r["seed"]) for r in needs],
+        [(r["sid"], r["clean_text"], r["instruct"], r["seed"], r["preset"]) for r in needs],
         tts_dir,
     )
     used_gpu = any(qwen3_results.values())
@@ -241,7 +297,7 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
       aligned.append(orig_dur)
       continue
 
-    request = _voice_request(shot, custom_design, base_seed)
+    request = _voice_request(shot, custom_design, base_seed, custom_presets)
     audio_file = _find_voice(tts_dir, sid)
     if not audio_file and sid in qwen3_results:
       candidate = tts_dir / f"voice_{sid:03d}.flac"
@@ -282,6 +338,7 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
     free_vram()
   return aligned
 
+
 def _write_comic_subtitles(shots: list, durations: list, out_dir: Path):
   subtitles, srt_lines, tts_dir = [], [], out_dir / "tts"
   t, idx = 0.0, 1
@@ -298,15 +355,28 @@ def _write_comic_subtitles(shots: list, durations: list, out_dir: Path):
   (out_dir / "字幕台词.txt").write_text("\n".join(subtitles), encoding="utf-8")
   (out_dir / "字幕.srt").write_text("\n".join(srt_lines), encoding="utf-8")
 
-def _build_ambience_track(shots: list, frames_all: list, out_dir: Path, tmp: Path):
-  """Concatenate each shot's native H3 audio into one slot-aligned ambience track."""
-  lines, with_audio = [], 0
+
+def _r2v_slots(project: dict, shots: list, tts_dir: Path) -> set:
+  if not AUDIO_DRIVEN_ENABLED:
+    return set()
+  return {
+      s["shot_id"] for s in shots
+      if resolve_voice_mode(project, s)[0] == "r2v"
+      and _find_voice(tts_dir, s["shot_id"])
+  }
+
+
+def _build_ambience_track(shots: list, frames_all: list, out_dir: Path, tmp: Path,
+                          muted: set = frozenset()):
+  lines, with_audio, muted_count = [], 0, 0
   for i, s in enumerate(shots):
     slot = frames_all[i] / FPS
     src = out_dir / f"shot_{s['shot_id']:03d}.mp4"
     dst = tmp / f"amb{i:03d}.wav"
     ok = False
-    if src.is_file():
+    if s["shot_id"] in muted:
+      muted_count += 1
+    elif src.is_file():
       try:
         run_ffmpeg([
             "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn",
@@ -332,6 +402,8 @@ def _build_ambience_track(shots: list, frames_all: list, out_dir: Path, tmp: Pat
       "-i", str(tmp / "alist.txt"), "-c:a", "pcm_s16le", str(track),
   ], check=True)
   print(f"  -> 已混入 {with_audio}/{len(shots)} 镜的 H3 原生环境音")
+  if muted_count:
+    print(f"  -> {muted_count} 个 r2v 镜的原生人声已静音（避免与 TTS 叠出幽灵声）")
   return track
 
 
@@ -392,7 +464,10 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
 
     ambience = None
     if project.get("h3_ambience", True):
-      ambience = _build_ambience_track(shots, frames_all, out_dir, tmp)
+      ambience = _build_ambience_track(
+          shots, frames_all, out_dir, tmp,
+          muted=_r2v_slots(project, shots, out_dir / "tts"),
+      )
     amb_gain = float(project.get("h3_ambience_gain_db", -18))
 
     srt_path = out_dir / "字幕.srt"
@@ -453,7 +528,11 @@ def main():
     work_dir = resolve_target_dir(sys.argv, COMIC_ROOT, r"projects\comic\漫剧名\第1集\project.json")
     project_path = work_dir / "project.json"
     project = load_json_tolerant(project_path)
-    validate_project(project, str(project_path))
+    validate_project(
+        project, str(project_path),
+        voice_durations=measure_voice_durations(work_dir / "output" / "tts"),
+        voice_presets=effective_voice_presets(project),
+    )
     keyframes_dir, out_dir = work_dir / "keyframes", work_dir / "output"
     keyframes_dir.mkdir(exist_ok=True)
     out_dir.mkdir(exist_ok=True)
@@ -518,6 +597,7 @@ def main():
       input("\n按回车键退出...")
   if exit_code:
     sys.exit(exit_code)
+
 
 if __name__ == "__main__":
   main()

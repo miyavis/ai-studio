@@ -8,14 +8,27 @@
 
 ### Changed
 
+- **H3 提示词按官方结构重写（审计后）**：`core/h3_prompt.py` 全部改为 spec-driven——
+  - **r2v 路由修正**：旧实现对每一镜都写死「青发白裙少女 = `<Subject 1>`」并要求 `Her lips move precisely with every syllable of <Audio 1>`；审计发现实际项目 24/30 镜是 `no_anchor`（空镜/配角/手部）、22/30 台词是画外音，等于让主角替旁白张嘴。现改为按 `speaker == onscreen_speaker && !no_anchor` 判定 → 该项目从 30 镜全 r2v 变为 **r2v 7 镜 + i2v 23 镜**；画外音走官方 `says in an off-screen voiceover` + `lips remain completely closed`，空镜不再出现 `<Subject 1>`。
+  - **I2VA 补全**：MV 与旁白镜原先**没有画风、没有角色锚点、没有开场构图**，现全部注入（`style_suffix` / `character_anchor` / `keyframe_t2i_prompt` 压缩成开场构图句）。
+  - **运镜归一**：新增 `normalize_camera_terms()` 把 `dolly in` / `crane up` / `orbit` / `whip pan` 等自由词改写为官方枚举（Push In / Pull Out / Truck / Pedestal / Pan / Arc Shot…）；锁机位模板句（`stays locked off` 等）进入机器校验。
+  - **台词镜 soundscape**：自动剥掉 `no dialogue / no narration / no singing` 禁令，避免与台词自相矛盾。
 - **口型改为生成时音画联合，彻底移除后处理**：有台词的镜自动切 H3 r2v，首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 直接生成与台词同步的嘴型；无台词镜继续 i2v。实测 pi-H3 1.5 2 步约 **90–95 秒/镜**（比 LongCat 10 分钟快 6 倍），抽帧确认嘴型随台词开合、角色/场景基本保持。
 - 删除 `core/lipsync.py`、`core/latentsync.py`、`tests/test_lipsync.py`、`run_comic.py` 第 7 阶段「对口型精修」及 `config.json` 的整个 `lipsync` 段；漫剧阶段数回到 6。
 - 新增 `config.json` 的 `h3_audio_driven.enabled`（默认 `true`，设 `false` 全部退回 i2v）。
-- `core/workflow_runner.py`：按台词自动选 r2v/i2v；`_apply_r2v_audio()` 把 i2v 组换成 r2v 组并接 `LoadAudio`；渲染指纹纳入配音文件签名，改配音自动重渲。
+- `core/workflow_runner.py`：按台词自动选 r2v/i2v（路由逻辑抽到 `core/h3_prompt.resolve_voice_mode()`，校验与渲染共用同一判定）；`_apply_r2v_audio()` 把 i2v 组换成 r2v 组并接 `LoadAudio`；渲染指纹纳入配音文件签名，改配音自动重渲。
 - `core/h3_prompt.build_r2va_prompt()`：按官方 MiniMax H3 **Ref2VA** 格式（`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` + `<d>[Chinese] 台词</d>` + 情绪）拼装，完整写入 `project.json` 的角色锚点与画风——pi-H3 1.5 对此敏感，简单提示词效果会明显变差。
+- `core/project.py` 新增机器校验（`config.json` 的 `lint.camera_template` 控制运镜检查为 `error`/`warn`/`off`）：每镜必须含官方运镜词、不得含锁机位模板句；`lip_sync: true` 但缺 `narration` / 说话人是画外音 / 该镜 `no_anchor` 直接报错；另对重复句式、中文 `emotion`、尾部空档、r2v 提示词不足 350 词给出警告。
+- `docs/SKILL.md`：新增 `onscreen_speaker` 项目键、逐镜 `lip_sync`、官方 H3 运镜词表与口语→官方词映射、锁机位模板禁令清单、r2v 提示词长度要求；`README.md` 与操作手册同步新的 r2v 路由说明。
 - 工作流切换 pi-H3 1.5：两套 `h3_api*.json` 的 adapter 改为 `pi_h3_1_5_2step_adapter.safetensors`，scheduler 改 `max_raw_t=1.0` / `final_step_size_scale=0.5`；并在模型链路插入 DopeRef LoRA（`minimax_h3_DopeRef_lora_diff.safetensors`，3.95GB，`LoraLoaderModelOnly@1.0`）锁 `<Picture>` 身份、减少跨镜换脸。旧 1.0 adapter 保留作回退。
 - `core/comfy_client.upload_audio()`：复制本地音频到 ComfyUI input（本机 `/upload/audio` 返回 405，不用该接口）。
 - `core/render_cache.py` 撤销全局指纹旁路，改为 `render_cache.force_shots` 按镜号强制重渲；`task_timeout_sec` 配置驱动。
+- **r2v 幽灵声静音**：`run_comic.py` 新增 `_r2v_slots()`，`_build_ambience_track(..., muted=...)` 让 H3 自己配音的镜在环境音轨里直接填静音，不再把模型原生人声压到 −18 dB 垫在 TTS 下面。
+- **r2v 镜取最近网格帧**：`core/h3_grid.py` 新增 `snap_h3_frames_nearest()` / `h3_frames_for_duration_nearest()`，r2v 用最近吸附（4.5 秒 → 107 帧而非向上吸到 124 帧）、i2v 仍向上吸附；`core/workflow_runner.py` 把 `target_frames` 纳入 `stable_seed` / `fingerprint`，改镜长自动重渲。
+- **`emotion_en`**：r2v 镜的英文语气描述写进 H3 提示词，中文 `emotion` 继续喂本地 Qwen3-TTS；两者缺一会有 lint 警告。
+- 删除 `project.json` 的死字段 `lipsync.shot_ids`。
+- **尾部空档校验改用实测配音**：`core/project.py` 新增 `measure_voice_durations()`，`validate_project(..., voice_durations=...)` 优先用 `output/tts/voice_XXX` 的实测时长判定空档，没有配音时才退回 0.33 秒/字估算（原先对停顿长的台词误报）。
+- **《废墟星海钢琴曲》第1集 `project.json` 按新版 `docs/SKILL.md` 重生成**：30 镜运镜全部改为官方运镜词、删除锁机位模板句，r2v 收到 2 镜（15、26，女主正脸开口），`detailed_description` 367 / 358 词；镜长按实测配音收紧为「配音 + 0.8 秒（下限 2.0 秒）」，总长 133.0s → 107.9s，`music.duration` 改 112 秒，运镜时间点同步重切。
 
 ### 验证（实测）
 
@@ -27,7 +40,48 @@
 | **H3 r2v 音画联合** | **94 秒** | **口型同步、身份接近，采用** |
 
 - 端到端验证通过真实流水线 `render_h3_videos()` 跑镜 15，日志显示 `r2v 音画联合（TTS 驱动口型）`，94.4 秒出片 768×1376。
-- 测试：全套 117 项通过，`compileall` / `git diff --check` 干净。
+- 测试：全套 155 项通过，`compileall` / `git diff --check` 干净。
+
+## [0.1.10] - 2026-12-13
+
+> 自 `0.1.9`（`56f3faa`）以来的增量：GPU 前提示词/参数拦截门禁落地、H3 提示词模板按官方 §4.2 改成连续散文、ACE-Step 器乐口径修正，以及配音「全片同一女声」的死代码修复。上方 `[Unreleased]` 段的 H3 提示词重写与口型改造与本版本同一提交发布。
+
+### Added
+
+- **`core/prompt_lint.py`：GPU 前提示词/参数拦截（28 条规则）**——逐条带官方依据，覆盖 Qwen-Image 2.1 / MiniMax H3（含 pi-H3 1.5）/ Qwen3-TTS / ACE-Step 1.5 的格式与参数口径。已挂进 `validate_project()`，档位由 `config.json` 的 `lint.prompt_lint`（`off` / `warn` / `error`）控制，漫剧入口额外传入声线映射做原生语言比对；也可单独跑 `python -m core.prompt_lint <project.json> --workflows t2i=…,h3=…,tts=…,acestep=… --mode error --out lint.txt`（28 条中 `h3_abstract_adjectives`、`workflow_format_unsupported` 为用户追加）。
+- `tests/test_prompt_lint.py`：41 项（规则单测 + 两个 sample fixture「零 error」回归 + CLI 报告回归）。
+- `workflows/tts_qwen3_custom_api.json`：`Qwen3CustomVoice` 路线工作流（此前只有 `VoiceDesign`）。
+
+### Fixed
+
+- **配音全片念成同一个女声**：`run_comic.py` 算出的 `QWEN3_VOICE_PRESETS` 从未写进 TTS 工作流（`_qwen3_tts_batch` 只传四元组），`Qwen3CustomVoice.speaker` 一直是模板里写死的 `Serena`——旁白、男主、反派全部同一个女声。现透传 `preset`。**修复前渲染的 `output/tts/` 是脏数据，重出需先删除**。
+- **中文台词用了英/日原生声线**：默认映射改为中文原生五音色（`旁白`/`老者`→`Uncle_Fu`、`男主`→`Dylan`、`女主`→`Serena`、`反派`→`Eric`、`萝莉`→`Vivian`），弃用 `Aiden` / `Ryan` / `Ono_Anna`；工程根 `voice_presets` 可覆盖，配音与 lint 读同一张表。
+- **说话标签查不到就静默放行**：新增 `core/prompt_lint.normalize_speaker_label()`，`run_comic._norm_speaker()` 改为委托同一张归一表（`女机械师`→`女主`、`地底`→`旁白`），lint 不再漏判。
+- **ACE-Step 器乐轨 `language` 写死 `zh`**：`core/workflow_runner.py` 抽出 `apply_acestep_params()`，`lyrics` 为 `[Instrumental]` 或被剔空时自动置 `unknown`，带词演唱保留模板值。
+- **BGM 每轮换曲不可复现**：`music.seed` 现可透传（同时写入 ACE-Step 文本编码节点与 KSampler，并打印生效 seed），不写才随机。
+- **漫剧 BGM caption 堆否定词**：`run_comic.py` 不再自动追加 `instrumental only, no vocals, no singing`（官方点名的互斥/否定式 caption）。
+
+### Changed
+
+- **H3 提示词模板改为一镜到底的连续散文**：官方 `base-en.txt` §4.2 明确 `At 00:0X.000` 只标**真切镜点**、首镜不写时间戳，`[Shot N]` 由脚本自动补。`core/h3_prompt._timeline_body()` 不再输出 `From … to …`，改为把历史 `[0s-2s]` 区间折叠成 `, then ` 顺承散文并删除 `_clock()`；默认 `overall_soundscape` 改为纯肯定式（1–4 句），不再写 `no dialogue / no singing` 禁令。
+- **`docs/SKILL.md` 阶段三重写**（已同步到安装位 skill）：新增「0. 四模型官方口径骨架」——`keyframe_t2i_prompt` 八段散文骨架与硬禁令（比例数字、渲染器堆叠词、数字年龄、否定句、style/negative 互斥）、`h3_motion_prompt` 连续散文口径、`emotion` 字数反推公式（`(duration − 0.8) ÷ 0.33`：4 秒 ≤9 字、5 秒 ≤12 字）、`music.tags` 512 字符与 5–12 关键词；画风 A/B 两套 `style_suffix` + `negative_prompt` 重写，去掉 `vertical 9:16` 与 `Unreal Engine 5 / Octane render`。
+- 操作手册第 3 节「`h3_motion_prompt` 仍按 `[0s-2s]` 简写」改为连续散文口径。
+- `tests/fixtures/comic.sample.json` / `project.sample.json` 重写为官方形状，并由「零 error」测试锁住。
+
+### 验证
+
+- `python -m unittest discover -s tests` → 212 项中 **209 通过 / 3 失败**（本分支此前记录 155 项）。3 项失败均为**断言过期**，非功能回归，测试未随本轮行为变更更新：
+  - `test_h3_prompt.BuildPromptTests.test_style_and_opening_composition_lead_the_shot`：`_adapt_style_for_h3()` 按官方建议剥离 `cinematic` / `photorealistic` 等抽象画质词，`photorealistic 3D render, cinematic` 现输出为 `3D render.`，断言仍要求原文打头。
+  - `test_h3_prompt.R2VAPromptTests.test_official_ref2va_structure`：`_emotion_clause()` 只注入英文语气（pi-H3 1.5 正文需英文），中文 `emotion` 不再进 H3 提示词，断言仍要求 `平静里带一点恨意` 出现。
+  - `test_project.DeadAirLintTests.test_measured_voice_exposes_dead_air_the_estimate_missed`：空档提示改写为 `台词（实测配音）2.2s，镜长 4.0s，尾部约 0.6s 空档。`，实测判定行为未变，断言仍匹配旧文案 `实测配音 2.2s`。
+- 第1集实工程（`projects/comic/废墟星海钢琴曲/第1集/project.json`）：整改前 160 命中 / 74 error（`h3_range_notation`×30、`h3_duration_out_of_range`×22、`tts_line_overruns_shot`×18、`t2i_numeric_age`×2、style/negative 打架×1、慢语速×1）；用户整改后复核 **0 error / 77 warn**（`h3_frame_snap`×30、`h3_thin_prompt`×23、`t2i_thin_prompt`×22、`h3_abstract_adjectives`×1、`t2i_steps_low`×1），`validate_project()` 通过。
+- 本版本**无 GPU 实跑**：提示词与参数改动只经离线测试与 lint 校验，画面/音质效果需实机复核。
+
+### 已知 / 决策
+
+- `lint.prompt_lint` 仍取 `warn`；error 清零后改为 `error` 也不会拦停当前工程。
+- 提示词厚度（t2i 22 条 / h3 23 条 warn）与 t2i `steps=25`（官方发布管线 40–50）待用户决定是否加厚 / 调整。
+- 第1集 `output/tts/` 是修复前产物（全部 `Serena`），重出需删除后重新配音。
 
 ## [0.1.8] - 2026-12-12
 

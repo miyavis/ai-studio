@@ -44,6 +44,7 @@ _PARENTHETICAL_INSTRUCTION_RE = re.compile(
     r"^\s*[(（](instrumental[^)）]*|inst|no vocals[^)）]*)[)）]\s*$", re.IGNORECASE
 )
 
+
 def _clean_lyrics(lyrics: str) -> str:
   """剔除用户写成的独立器乐说明行，避免被 ACE-Step 当背景和声唱出。"""
   lines = [line for line in lyrics.splitlines() if not _PARENTHETICAL_INSTRUCTION_RE.match(line)]
@@ -72,11 +73,31 @@ def _estimate_song_duration(
     return budget
   return float(req_duration)
 
+
+def _merge_and_clean_tags(music_cfg: dict, has_lyrics: bool, bpm: int, keyscale: str) -> str:
+  """合并 tags 与 tags_extra 后统一执行官方标签净化与去重，防止夹带互斥词或稀释权重。"""
+  raw_tags = str(music_cfg.get("tags", "") or "").strip()
+  tail = str(music_cfg.get("tags_extra", "clean ending, tight arrangement") or "").strip()
+  merged = f"{raw_tags}, {tail}".strip(", ") if (raw_tags and tail) else (raw_tags or tail)
+  sanitized = _sanitize_music_tags(merged, has_lyrics, bpm, keyscale)
+
+  seen: set[str] = set()
+  deduped: list[str] = []
+  for item in sanitized.split(","):
+    clean_item = item.strip()
+    low = clean_item.lower()
+    if clean_item and low not in seen:
+      seen.add(low)
+      deduped.append(clean_item)
+  return ", ".join(deduped)
+
+
 def step1_generate_song(music_cfg: dict, out_dir: Path):
   lyrics = music_cfg.get("lyrics", "")
   bpm = int(music_cfg.get("bpm") or 0)
   keyscale = music_cfg.get("keyscale", "")
-  tags = _sanitize_music_tags(music_cfg.get("tags", ""), bool(lyrics.strip()), bpm, keyscale)
+  norm_lyrics = _clean_lyrics(lyrics.strip())
+  full_tags = _merge_and_clean_tags(music_cfg, bool(norm_lyrics), bpm, keyscale)
   duration = _estimate_song_duration(
       lyrics,
       float(music_cfg.get("duration", 150)),
@@ -86,7 +107,7 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
 
   if lyrics:
     (out_dir / "完整歌词.txt").write_text(
-        f"【曲风标签】\n{tags}\n\n【完整歌词】\n{lyrics}\n", encoding="utf-8"
+        f"【曲风标签】\n{full_tags}\n\n【完整歌词】\n{lyrics}\n", encoding="utf-8"
     )
 
   if [p for p in sorted(out_dir.glob("song.*")) if not p.stem.endswith("_clean")]:
@@ -94,7 +115,6 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
     return True
 
   print(stage_banner(MV_STAGES, "生成完整歌曲", "一次性原生编曲生成完整歌曲"))
-  norm_lyrics = _clean_lyrics(lyrics.strip())
   if norm_lyrics:
     # 空结构标记即器乐段；官方把歌词里的括号当背景和声，故不注入且会剔除独立的器乐说明行。
     if "[intro]" not in norm_lyrics.lower():
@@ -107,8 +127,6 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
         "MV 的歌词对轴与歌词行数校验不再适用，请确认是否为预期。"
     )
 
-  tail = music_cfg.get("tags_extra", "clean ending, tight arrangement")
-  full_tags = f"{tags}, {tail}" if tail else tags
   ok = run_acestep(
       ACESTEP_WF_PATH,
       full_tags,
@@ -118,10 +136,12 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
       bpm=bpm,
       keyscale=keyscale,
       use_lm=True,
+      seed=music_cfg.get("seed"),
   )
   if not ok:
     print("  [警告] 未捕获到音频输出，请检查 acestep_api.json 节点配置。")
   return bool(ok)
+
 
 def step1c_qc_song(music_cfg: dict, out_dir: Path, max_retry: int = 2):
   songs = [p for p in sorted(out_dir.glob("song.*")) if not p.stem.endswith("_clean")]
@@ -145,6 +165,7 @@ def step1c_qc_song(music_cfg: dict, out_dir: Path, max_retry: int = 2):
     if not songs:
       return
     song = songs[0]
+
 
 def _trim_audio_by_asr(
     audio: Path, segs: list, out_dir: Path, max_intro: float, tail_pad: float, intro_keep: float
@@ -183,6 +204,7 @@ def _trim_audio_by_asr(
   )
   return cleaned, trim_start
 
+
 def _asr_lines(audio: Path, out_dir: Path) -> list:
   cache = out_dir / "_asr_segs.json"
   try:
@@ -220,6 +242,7 @@ def _asr_lines(audio: Path, out_dir: Path) -> list:
     return segs
   except Exception:
     return []
+
 
 def _align_lyrics(lyrics: list, segs: list, total: float) -> list:
   norm = lambda s: re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", s)
@@ -311,6 +334,7 @@ def _align_lyrics(lyrics: list, segs: list, total: float) -> list:
     t_arr = [x * (total - 1.2) / t_arr[-1] for x in t_arr]
   return t_arr
 
+
 def step1b_prepare(project: dict, out_dir: Path):
   music_cfg = project.get("music", {})
   shots = sorted(project.get("shots", []), key=lambda s: s.get("shot_id", 0))
@@ -367,6 +391,7 @@ def step1b_prepare(project: dict, out_dir: Path):
   print(f"  -> 音画对轴完成：原生前奏 {starts[0]:.2f}s，共 {len(shots)} 镜，总长 {sum(durs):.2f}s")
   return audio, durs
 
+
 def _write_subtitles(project: dict, shots: list, durations: list, out_dir: Path):
   title = project.get("title") or out_dir.parent.name
   lrc_lines, srt_lines = [f"[ti:{title}]", ""], []
@@ -384,6 +409,7 @@ def _write_subtitles(project: dict, shots: list, durations: list, out_dir: Path)
   (out_dir / "字幕.srt").write_text("\n".join(srt_lines), encoding="utf-8")
   (out_dir / "MV同步歌词.lrc").write_text("\n".join(lrc_lines) + "\n", encoding="utf-8")
   (out_dir / "分镜切点表.txt").write_text("\n".join(rows), encoding="utf-8")
+
 
 def step4_compose(project: dict, shots: list, out_dir: Path, durations: list, audio: Path):
   if not audio or not Path(audio).exists():
@@ -415,6 +441,7 @@ def step4_compose(project: dict, shots: list, out_dir: Path, durations: list, au
   (out_dir / "_asr.wav").unlink(missing_ok=True)
   print(f"  -> MV 成片已合成: {final.name}（{media_dur(final):.2f}s / {sum(frames_all)} 帧）")
   _write_subtitles(project, shots, durations, out_dir)
+
 
 def main():
   logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -490,6 +517,7 @@ def main():
       input("\n按回车键退出...")
   if exit_code:
     sys.exit(exit_code)
+
 
 if __name__ == "__main__":
   main()

@@ -116,5 +116,31 @@ class EntryPointSmokeTests(unittest.TestCase):
                 run_mv.step4_compose({}, [{"shot_id": 1}], Path(tmp), [4.0], None)
 
 
+class ComicBgmCaptionTests(unittest.TestCase):
+    """漫剧 BGM 已靠 lyrics=[Instrumental] 声明器乐，caption 里不得再堆否定词。"""
+
+    def test_no_negative_vocal_tags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(run_comic, "run_acestep", return_value=True) as backend:
+                run_comic.step1_generate_bgm(
+                    {"duration": 120, "lyrics": "[Instrumental]",
+                     "tags": "cinematic orchestral score, warm string swells"},
+                    Path(tmp),
+                )
+        tags = backend.call_args.args[1].lower()
+        for banned in ("no vocals", "no singing", "instrumental only"):
+            self.assertNotIn(banned, tags)
+        self.assertIn("warm string swells", tags)
+
+    def test_music_seed_is_forwarded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(run_comic, "run_acestep", return_value=True) as backend:
+                run_comic.step1_generate_bgm(
+                    {"duration": 120, "lyrics": "[Instrumental]", "seed": 20261213},
+                    Path(tmp),
+                )
+        self.assertEqual(backend.call_args.kwargs.get("seed"), 20261213)
+
+
 if __name__ == "__main__":
     unittest.main()

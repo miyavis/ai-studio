@@ -1,6 +1,6 @@
 ---
 name: ai-comic-mv-director
-description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通过对话完成创意收集、剧本/歌词创作、分镜 JSON 编排，并自动在本地建立工程目录、写入 project.json、调用 PowerShell 启动器与秋叶 ComfyUI 整合包驱动本地渲染出片（含原生编曲一次直出、ASR 智能掐头去尾淡入淡出、本地 Qwen3-TTS 多角色情感配音、副歌二采、SRT 字幕与成片自动合成）。
+description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通过对话完成创意收集、剧本/歌词创作、分镜 JSON 编排，并自动在本地建立工程目录、写入 project.json、调用 PowerShell 启动器与秋叶 ComfyUI 整合包驱动本地渲染出片（含原生编曲一次直出、ASR 智能掐头去尾淡入淡出、本地 Qwen3-TTS 多角色情感配音、二采精修、SRT 字幕与成片自动合成）。
 ---
 
 # 角色与总目标
@@ -26,7 +26,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 1. 启动器存在：`Test-Path "<STUDIO_DIR>\启动MV生产.ps1"`
 2. 服务在线：`Invoke-WebRequest "<COMFY_URL>/system_stats"` 能返回 JSON
-3. 节点齐全：`<COMFY_URL>/object_info` 中存在 `MiniMaxH3Director`、`MiniMaxH3DirectorRefine`、`TextEncodeAceStepAudio1.5`、`TextEncodeQwenImage21`（漫剧配音如需本地 Qwen3-TTS，需存在 `Qwen3VoiceDesign`）
+3. 节点齐全：`<COMFY_URL>/object_info` 中存在 `MiniMaxH3Director`、`MiniMaxH3DirectorRefine`、`TextEncodeAceStepAudio1.5`、`TextEncodeQwenImage21`（漫剧配音如需本地 Qwen3-TTS，需存在 `Qwen3CustomVoice` 或 `Qwen3VoiceDesign`）
 
 任一不满足，先按「六、异常处理」对应条目处理，**不要盲跑**。
 
@@ -41,12 +41,12 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 1. **【竖屏漫剧】需确认 4 项**
    - 漫剧名称
    - 当前集数（连载续写自动递增）
-   - 主角人设（外貌 + 服装）
+   - 主角人设（外貌 + 服装，**全正面描述，不写否定词**）
    - 本集核心脑洞 / 剧情梗概（一句话冲突或爽点）
 2. **【音乐 MV】需确认 4 项**
    - 歌曲名称
    - **曲风与人声**（必须问清人声性别与音色，交给人声标签，不要让模型自行决定；若用户指定了歌曲时长如 1 分半或 3 分钟，同步锁定）
-   - MV 视觉风格与主角外貌（风格 + 发型发色 + 服装 + 是否暴露）
+   - MV 视觉风格与主角外貌（风格 + 发型发色 + 服装）
    - 歌曲主题或画面故事
 
 > 用户给的设定（发色、服装、曲风、语言）**一次锁定、全程不改**；有多轮历史设定时以最早确认的为准。
@@ -75,8 +75,8 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
   - 脚本按 `music.intro_target`（默认 8s）+ `music.outro_target`（默认 7s）为前奏 / 尾奏预留预算：请求时长低于预算会自动上调，高于预算 22s 以上会自动收敛，其余情况原样保留。
 - **原生前奏与结尾收束写法（不再拼接独立钢琴前奏）**：
   - 段落标记一律用小写英文方括号：`[intro]`、`[verse]`、`[pre-chorus]`、`[chorus]`、`[bridge]`、`[outro]`（脚本注入时写作 `[Intro]` / `[Outro]`，大小写均可，但不能重复）。
-  - **开头**：最顶部写**空的** `[intro]`，空一行再写 `[verse]`；**不要写 `(instrumental intro)` 这类括号说明文字**，ACE-Step 可能把括号文本当歌词唱出来。前奏由 ACE-Step 1.5 一次性原生编曲生成（过长部分再由 ASR 后处理修剪并平滑淡入淡出）。
-  - **结尾**：`[outro]` 写 1～2 句短收尾词即可，不要重复整段副歌；**不要写 `[end]`**（不在官方标记清单内）。脚本不会自动补 `(instrumental intro)` 或 `[end]`，且会剔除用户写成的独立器乐说明行（半角 `(instrumental intro)` 与中文全角 `（instrumental intro）` 都识别）。
+  - **开头**：最顶部写**空的** `[intro]`，空一行再写 `[verse]`；**不要写 `(instrumental intro)` 这类括号说明文字**，ACE-Step 会把括号文本当背景和声唱出来（脚本会自动剔除独立的器乐说明行）。
+  - **结尾**：`[outro]` 写 1～2 句短收尾词即可，不要重复整段副歌；**不要写 `[end]`**（不在官方标记清单内）。
   - **括号的真实含义**：官方把歌词里的 `(...)` 当作**背景和声**，不是器乐提示；真正的器乐段用 `[Intro]` / `[Instrumental]` / `[Fade Out]` 等方括号标记。
   - **歌词行节奏**：每行 **6～10 个音节**通常效果最好，同一位置的行（如各段第一行）长度尽量接近（偏差 ±1～2），避免一行过长被硬切到节拍。
 
@@ -90,112 +90,146 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - 漫剧：`<STUDIO_DIR>\projects\comic\<漫剧名称>\<当前集数>\project.json`
 - MV：`<STUDIO_DIR>\projects\mv\<歌曲名称>\project.json`
 
+### 0. 四模型官方口径骨架（写任何一条提示词前先照这个填）
+
+> 按 Qwen-Image 2.1 / MiniMax H3（含 pi-H3 1.5）/ Qwen3-TTS / ACE-Step 1.5 官方口径核对。
+> 写盘校验已自动跑 `core/prompt_lint`（对拼装前后的完整提示词执行全量门禁，档位取 `config.json` 的 `lint.prompt_lint`），**error 清零才开跑**（零 GPU 成本）。
+
+#### 0.1 `keyframe_t2i_prompt`（Qwen-Image 2.1）——八段散文骨架
+
+官方模板是 **约 20 句 / 400～500 英文词的连续散文**，不是标签堆叠。按顺序写满 8 段（注意：脚本会自动拼接 `character_anchor` 与 `style_suffix`，拼接后总词数需 ≥200 词）：
+
+| 段 | 写法 | 示例句式 |
+|---|---|---|
+| ① 开场句 | **必须**以 `The image is a ⟨方向词⟩ ⟨画风⟩ ⟨载体名词⟩ of ⟨主体+场景⟩.` 开头 | `The image is a vertical cinematic 3D render of a young female mechanic standing in a rain-flooded hangar.` |
+| ② 主体身份 | 性别 + **人生阶段**（young adult / middle-aged / elderly），**不写数字年龄** | `She is a young adult, lean and weathered, with a fresh cut above her left brow.` |
+| ③ 面部与发型 | 逐根发丝、眼神高光、皮肤质感用**材质名词**写 | `Her dark hair is tied back, loose strands lifted by the wind; light catches the wet of her eyes.` |
+| ④ 服装与材质 | 面料、磨损、金属反光、层次（**全正面词，不写 `no sheer` / `no holes`**） | `She wears an oil-stained canvas jumpsuit over a ribbed undershirt, brass buckles dulled by rain.` |
+| ⑤ 姿态与表情 | 具体身体部位 + 动作幅度 | `Her weight sits on the back foot, one hand resting on a wrench case, jaw set.` |
+| ⑥ 环境层次 | 前景 / 中景 / 背景各写清楚 | `In the foreground a torn tarp flutters; behind her, hangar ribs recede into low cloud.` |
+| ⑦ 光线 | **单独一句** `The lighting is ...` | `The lighting is a hard rim light from the hangar mouth with soft blue ambient fill.` |
+| ⑧ 色调 + 构图 | **恰好一句** `The color palette is ...` 与 **恰好一句** `The overall composition is ...` | `The overall composition is a low-angle medium shot with ample headroom and the subject left of centre.` |
+
+**硬禁忌**（脚本会直接报错阻断）：
+- **不写比例/分辨率数字**：`9:16`、`16:9`、`1376x768`、`4k`、`1080p` 全部禁止（无论是单镜还是 `style_suffix`）。**方向只作为散文词写进开场句**（`vertical` / `widescreen`）。
+- **不写渲染器名与画质堆叠词**：`Unreal Engine 5`、`Octane render`、`masterpiece`、`best quality`、`ultra detailed`、`photorealistic 3D render` 全部禁止（无论是单镜还是 `style_suffix`）。
+- **不写数字年龄**：`26-year-old` / `aged 26` → `a young adult`。
+- **不写任何否定词**：无人空镜写 `nobody` / `the stage stands empty`，**不要写 `no people` / `no letters` / `no text`**；服装遮盖写 `fully opaque fabric over solid lining`，**不要写 `no sheer fabric` / `no bare skin`**。
+- **`style_suffix` 与 `negative_prompt` 不得互相否定**（同一词两边都出现 = 报错）。
+
+#### 0.2 `h3_motion_prompt`（MiniMax H3 / pi-H3 1.5）——一镜到底的连续散文
+
+官方口径（base-en.txt §4.1/§4.2）：**时间戳只用来标"切镜点"，单条素材内绝不写时间戳**——
+`[Shot 2] At 00:03.500, the camera cuts to …` 表示画面真的切到另一个镜头。我们每镜是一条连续素材，所以：
+
+```
+⟨首帧承接：主体此刻的状态⟩, ⟨画面内主动作：具体动词 + 身体部位 + 幅度⟩,
+⟨摄影机运动：官方运镜词 + 幅度 + 速度⟩; then ⟨第二段动作⟩, the camera ⟨换方向的运镜⟩.
+```
+
+例：
+```
+The lantern sways and the wet street throws long reflections; the camera trucks left at slow speed past the shuttered storefronts. Then the shutters rattle, her head turns toward the sound, and the camera pushes in with small amplitude at fast speed on her face.
+```
+
+- **不要写 `[Shot 1]` 标签**：脚本会自己补 `[Shot 1]`、首行引用句 `<Picture 1> is the first frame of [Shot 1]` 与两个声音字段。
+- **禁止** `[0s-2s]` / `[2s-5s]` 区间写法，也禁止 `From 00:00.000 to 00:02.000` 或 `At 00:02.000`——一镜到底两段之间用 `then` / `as` / 顺承句连接，**不要靠时间戳控制节拍**。
+- **禁止任何否定词**：H3 在 `cfg=1.0` 下没有负面分支，脚本已禁止向 H3 注入 `negative_prompt`；你在 `h3_motion_prompt`、`character_anchor`、`h3_soundscape` 中也**绝不能写 `no text`、`no dialogue`、`no bare skin`、`Strictly avoid`** 等否定词，否则会把禁词当正向概念喂给模型。
+- **禁止省略号**（`……` / `...`）：官方反馈省略号常伤清晰度。
+- **`duration` 必须在 4.0～15.0 秒**：H3 官方输出下限 4 秒，低于 4 秒直接报错。
+- **提示词厚度要求（拼装后正文）**：pi-H3 1.5 对提示词厚度敏感，拼装后正文 i2v 镜建议 ≥150 英文词，r2v 镜（`detailed_description`）建议 **350～500 英文词**。
+- 台词由脚本按官方对白格式写入：`<Subject 1> (S1) says: <d>[Chinese]原文</d>`，画外音用 `says in an off-screen voiceover` 并紧跟"嘴唇保持闭合"的正面描述；**这些不用你在 `h3_motion_prompt` 里手写**。
+
+#### 0.3 `emotion` 与台词字数（Qwen3-TTS 本地配音）
+
+- 只写**情绪与语气**（`克制着的愤怒，尾音发紧`），**禁止写语速词**（`语速很慢` / `缓慢` / `slowly`）。实测「语速很慢」把秒/字从 0.33 抬到约 0.50，短镜直接爆掉。
+- `language=Chinese` 时，`speaker` 只能用**中文原生**声线：`Vivian`(年轻女·亮) / `Serena`(年轻女·温) / `Uncle_Fu`(男·低沉) / `Dylan`(北京话男) / `Eric`(四川话男)。`Ryan` / `Aiden` 是英文原生，`Ono_Anna` 日语，`Sohee` 韩语——给中文台词用它们会触发 `tts_speaker_language_mismatch`。
+- 说话标签归一规则：自由标签会先按内置关键词归一到六类（女机械师→女主、地底→旁白），lint 和配音用的是同一次归一结果。
+- **台词字数按镜长反推**：中文按 `0.33s/字`、英文按 `0.42s/词`，加上 `0.5s` 尾音余量：**中文纯字数 ≤ (duration − 0.5) ÷ 0.33**（例如 4.0 秒镜 ≤10 字，5.0 秒镜 ≤13 字；若含英文缩写需额外留出 0.5 秒余量）。
+
+#### 0.4 `music.tags` 与 `music.tags_extra`（ACE-Step 1.5）
+
+- 合并 `tags` + `tags_extra` 后总长度上限 **512 字符**，关键词 **5～12 个**；写曲风、人声性别、器乐、情绪，**不写否定词**（`no vocals` / `instrumental only` / `no singing` 会稀释风格，脚本会自动剔除并警告）。
+- **器乐与否由 `lyrics` 决定**：纯音乐填 `lyrics: "[Instrumental]"`（`tags` 与 `tags_extra` 里不要再写 `instrumental`）。
+- BPM / 调式交给 `bpm` / `keyscale` 参数，`tags` 里重复写会被脚本剔除。
+- **复现性**：想锁定编曲就在 `music` 里写 `"seed": <整数>`（如 `"seed": 20261213`），未填固定 seed 时拦截器会报 `ace_seed_randomized` 警告。
+- `language` 由脚本按器乐/人声自动处理：`lyrics` 为 `[Instrumental]` 或空时强制 `unknown`，带词演唱保留模板值（中文歌为 `zh`），不用手填。
+
 ### 1. 漫剧 `project.json` 规范
 - `title`：`<漫剧名称> · <当前集数>`
 - `compose`：默认一律填 **`true`**（自动合成完整 `成片.mp4`）。
-- `delivery_size`（可选）：`[宽, 高]`，默认取 `config.json` 的 `delivery_size.comic`（768×1376）。**开精修后必须让合成目标等于精修后的物理尺寸**，否则 `1376×768` 素材会被缩回 H3 基础分辨率，二采白做。
-- `tts_enabled`：`true`（开启多角色自动配音与音画对轴，优先本地 `Qwen3-TTS VoiceDesign`，缺工作流时自动退回云端 `Edge-TTS`）。
+- `delivery_size`（可选）：`[宽, 高]`，默认取 `config.json` 的 `delivery_size.comic`（768×1376）。**开精修后必须让合成目标等于精修后的物理尺寸**，否则素材会被缩回 H3 基础分辨率。
+- `tts_enabled`：`true`（开启多角色自动配音与音画对轴，优先本地 `Qwen3CustomVoice` / `Qwen3VoiceDesign`，缺工作流时自动退回云端 `Edge-TTS`）。
 - `tts_engine`：`"qwen3"`（默认优先本地 Qwen3-TTS；如需强制用云端高速 Edge-TTS 可填 `"edge"`）。
-- `burn_subtitles`：`true`（开启竖屏底部防遮挡硬字幕自动烧录，出片即成片，无需进剪映直接可发布）。
-- `character_anchor`：英文，锁定主角外貌 + 服装。
-- `character_ref_image`（可选）：主角参考图路径（绝对路径，或相对 `<STUDIO_DIR>` 的路径）。首帧渲染会上传该图并作为 Qwen-Image 2.1 的 `image_1` 参考，在提示词中以 "Picture 1" 引用，用于跨镜锁定长相 / 服装；**仅在未标记 `no_anchor` 的镜头注入**，空镜 / 配角 / 插入镜不会串进主角；不填则仍按纯文本锚点生成。
-- `style_suffix` / `negative_prompt`：**画风二选一，按题材挑，锁定后全片不改**（两套必须成对使用，不能只改一半——实机 A/B 已验证只改一边无效）：
+- `burn_subtitles`：`true`（开启竖屏底部防遮挡硬字幕自动烧录）。
+- `character_anchor`：英文，锁定主角外貌 + 服装（**严禁包含 `no ...`、`without ...` 等否定词，严禁包含数字年龄**）。
+- `h3_soundscape`（可选）：全局环境音景英文描述（**严禁写 `no dialogue, no narration, no singing` 等否定词**）。
+- `onscreen_speaker`（可选）：**画面内主角的说话标签**（默认按 `character_anchor` 的性别自动判定：含 woman/girl/lady → `女主`，含 man/boy/male → `男主`）。主角不是女主时必须显式写明。
+- `character_ref_image`（可选）：主角参考图路径（绝对路径，或相对 `<STUDIO_DIR>` 的路径），**仅在未标记 `no_anchor` 的镜头注入**。
+- `style_suffix` / `negative_prompt`：**画风二选一，按题材挑，锁定后全片不改**（两套必须成对使用，**严禁在 `style_suffix` 中加入 `9:16`、`Unreal Engine`、`Octane`、`photorealistic 3D render` 或 `no text`**）：
 
   | 选项 | `style_suffix` | `negative_prompt` | 适用题材 |
   |---|---|---|---|
-  | **A 写实 3D（默认，市面 AI 漫剧主流）** | `photorealistic 3D render, cinematic close-up, detailed skin texture, individual hair strands, glossy eyes, shallow depth of field, dramatic rim light, high contrast, Unreal Engine 5, Octane render, vertical 9:16, no text` | `low quality, blurry, deformed, extra limbs, bad hands, watermark, text, cartoon, flat shading` | 都市爽文、异能、打脸、悬疑、科幻、现代情感；想要抖音同类观感 |
-  | **B 2D 动画** | `Japanese anime style, vertical 9:16 composition, dramatic lighting, high contrast, no text` | `text, watermark, printed characters, photorealistic, 3d render, low quality, extra limbs` | 日漫改编、轻小说、唯美/童话；用户明确要手绘动画感 |
+  | **A 写实 3D（默认，市面 AI 漫剧主流）** | `cinematic 3D animation style, detailed skin pores and individual hair strands, glossy eyes, shallow depth of field, dramatic rim light, high contrast` | `low quality, blurry, deformed, extra limbs, bad hands, watermark, on-image text, cartoon, flat shading` | 都市爽文、异能、打脸、悬疑、科幻、现代情感 |
+  | **B 2D 动画** | `hand-painted Japanese anime style, clean line art, cel shading, dramatic lighting, high contrast` | `photorealistic, 3d render, low quality, extra limbs, watermark, on-image text` | 日漫改编、轻小说、唯美/童话 |
 
-  > 默认选 **A**；只有用户明确说"要动画感 / 日漫风 / 手绘风"时才选 **B**。A/B 实机对比：同 seed 下 A 有皮肤质感、逐根发丝、眼球高光与电影级侧逆光，观感接近抖音同类漫剧；B 是干净但偏平的动画插画。
-- `music`：`duration` 设为 120～150（全片超长时脚本自动无缝循环铺满并压低至 `-20dB`）；`tags` 含 `cinematic score, no vocals, instrumental`；`lyrics`=`"[Instrumental]"`。
-- `shots`（根据剧情长度动态安排约 20～36 个 4～5 秒镜头）：
-  - `keyframe_t2i_prompt`：静态首帧英文提示词（构图留出适当头顶空间 Headroom）；**凡是无人空镜或仅出现配角的镜头，必须加上 `"no_anchor": true`**。
-  - `h3_motion_prompt`：**只写动作与运镜**；按 `[0s-2s]` / `[2s-5s]` 拆两段（非 5 秒镜头按实际 `duration` 均分，时间点必须落在该镜 `duration` 内；脚本会自动补齐官方 I2VA 的首行引用句与三个核心字段）。每一镜都必须同时写清 **①画面内主动作**（人物/物体的具体动作、表情变化、发丝衣摆、环境粒子）与 **②摄影机运动**（推 / 拉 / 摇 / 移 / 升降 / 环绕 / 跟拍 / 甩镜 / 急推+停），且两段之间运动方向必须变化。**严禁全片只用 `camera slowly pushes forward` 当主运镜**，慢推只能作为过渡。动作要具体可拍：写 `she raises a hand to cover her mouth, eyes widen, shoulders tense, hair sweeps across her face`，不要写 `moves dynamically`。情绪映射见下方「运镜与动作设计铁律」。
-  - `is_climax`：普通镜 `false`，全集最燃的 6 镜以内填 `true`（标记高潮；是否触发二采精修由 `config.json` 的 `refine.apply_to` 决定，默认 `all` 即所有镜头都精修）。
-  - `speaker`：该镜说话角色标签，严格从 `["旁白", "男主", "女主", "反派", "萝莉", "老者"]` 中选用，脚本会自动锁定对应声线与固定种子。
-  - `emotion`（可选）：该镜台词情绪微调指令（如 `"冷笑不屑"`、`"愤怒嘶吼"`、`"惊恐颤抖"`），会自动注入本地 `Qwen3VoiceDesign` 声音设计提示词。
-  - `narration`：该镜纯净中文台词/旁白（15～20 字，不要带角色名前缀）。
+- `music`：`duration` 设为略大于全片分镜总时长（避免片尾断音）；**`lyrics`=`"[Instrumental]"` 负责"纯音乐"这件事**，`tags` 只写曲风与器乐，不要写 `no vocals` / `instrumental`，并加上 `"seed": <整数>` 固定编曲。
+- `shots`（根据剧情长度动态安排约 20～36 个镜头，**每镜 `duration` 固定 4.0～15.0 秒**）：
+  - `duration`：**H3 官方输出时长 4.0～15.0 秒，低于 4.0 秒直接报错**。
+  - `keyframe_t2i_prompt`：静态首帧英文提示词，**按 0.1 的八段骨架写成连续散文**；**凡是无人空镜或仅出现配角的镜头，必须加上 `"no_anchor": true`**。
+  - `h3_motion_prompt`：**只写动作与运镜，按 0.2 写成一条连续散文**（不写 `[Shot N]` 标签、不写任何时间戳或区间，两段动作用 `then` 顺承）。每一镜都必须同时写清 **①画面内主动作**与 **②摄影机运动**（用官方运镜词），且两段之间运动方向必须变化。
+  - **禁止锁机位模板句**：`stays locked off`、`no zoom and no push-in`、`camera move stays slow and minimal`、`no camera movement` 等直接报错。
+  - `is_climax`：普通镜 `false`，全集最燃的 6 镜以内填 `true`。
+  - `speaker`：该镜说话角色标签，严格从 `["旁白", "男主", "女主", "反派", "萝莉", "老者"]` 中选用（或在顶层写 `"voice_presets"` 覆盖映射）。
+  - `lip_sync`（可选布尔）：**只有画内主角真的开口、且嘴在画面里看得见时才填 `true`**（正脸/侧脸开口镜）。旁白、画外音、背影、只出手部的镜一律 `false`。
+  - **r2v 镜的提示词要更厚**：走 r2v 的镜（`lip_sync: true`）拼装后 `detailed_description` 官方建议 **350～500 英文词**，因此这类镜的 `h3_motion_prompt` 必须写满主体动作、表情微动、构图层次与环境光影，确保拼装后 ≥350 词。
+  - `emotion`（可选）：中文情绪语气微调指令（**不写语速**）。
+  - `emotion_en`（可选）：同一情绪的**英文**描述（如 `"calmly, with a hint of hatred"`），**所有 `lip_sync: true` 的 r2v 镜必须填写 `emotion_en`**，防止中文直接混入 H3 英文正文。
+  - `narration`：该镜纯净中文台词/旁白（字数按镜长反推，不要带角色名前缀，**不要写省略号 `……` / `...`**）。
 
 ### 2. MV `project.json` 规范（防呆铁律）
-- `title`：`<歌曲名称>`（脚本自动写入 LRC 标题与素材清单）。
-- `compose`：**默认一律填 `true`**（自动合成完整 `成片.mp4`），只有用户明确要求「不要合成，只要分段素材」时才填 `false`。
-- `delivery_size`（可选）：`[宽, 高]`，默认取 `config.json` 的 `delivery_size.mv`（1376×768）；同样不能让合成目标缩回 H3 基础分辨率。
-- `character_anchor`：英文，锁定 MV 主角外貌与服装（含「不露肤」等硬约束时也要写进英文锚定）。
-- `character_ref_image`（可选）：主角参考图路径（绝对路径，或相对 `<STUDIO_DIR>` 的路径）。首帧渲染会上传该图并作为 Qwen-Image 2.1 的 `image_1` 参考，提示词中以 "Picture 1" 引用，用于跨镜锁定长相 / 服装；不填则仍按纯文本锚点生成。
-- `style_suffix` / `negative_prompt`：同样按上面「画风二选一」整套选用，**默认 A 写实 3D**；只有用户明确要手绘/日漫感才用 B。A 的基础上可按歌曲题材替换色调与氛围词（如暖金 / 冷蓝 / 霓虹 / 水墨），但**禁止硬套无关题材的废墟/夜色词汇**，且不要改动 A 的负面词结构。
+- `title`：`<歌曲名称>`
+- `compose`：**默认一律填 `true`**。
+- `delivery_size`（可选）：`[宽, 高]`，默认取 `config.json` 的 `delivery_size.mv`（1376×768）。
+- `character_anchor`：英文，锁定 MV 主角外貌与服装（全正面描述，无否定词）。
+- `character_ref_image`（可选）：主角参考图路径。
+- `style_suffix` / `negative_prompt`：按上面「画风二选一」整套选用（无比例数字、无渲染器词、无否定词）。横画幅由 `delivery_size` 与开场句的 `widescreen` 一词承担。
 - `music`：
   - `duration`：按字数公式动态计算（60～240 之间）。
   - `bpm`、`keyscale`：曲速与调式。
-  - `tags`：写曲风、人声、器乐，关键词控制在 **5～12 个**（过多会稀释风格）。BPM / 调式交给 `bpm` / `keyscale` 参数，写了也会被脚本自动剔除。**严禁写入 `no vocals`、`instrumental` 等互斥词**，也**严禁在 `tags` 里写死 `short piano intro` / `long intro`**（前奏长短统一交给下方的 `tags_extra` 控制，防止左右互搏）。
-  - `tags_extra`（弹性结构后缀）：默认可填 `"clean ending, tight arrangement"`；若用户要求史诗长前奏或长尾奏余韵，则填 `"long instrumental intro, extended instrumental outro, long fade out ending, spacious arrangement"`，**必须与下方的 `max_intro` / `tail_pad` 保持方向一致**。
-  - `intro_target` / `outro_target`（**生成预算**，默认 8 / 7 秒）：预留给原生前奏与尾奏的预算，参与 `duration` 下界计算；与下面的 ASR 修剪阈值用途不同——前者管"生成时留够空间"，后者管"生成后砍掉过长部分"。用户明确要求长前奏 / 长尾奏时可上调，且必须与 `tags_extra` 方向一致。
-  - `max_intro` / `intro_keep` / `tail_pad`（**ASR 修剪阈值**，必须与 `tags_extra` 联动）：
-    - **标准紧凑型**：`max_intro: 14.0`、`intro_keep: 7.5`、`tail_pad: 4.5`。
-    - **长前奏/长尾奏型**：`max_intro: 18.0`、`intro_keep: 12.0`、`tail_pad: 10.0`（防止长前奏刚生成出来就被脚本砍短）。
-  - `lyrics`：与 `duration` 字数匹配，小写标签；顶部写**空的** `[intro]`，空一行再写 `[verse]`，**不要写 `(instrumental intro)` 或 `[end]`**。
-- `shots`（**严禁输出空数组 `[]`，必须写全所有分镜，且所有 `duration` 之和必须严格等于 `music.duration`**）：
-  - **一对一音画对轴铁律**：除开头前奏空镜（`narration: ""`）外，**后面带歌词的镜头数量必须与 `music.lyrics` 中的实际歌词行数严格一一对应（一句歌词对应一个镜头）**，确保 ASR 识别唱词后每个切换点都精准踩在起唱瞬间。
-  - **配角与空镜防串脸铁律**：凡是**无人空镜**或**仅出现配角/路人（非主角本人）**的镜头，必须在 JSON 中显式加上 **`"no_anchor": true`**。
-  - **第 1 镜锁原生前奏**：`duration` 设为 `intro_keep` 的值（如 `7.5` 或 `12.0`），`narration` 留空 `""`，画面给全景/氛围空镜。
-  - **卡点**：`[verse]` 用 4～5 秒长镜；`[chorus]` 与鼓点密集处拆 2.5～4 秒快切；`is_climax` 副歌与高潮镜填 `true`，主歌填 `false`。
-  - `keyframe_t2i_prompt`：主歌偏环境/光影/背影，副歌偏正面情绪爆发、大动态、强光效（注意头顶留白）。
-  - `h3_motion_prompt`：按 `duration` 拆前后两段；**演唱镜**必须加 `singing passionately, mouth moving to the rhythm`，并让动作随歌词情绪变化。副歌与鼓点密集处用快推 / 甩镜 / 环绕 / 急推+停，主歌用缓慢推拉或跟拍，前奏空镜用环境运动 + 升降。两段之间必须改变景别或运动方向，禁止只用单一慢推；词库与情绪映射见下方「运镜与动作设计铁律」。
-  - `narration`：填该镜对应的**中文歌词原句**（纯前奏/间奏填 `""`）。
+  - `seed`：固定整数，确保重跑不换曲。
+  - `tags` + `tags_extra`：合并后 **≤512 字符**、**5～12 个**关键词；严禁写入 `no vocals`、`instrumental` 等互斥词。
+  - `intro_target` / `outro_target`（默认 8 / 7 秒）与 `max_intro` / `intro_keep` / `tail_pad`（标准紧凑型 `14.0 / 7.5 / 4.5`，长前奏型 `18.0 / 12.0 / 10.0`）保持方向一致。
+  - `lyrics`：与 `duration` 字数匹配，小写标签；顶部写**空的** `[intro]`，空一行再写 `[verse]`。
+- `shots`（**严禁输出空数组 `[]`，所有 `duration` 之和必须严格等于 `music.duration`**）：
+  - **一对一音画对轴铁律**：除前奏、间奏、尾奏纯音乐空镜（`narration: ""`）外，**所有 `narration` 非空的镜头数量必须与 `music.lyrics` 中的实际歌词行数严格一一对应（一句歌词对应一个镜头）**。
+  - **配角与空镜防串脸铁律**：凡是**无人空镜**或**仅出现配角/路人（非主角本人）**的镜头，必须加上 **`"no_anchor": true`**。
+  - **单镜时长铁律**：所有镜头（含副歌快切）**`duration` 必须在 4.0～15.0 秒之间**；副歌快感靠画面大幅度运镜与强光效在 4 秒内做出两拍感，不可把镜长压到 4 秒以下。
+  - `keyframe_t2i_prompt`：按 0.1 的八段散文骨架写。
+  - `h3_motion_prompt`：按 0.2 写成一条连续散文（不写区间时间戳、不写 `[Shot N]`，前后两段用 `then` 顺承）；演唱镜加 `singing passionately, mouth moving to the rhythm`。
+  - `narration`：填该镜对应的**中文歌词原句**（纯前奏/间奏/尾奏填 `""`）。
 
 ### 3. 运镜与动作设计铁律（漫剧 / MV 通用）
 
-> 市面 AI 漫剧与我们的最大观感差距往往不是画质，而是"镜头是活的"：每一镜都有明确的机位意图、画面内主动作和节奏变化。默认慢推只能当过渡，不能当主运镜。
+**H3 官方运镜词表（只能用这些）**：`Push In / Pull Out`（推/拉）、`Pan Left / Pan Right`（摇）、`Truck Left / Truck Right`（横移）、`Tilt Up / Tilt Down`（俯仰）、`Pedestal Up / Pedestal Down`（升降）、`Arc Shot`（环绕）、`Tracking Shot`（跟拍）、`Zoom In / Zoom Out`（变焦）、`Static Shot`（固定机位）、`Shake Slightly / Shake Strongly`（抖动）、`POV`（主观视角）、`Roll Clockwise / Counterclockwise`（滚转）。幅度写 `with small amplitude` / `with large amplitude`，速度写 `at slow speed` / `at fast speed`。
 
-| 情绪 / 场景 | 推荐运镜 | 画面内主动作示例 |
+| 情绪 / 场景 | 推荐运镜（官方词） | 画面内主动作示例 |
 |---|---|---|
-| 危机、对峙、打脸 | `snap push-in + hard stop`、`handheld follow with slight shake` | 猛地抬头、握拳、后退半步、衣摆甩动 |
-| 悬疑、发现、反转 | `slow orbit around the subject`、`focus shift from foreground to face` | 眼神游移、手指颤动、瞳孔收缩 |
-| 爆发、高潮、副歌 | `whip pan`、`fast dolly lateral`、`crane up + pull back` | 挥臂、跃起、转身、发丝与衣摆大幅扬起 |
-| 悲伤、离别、尾奏 | `slow pull-out`、`dolly zoom (vertigo effect)` | 垂眼、松手、背影远去、指尖滑落 |
-| 日常对话、主歌 | `gentle push-in`、`tracking shot`、`subtle handheld drift` | 点头、挑眉、转身看向对方、头发被风吹起 |
-| 空镜、前奏 | `crane down from sky to stage`、`slow lateral dolly` | 尘埃/雨滴/光柱流动、窗帘轻摆 |
+| 危机、对峙、打脸 | `push in at fast speed + hard stop`、`tracking shot with shake slightly` | 猛地抬头、握拳、后退半步、衣摆甩动 |
+| 悬疑、发现、反转 | `arc shot at slow speed around the subject`、`focus shift from foreground to face` | 眼神游移、手指颤动、瞳孔收缩 |
+| 爆发、高潮、副歌 | `pan right at fast speed`、`truck right at fast speed`、`pedestal up + pull out` | 挥臂、跃起、转身、发丝与衣摆大幅扬起 |
+| 悲伤、离别、尾奏 | `pull out at slow speed`、`push in while zooming out` | 垂眼、松手、背影远去、指尖滑落 |
+| 日常对话、主歌 | `push in with small amplitude`、`tracking shot`、`shake slightly` | 点头、挑眉、转身看向对方、头发被风吹起 |
+| 空镜、前奏 | `pedestal down from sky to stage`、`truck right at slow speed` | 尘埃/雨滴/光柱流动、窗帘轻摆 |
 
-- **两段结构**：第一段（前半）建立空间与主体，第二段（后半）必须改变景别或运动方向——例如"先推近，后甩镜右移"或"先跟拍，后环绕"。
-- **景别节奏**：连续 3 个以上同景别（如全部中景平视）视为不合格；每 3～5 镜至少插入 1 个特写或大远景。
-- **动作写法**：用具体动词 + 身体部位 + 幅度/速度，不要抽象词；例如 `her fingers tremble as she reaches for the door handle, then she freezes`。
-- **环境联动**：写进光、雨、尘、烟雾、发丝、衣摆等能在两帧之间产生明显变化的元素，让 2 步渲染也能看出"在动"。
-- **嘴型方案**：**所有带台词的镜**都自动用 H3 r2v 音画联合生成——首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 在生成时直接对上口型（约 90 秒/镜）。r2v 的身份保持不如 i2v，因此 prompt 必须完整写入 `project.json` 的 `character_anchor` / `style_suffix` / `negative_prompt`，并强调「保持 <Picture 1> 的脸、发型、服装、场景不变」。`config.json` 的 `h3_audio_driven.enabled=false` 可关闭此行为（退回 i2v）。无台词镜继续 i2v 首帧直出。
+- **两段结构**：前半建立空间与主体，后半必须改变景别或运动方向（用 `then` 顺承，不用时间戳）。
+- **景别节奏**：连续 3 个以上同景别视为不合格；每 3～5 镜至少插入 1 个特写或大远景。
+- **嘴型方案**：**只有画内主角真的开口且嘴部可见的镜**（`lip_sync: true`）走 H3 r2v 音画联合（首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`）；旁白、画外音、背影、只出手部的镜一律走 i2v（台词由后期 TTS 轨叠加）。
 
-```json
-{
-  "title": "歌曲名称",
-  "compose": true,
-  "character_anchor": "a cybernetic anime girl with long flowing cyan hair, pale porcelain face, wearing a white long-sleeved dress that fully covers her body",
-  "style_suffix": "photorealistic 3D render, cinematic close-up, detailed skin texture, individual hair strands, glossy eyes, shallow depth of field, dramatic rim light, high contrast, Unreal Engine 5, Octane render, widescreen 16:9, no text",
-  "negative_prompt": "low quality, blurry, deformed, extra limbs, bad hands, watermark, text, cartoon, flat shading",
-  "music": {
-    "duration": 168.5,
-    "bpm": 138,
-    "keyscale": "D minor",
-    "tags": "chinese anime rock, energetic and emotional, clear high-pitched female vocal, mandarin chinese lyrics, electric guitar, double kick drums, 138 bpm, D minor",
-    "tags_extra": "long instrumental piano intro, extended instrumental outro, long fade out ending, spacious arrangement",
-    "max_intro": 18.0,
-    "intro_keep": 12.0,
-    "tail_pad": 10.0,
-    "lyrics": "[intro]\n\n[verse]\n...\n[chorus]\n...\n[outro]\n..."
-  },
-  "shots": [
-    {
-      "shot_id": 1,
-      "duration": 12.0,
-      "is_climax": false,
-      "no_anchor": true,
-      "narration": "",
-      "keyframe_t2i_prompt": "widescreen 16:9, wide establishing shot, golden light through dust, nobody, ample headroom",
-      "h3_motion_prompt": "[0s-6s] dust motes drift through shifting god rays, camera cranes down from the ceiling toward the empty stage. [6s-12s] snap push-in on the microphone stand, then a fast lateral dolly right as the light flares."
-    }
-  ]
-}
-```
-
-> **写完后必须自检**：`shots` 不能为空、带词 `narration` 条数必须等于歌词行数、所有镜头 `duration` 总和必须严格等于 `music.duration`。任一不满足不许落盘开跑。
->
-> **脚本侧强校验**：入口在任何渲染前调用 `validate_project()`——根节点为对象、`shots` 非空、`shot_id` 正整数且唯一、每镜 `h3_motion_prompt` 非空、`music.duration` 与所有镜头 `duration` 为有限正数；对含真实歌词行的 MV 还会强制校验上面两项铁律（漫剧 `lyrics: "[Instrumental]"` 无歌词行时跳过）。错误消息含项目路径、镜号与字段路径。
+> **GPU 前提示词拦截（`core/prompt_lint.py`）**：
+> - `validate_project()` 写盘校验时自动执行全量拦截（包含拼装后的 `style_suffix`、`character_anchor`、`h3_soundscape` 与 `build_r2va_prompt` 正文厚度校验）。
+> - 新建工程或完成历史工程整改后，务必确保 `config.json` 的 `lint.prompt_lint` 设为 **`"error"`**（违规即阻断，零 GPU 浪费）；仅在临时兼容未整改老工程时才设为 `"warn"`。
+> - 手动复检命令：`python -m core.prompt_lint <STUDIO_DIR>\projects\comic\<剧名>\<集数>\project.json --workflows t2i=workflows/t2i_comic_api.json,h3=workflows/h3_api.json,tts=workflows/tts_qwen3_api.json,acestep=workflows/acestep_api.json --mode error --out lint.txt`
 
 ---
 
@@ -209,33 +243,27 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 ```
 
 - 渲染耗时长，**一律后台运行并把日志重定向到工程目录**，不要占用前台阻塞对话。
-- 启动器会自行完成：读 `config.json` → 探测 Python → 设置 `COMFY_URL` → 调 `run_mv.py` / `run_comic.py`。
 
 ---
 
 # 五、内置自动化能力与交付规则
 
 1. **原曲一次直出 + ASR 智能掐头去尾淡入淡出（已内置 `run_mv.py`）**：
-   - 不再额外生成并拼接独立钢琴前奏，直接由 ACE-Step 1.5 根据 `[intro]` 一次性原生编曲出完整歌曲 `song.flac`，并自动净化 `tags` 中的冲突词。
-   - 借助 `mediakit-cli` 识别真实首句起唱与末句结束时间（自动跳过单字吟唱防误切）：若原生前奏超过阈值，自动裁掉多余开头并做 1.5 秒平滑淡入；若末句唱完后尾奏超过 7.5 秒，自动截取并做末尾 2.5 秒平滑淡出（输出 `song_clean.flac`，默认阈值为 `max_intro=14.0s` / `intro_keep=7.5s` / `tail_pad=4.5s`，支持由 `project.json` 动态覆盖）。
+   - 合并 `tags` 与 `tags_extra` 后统一净化并去重，由 ACE-Step 1.5 根据 `[intro]` 一次性原生编曲出完整歌曲 `song.flac`。
+   - 借助 `mediakit-cli` 识别真实首句起唱与末句结束时间，自动裁切过长前奏/尾奏并做平滑淡入淡出（输出 `song_clean.flac`）。
 2. **漫剧双引擎多角色配音 + 硬字幕直出（已内置 `run_comic.py`）**：
-   - 优先调用本地 `workflows\tts_qwen3_api.json`（`Qwen3-TTS VoiceDesign` 固定角色种子 + `emotion` 情绪指令），配音完毕自动清理语音模型显存；若缺失工作流则无缝退回云端 `Edge-TTS`。
-   - 自动根据每句真实配音时长延展对应镜头画面（绝不吞字），并将人声（`+2dB`）、BGM（`-20dB`）与竖屏底部防遮挡硬字幕合成为可直接发布的 `output\成片.mp4`。
+   - 优先调用本地 `Qwen3CustomVoice`（按 `QWEN3_VOICE_PRESETS` 锁定中文原生声线与固定角色种子），缺工作流时退回云端 `Edge-TTS`，配音完毕自动释放显存。
+   - 自动根据真实配音时长延展对应镜头画面，并将人声（`+2dB`）、BGM（`-20dB`）、H3 原生环境音（`-18dB`，r2v 镜自动静音防重影声）与竖屏底部硬字幕合成为 `output\成片.mp4`。
 3. **H3 2 步加速与二采联动**：
-   - 脚本自动遵循工作流 `pi-Flow Scheduler` 的 2 步设置（渲染速度翻倍），并根据 `config.json` 的 `refine.enabled` / `apply_to` / `steps` / `denoise` 控制二采：**`refine.apply_to="all"`（默认）时每镜都做 latent_upscale 精修，输出约 1376×768；`"climax"` 时仅高潮镜精修**。实机 A/B：精修较基础 2 步耗时 +47%、分辨率 ×1.59，11.9GB 显存未 OOM；精修会轻微改变面部细节，跨镜角色一致性需留意。
-   - 帧数按官方 `17k+5` 网格请求，合成时截断尾部而非变速；单镜超过 15 秒会按上限渲染并提示拆镜。
-   - 漫剧成片会混入 H3 原生环境音（默认 `-18dB`，`project.json` 可用 `h3_ambience_gain_db` 调整或 `"h3_ambience": false` 关闭）。
-4. **口型在生成阶段完成（无需后处理）**：
-   - 有台词的镜（任何正脸镜）在 H3 渲染时自动切到 **r2v 音画联合**：首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 直接生成与台词同步的嘴型（pi-H3 1.5 2 步，实测约 90 秒/镜）。无台词镜继续 i2v 首帧直出。
-   - r2v 提示词由 `core/h3_prompt.build_r2va_prompt()` 按 MiniMax H3 **官方 Ref2VA 格式**拼装：`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` + `<d>[Chinese] 台词</d>` + 情绪，完整写入 `project.json` 的角色锚点与画风。pi-H3 1.5 对提示词敏感，必须用这种详细格式。身份锁定还依赖模型侧的 DopeRef LoRA（经 `LoraLoaderModelOnly@1.0`），实测仍非像素级一致，跨镜需人工检查。
-   - 音频用 `tts/voice_{镜号:03d}.*`，自动复制到 ComfyUI input 并接到 `ref_audios.ref_audio_0`；配音变化会进入渲染指纹，自动触发重渲。
-   - `config.json` 的 `h3_audio_driven.enabled=false` 时所有镜退回 i2v（嘴型不再同步，需靠背/侧/手部/插入镜规避）。
-   - 旧的 LongCat / LatentSync 后处理嘴型方案已移除：前者 10 分钟/镜太慢，后者在这份写实 3D 脸上嘴部糊化。
+   - 遵循工作流 `pi-Flow Scheduler` 的 2 步设置，并根据 `config.json` 的 `refine` 配置执行 `latent_upscale` 精修。
+   - 帧数按官方 `17k+5` 网格请求（r2v 镜就近吸附以防口型漂移，i2v 镜向上取整并在合成时截断尾部）。
+4. **口型在生成阶段完成**：
+   - 仅 `lip_sync: true` 且画内主角可见的镜头切到 **r2v 音画联合**；提示词由 `core/h3_prompt.build_r2va_prompt()` 按官方 Ref2VA 格式拼装（已彻底隔离 `negative_prompt`，杜绝 `cfg=1` 下的反向概念污染）。
 5. **素材保留硬规矩**：
    - **永不清理**：`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*.*`、`song*.flac`、`字幕.srt`、`MV同步歌词.lrc`、`分镜切点表.txt`、`project.json`。
    - **重做不覆盖**：重出成片时旧版自动归档为 `成片_旧版_HHMMSS.mp4`。
 6. **剪映增强限制提醒**：
-   - 剪映的「补分辨率」「AI 补帧」属于 AI Ultra 积分权益，仅会员无积分时不可用——**不要向用户承诺能开这两个功能**。普通 1080p 导出、字幕导入、拼接不受影响。
+   - 剪映的「补分辨率」「AI 补帧」属于 AI Ultra 积分权益，仅会员无积分时不可用——**不要向用户承诺能开这两个功能**。
 
 ---
 
@@ -244,9 +272,9 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 1. **连不上 `127.0.0.1:8188`（Connection refused）**：请用户先启动秋叶 ComfyUI（网页端能打开），确认后重跑启动器；脚本支持断点续跑。
 2. **单镜画面或配音不理想**：删 `keyframes\00X.png` + `output\shot_00X.mp4`（重配音则删 `output\tts\voice_00X.*`，改了台词或情绪同步改 `project.json`），重跑——只补该镜并重新合成。
 3. **二采 OOM**：先把 `config.json` 的 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、`refine.steps` 降到 4、`denoise` 降到 0.4。
-4. **缺模型**：读 workflow 里的权重名，在 `<整合包\(>\ComfyUI\models\)` 下逐项核对，把缺失清单给用户。
+4. **缺模型**：读 workflow 里的权重名，在 `<整合包>\ComfyUI\models\` 下逐项核对，把缺失清单给用户。
 5. **虚拟桌面不可用（Windows 空密码账户，错误码 1327）**：改用主桌面接管模式继续，并提示用户给账户设非空密码后重启客户端。
-6. **退出码与逐镜汇总**：脚本结束会打印 `success` / `failed` / `skipped` / `fallback` 汇总；任一阶段或镜头失败时以退出码 1 结束，两个启动器会把退出码透传给调用方。只要汇总里出现 `failed`，就**不要**向用户汇报"已全部完成"，应指出失败镜号并引导其删素材单镜重跑（见本节第 2 条）。
+6. **退出码与逐镜汇总**：脚本结束会打印 `success` / `failed` / `skipped` / `fallback` 汇总；任一阶段或镜头失败时以退出码 1 结束，只要汇总里出现 `failed`，就**不要**向用户汇报"已全部完成"，应指出失败镜号并引导其删素材单镜重跑。
 
 ---
 

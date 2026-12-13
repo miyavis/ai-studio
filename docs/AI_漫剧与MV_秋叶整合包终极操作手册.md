@@ -65,7 +65,8 @@ D:\AI_Studio\
    }
    ```
 
-   > 口型在 H3 生成阶段完成，**无需任何后处理嘴型脚本**：有台词的镜自动走 r2v，首帧作 `<Picture 1>`、`tts/voice_{镜号}.*` 作 `<Audio 1>`，H3 直接产出对口型视频（约 90 秒/镜）。无台词镜走 i2v。
+   > 口型在 H3 生成阶段完成，**无需任何后处理嘴型脚本**：**画内角色真的开口的镜**自动走 r2v，首帧作 `<Picture 1>`、`tts/voice_{镜号}.*` 作 `<Audio 1>`，H3 直接产出对口型视频（约 90 秒/镜）。旁白 / 画外音 / 配角 / 背影 / 空镜走 i2v，台词由后期 TTS 轨叠加、不驱动口型。
+   > 判定规则：逐镜 `speaker` 等于项目级 `onscreen_speaker`（或该镜没有 `speaker`）**且**该镜不是 `no_anchor`（画面里没有主角）时走 r2v；否则走 i2v。逐镜可用 `lip_sync: true/false` 显式覆盖。
    > r2v 提示词由 `core/h3_prompt.build_r2va_prompt()` 按官方 Ref2VA 格式拼装（`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` + `<d>[Chinese] 台词</d>` + 情绪），完整写入 `project.json` 的角色锚点与画风。模型侧另用 DopeRef LoRA（`models/loras/minimax_h3_DopeRef_lora_diff.safetensors`，3.95GB）经 `LoraLoaderModelOnly@1.0` 锁 `<Picture>` 身份。身份保持仍非像素级一致，需人工检查跨镜一致性。
    > `h3_audio_driven.enabled=false` 时全部退回 i2v（嘴型不再同步）。旧的 LongCat / LatentSync 后处理已移除。
 
@@ -125,11 +126,11 @@ D:\AI_Studio\
 2. **H3 2 步极速 + 二采动态联动**：
    - 尊重工作流 `pi_h3_1_5_2step_adapter` 的 `steps=2` 设置，单镜渲染速度提升近一倍；模型链路先经 DopeRef LoRA 锁身份，再挂 1.5 adapter（顺序不可反）。
    - `config.json` 中的 `refine.enabled`、`refine.apply_to`、`refine.steps`、`refine.denoise` 已与工作流 `16` 号节点打通：`refine.apply_to="all"`（默认）时每镜都做 latent_upscale 精修（输出约 1376×768），`"climax"` 时仅高潮镜精修；OOM 时先改 `"climax"` 或关闭，再调低 steps/denoise。
-   - 有台词的镜自动切到 H3 r2v 音画联合：首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 在生成时直接产出对口型（实测约 90–95 秒/镜），无需 LongCat / LatentSync 后处理。无台词镜仍走 i2v。r2v 身份保持接近但不像素级一致，需人工检查跨镜脸/服装。`config.json` 的 `h3_audio_driven.enabled=false` 可关闭。
+   - 画内角色开口的镜自动切到 H3 r2v 音画联合：首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 在生成时直接产出对口型（实测约 90–95 秒/镜），无需 LongCat / LatentSync 后处理。旁白 / 画外音 / 配角 / 背影 / 空镜走 i2v（台词后期叠加，不驱动口型）。r2v 身份保持接近但不像素级一致，需人工检查跨镜脸/服装。`config.json` 的 `h3_audio_driven.enabled=false` 可关闭。
 3. **H3 帧网格、提示词与原生音频（脚本自动处理）**：
    - **帧网格**：官方导演台会把帧数向上吸附到 `17k+5`（5 / 22 / 39 / … / 124 / … / 362）。脚本现在直接按网格请求帧数，合成阶段**截断尾部**而不是变速，慢推镜不会被加速。
    - **时长上限**：单镜超过 15 秒（362 帧，模型训练上限）时按上限渲染并定格补齐，同时打印提示——请把这类镜头拆成两镜或缩短旁白。
-   - **提示词**：无台词镜按官方 I2VA 格式（首行引用句 + `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music`）；有台词镜按官方 Ref2VA 格式（含 `<d>[Chinese] 台词</d>` 与 `retention_analysis`）。`h3_motion_prompt` 仍按 `[0s-2s]` / `[2s-5s]` 简写，时间点超出该镜时长时会提示。
+   - **提示词**：i2v 镜按官方 I2VA 格式（首行引用句 + `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music`，并写入画风、角色锚点与开场构图）；r2v 镜按官方 Ref2VA 格式（含 `<d>[Chinese] 台词</d>` 与 `retention_analysis`）。`h3_motion_prompt` 按官方口径写成**一条连续散文**：不写 `[Shot N]` 标签（脚本自动补），也不写时间戳——官方把 `At 00:0X.000` 留给真正的切镜点，两段动作用 `then` 顺承。旧的 `[0s-2s]` / `[2s-5s]` 区间写法被官方口径否定，脚本会把它们折叠成 `then` 散文以兼容历史工程，但 `core/prompt_lint` 会按 `h3_range_notation` 报错拦停（详见 `docs/SKILL.md` 阶段三 0.2）。
    - **原生环境音**：漫剧合成时会把 H3 生成的音轨作为环境音层混入（默认 `-18dB`，可用 `project.json` 的 `h3_ambience_gain_db` 调整，`"h3_ambience": false` 关闭）；MV 仍只用歌曲。
 4. **画风与标题动态解耦**：
    - 支持在 `project.json` 中自定义 `title`、`style_suffix`、`negative_prompt`，不同题材自动切换专属画风与 LRC 标题。

@@ -39,6 +39,7 @@ ROLE_RULES = {
     "i2v_group": {"exact": (), "contains": ("GroupImageToVideo",)},
     "r2v_group": {"exact": (), "contains": ("GroupReferenceToVideo",)},
     "voice_design": {"exact": ("Qwen3VoiceDesign",), "contains": ()},
+    "voice_custom": {"exact": ("Qwen3CustomVoice",), "contains": ()},
     "load_image": {"exact": ("LoadImage",), "contains": ()},
     "load_audio": {"exact": ("LoadAudio",), "contains": ()},
     "save": {"exact": (), "contains": ("Save", "VHS_", "VideoCombine")},

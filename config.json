@@ -24,5 +24,9 @@
   "h3_audio_driven": {
     "enabled": true
   },
+  "lint": {
+    "camera_template": "error",
+    "prompt_lint": "warn"
+  },
   "_说明": "studio_dir / aki_python / comfy_output 全部留空即全自动动态探测，整套文件夹复制到任何路径都能直接运行。"
 }

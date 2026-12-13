@@ -2,13 +2,13 @@
   "title": "示例歌曲",
   "compose": true,
   "character_anchor": "a young woman with long black hair, wearing a white dress",
-  "style_suffix": "anime illustration, cinematic lighting, no text",
-  "negative_prompt": "text, watermark, low quality",
+  "style_suffix": "cinematic 3D render, photorealistic material detail, skin pores and individual hair strands, glossy eyes, shallow depth of field, dramatic rim light, high contrast",
+  "negative_prompt": "low quality, blurry, deformed, extra limbs, bad hands, watermark, on-image text, cartoon, flat shading",
   "music": {
     "duration": 9.0,
     "bpm": 90,
     "keyscale": "C major",
-    "tags": "cinematic pop, female vocal, piano",
+    "tags": "cinematic pop, clear female vocal, warm grand piano, soft string pad",
     "lyrics": "[intro]\n\n[verse]\n一句示例歌词",
     "max_intro": 14.0,
     "intro_keep": 7.5,
@@ -20,16 +20,17 @@
       "duration": 4.0,
       "narration": "",
       "is_climax": false,
-      "keyframe_t2i_prompt": "widescreen 16:9, empty stage, golden light, nobody, ample headroom",
-      "h3_motion_prompt": "[0s-2s] dust floats in light. [2s-4s] camera slowly pushes forward."
+      "no_anchor": true,
+      "keyframe_t2i_prompt": "The image is a widescreen cinematic 3D render of an empty concert stage standing under a single warm spotlight. Nobody is on the stage; a chrome microphone sits at the centre line and a grand piano waits at the left wing. Heavy drapes frame both sides, rows of empty seats fade into black behind, and dust drifts slowly through the beam. The lighting is a hard top-down key with rapid falloff and a thin cool wash from the rear. The color palette is amber and charcoal, high contrast, desaturated in the shadows. The overall composition is a wide establishing shot with the stage low in the frame, generous headroom above the drapes, and the spotlight beam cutting diagonally from the upper right.",
+      "h3_motion_prompt": "Dust drifts through the beam and the drapes sway at their hems; the camera pushes in with small amplitude at slow speed toward the microphone. Then the spotlight flares across the chrome, and the camera trucks right at slow speed along the front edge of the stage."
     },
     {
       "shot_id": 2,
       "duration": 5.0,
       "narration": "一句示例歌词",
       "is_climax": true,
-      "keyframe_t2i_prompt": "widescreen 16:9, close-up of singer, stage lights, ample headroom",
-      "h3_motion_prompt": "[0s-2s] singer looks at camera. [2s-5s] camera slowly orbits."
+      "keyframe_t2i_prompt": "The image is a widescreen cinematic 3D render of a young woman singing at a microphone on a darkened stage. She is a young adult, shoulders squared, eyes half closed, long black hair loose over a white dress that catches the light. Fine strands of hair lift as she breathes, and the microphone grille throws a small amber highlight along her jaw. Behind her the grand piano and the empty seats dissolve into soft bokeh. The lighting is a hard rim light from behind with a warm front key falling off into shadow. The color palette is amber, ivory and charcoal, high contrast, photorealistic material detail. The overall composition is a medium close shot from slightly below eye level, the face placed right of centre, with ample headroom beneath the rigging.",
+      "h3_motion_prompt": "She leans into the microphone and the hair lifts along her shoulder; the camera arcs around her at slow speed from the right. Then the stage lights bloom behind her, and the camera pushes in with small amplitude at fast speed onto her face, singing passionately, mouth moving to the rhythm."
     }
   ]
 }

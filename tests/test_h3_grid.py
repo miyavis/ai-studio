@@ -36,5 +36,26 @@ class DurationTests(unittest.TestCase):
         self.assertLessEqual(grid.h3_frames_for_duration(120.0, 24), 362)
 
 
+class NearestTests(unittest.TestCase):
+    def test_snaps_down_when_the_lower_grid_value_is_closer(self):
+        self.assertEqual(grid.snap_h3_frames_nearest(108), 107)
+        self.assertEqual(grid.snap_h3_frames_nearest(96), 90)
+
+    def test_snaps_up_when_the_upper_grid_value_is_closer(self):
+        self.assertEqual(grid.snap_h3_frames_nearest(120), 124)
+        self.assertEqual(grid.snap_h3_frames_nearest(100), 107)
+
+    def test_never_leaves_the_grid_or_the_minimum(self):
+        for n in range(0, 200):
+            snapped = grid.snap_h3_frames_nearest(n)
+            self.assertGreaterEqual(snapped, grid.H3_MIN_FRAMES)
+            self.assertEqual(snapped % 17, 5)
+            self.assertLessEqual(abs(snapped - max(n, grid.H3_MIN_FRAMES)), 17)
+
+    def test_duration_helper_uses_the_nearest_grid_value(self):
+        self.assertEqual(grid.h3_frames_for_duration_nearest(4.5, 24), 107)
+        self.assertEqual(grid.h3_frames_for_duration_nearest(5.0, 24), 124)
+
+
 if __name__ == "__main__":
     unittest.main()

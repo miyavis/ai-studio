@@ -151,4 +151,30 @@
 
 最终决策：**口型放在 H3 生成阶段完成**，有台词的镜自动切 r2v，首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`；无台词镜继续 i2v。不依赖任何后处理嘴型脚本，LongCat / LatentSync / MuseTalk 均已弃用并从代码中移除。r2v 身份保持接近但非像素级一致，需人工检查跨镜脸/服装；`config.json` 的 `h3_audio_driven.enabled=false` 可退回 i2v。
 
-> 未覆盖：清单第 1、2、4～7、9～10、12～17 项仍需完整流水线实跑、破坏性操作或人工判断；当前 ffmpeg/ffprobe 不在 PATH，`mediakit-cli` / `edge-tts` 缺失，端到端合成尚未实测。精修全开 + `batch_size=2` 的组合尚未实测，OOM 时先把 `batch_size` 降到 1。
+### H3 提示词审计与重写（2026-12-12）
+
+按官方 `ref-en.txt` / `base-en.txt` 逐条比对 `core/h3_prompt.py` 的产物，结论：**原实现不是最优，且存在会把画面带偏的系统性缺陷**。取证自 `projects/comic/废墟星海钢琴曲/第1集/project.json`（30 镜）。
+
+| 审计项 | 审计前实测 | 处置 |
+|---|---|---|
+| r2v 路由 | **30/30 镜全走 r2v**；但 24 镜是 `no_anchor`（空镜/机械师/手部/影子），22 镜台词是画外音（旁白 15 + 女机械师 6 + 地底 1） | 改为按 `speaker == onscreen_speaker && !no_anchor` 判定 → **r2v 7 镜（4/6/13/15/18/23/26）+ i2v 23 镜** |
+| `<Subject 1>` 与口型归属 | 旧 prompt 对**每一镜**都写死「青发白裙少女 = `<Subject 1>`」并要求 `Her lips move precisely with every syllable of <Audio 1>` → 让主角替旁白/配角张嘴 | 仅当主角真在画面里且本人开口时才写 `<Subject 1>` 与口型句；画外音走官方 `says in an off-screen voiceover` + `lips remain completely closed` |
+| `<Picture 1>` 语义 | 空镜/配角镜也声称 `<Picture 1>` 是主角身份锚点 | 空镜不写 `<Subject 1>`，`<Picture 1>` 只声明为 `[Shot 1]` 首帧 |
+| I2VA 镜内容 | MV 与旁白镜的提示词**没有画风、没有角色锚点、没有开场构图** | 三者全部注入（`style_suffix` / `character_anchor` / `keyframe_t2i_prompt` 压缩成开场构图句） |
+| `detailed_description` 长度 | 242–286 词（官方建议 350–500） | 新增 lint 警告：r2v 镜不足 350 词时提示在 `h3_motion_prompt` 补足主体动作 / 构图层次 / 环境细节（不自动灌水，由生成侧补写） |
+| 运镜措辞 | 大量 `stays locked off` / `no zoom and no push-in` 等锁机位模板句；自由词 `dolly in` / `crane up` / `orbit` 不在官方枚举 | 新增 `normalize_camera_terms()` 归一到官方枚举（Push In / Pull Out / Pan / Truck / Tilt / Pedestal / Arc Shot / Tracking Shot…），并把锁机位模板句列入 lint 硬错误 |
+| `non_diegetic_music` | 恒为 `N/A`（BGM 只在后期轨） | 保持 `N/A`（后期 BGM 轨已存在，避免模型自带旋律与后期音乐打架）——**未改** |
+| 台词镜的 `overall_soundscape` | 带 `no dialogue, no narration, no singing` 禁令，与台词镜自相矛盾 | 台词镜自动剥掉该禁令（`_clean_soundscape`） |
+
+配套落地：`core/h3_prompt.py` 重写、`core/workflow_runner.py` 路由、`core/project.py` 机器校验（运镜词 / 锁机位模板 / `lip_sync` 与说话人一致性）、`docs/SKILL.md` 生成侧规范、`config.json` 新增 `lint.camera_template` 开关、`tests/` 扩到 140 项全绿。
+
+**审计后已实施（2026-12-12 追加）**：
+
+1. **r2v 幽灵声**：`_build_ambience_track(..., muted=_r2v_slots())` 让 r2v 镜的环境音槽位直接填静音（`anullsrc`），不再把 H3 原生人声压到 −18 dB 铺在 TTS 之下；i2v 镜照旧取原生环境音。
+2. **`h3_grid` 槽位对齐**：新增 `snap_h3_frames_nearest()` / `h3_frames_for_duration_nearest()`，r2v 镜取**最接近**的 `17k+5` 网格帧数（4.5 秒 → 107 帧 = 4.458 秒，而不是向上吸附到 124 帧），避免把台词摊到更长的片长上导致口型与后期 TTS 错位；`target_frames` 纳入渲染指纹，改镜长会自动重渲。实测 r2v 镜仍可能差 6 帧以内，由合成阶段定格补齐。
+3. **死字段**：`project.json` 的 `lipsync.shot_ids` 已删。
+4. **`project.json` 按新版 `docs/SKILL.md` 重生成**：30 镜运镜全部改写为官方运镜词，删掉锁机位模板句；`r2v` 从 7 镜进一步收到 **2 镜（15、26）**——只有这两镜是女主正脸开口，其余女主镜是背影/过肩（显式 `lip_sync: false`）；r2v 镜补 `emotion_en`（英文语气），`detailed_description` 367 / 358 词。lint 通过。
+5. **镜长按实测配音收紧**（用户决策）：用 `output/tts/voice_XXX.flac` 的实测时长把 30 镜镜长改为「配音 + 0.8 秒（下限 2.0 秒）」，总长 **133.0s → 107.9s**，每镜运镜时间点同步重切；`music.duration` 改为 112 秒。唯一保留的尾部空档警告是镜 28（3 字台词 0.72s，按下限留 2.0 秒给"按下最后一个音"的动作）。
+6. **空档校验改用实测**：`validate_project(..., voice_durations=...)` 优先用 `output/tts/` 的实测配音时长判定尾部空档，没有配音时才退回 0.33 秒/字估算（此前该常数把 8 字台词估成 2.6s，对实测 3.44s 的镜 4 误报）。
+
+> 未覆盖：清单第 1、2、4～7、9～10、12～17 项仍需完整流水线实跑、破坏性操作或人工判断；当前 ffmpeg/ffprobe 不在 PATH，`mediakit-cli` / `edge-tts` 缺失，端到端合成尚未实测。精修全开 + `batch_size=2` 的组合尚未实测，OOM 时先把 `batch_size` 降到 1。**镜长收紧后的 H3 渲染尚未实跑**，需用户在本机执行 GPU 生成后复核节奏。

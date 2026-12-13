@@ -1,9 +1,11 @@
 """Offline tests for project.json validation rules."""
+import contextlib
+import io
 import unittest
 from pathlib import Path
 
 from core.comfy_client import load_json_tolerant
-from core.project import validate_project
+from core.project import measure_voice_durations, validate_project
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -116,6 +118,119 @@ class ValidateProjectTests(unittest.TestCase):
         self.assertIs(validate_project(project, "comic.json"), project)
 
 
+class CameraLintTests(unittest.TestCase):
+    def test_locked_off_boilerplate_is_rejected(self):
+        project = _comic()
+        project["shots"][0]["h3_motion_prompt"] = (
+            "[0s-5s] the girl raises her chin. The camera stays locked off at the same "
+            "framing and lens as the first frame, no zoom and no push-in."
+        )
+        with self.assertRaises(ValueError) as ctx:
+            validate_project(project, "comic.json")
+        self.assertIn("锁机位模板", str(ctx.exception))
+
+    def test_shot_without_any_camera_motion_is_rejected(self):
+        project = _comic()
+        project["shots"][0]["h3_motion_prompt"] = "[0s-5s] the girl raises her chin and looks up."
+        with self.assertRaises(ValueError) as ctx:
+            validate_project(project, "comic.json")
+        self.assertIn("没有任何摄影机运动", str(ctx.exception))
+
+    def test_camera_lint_can_be_downgraded_to_a_warning(self):
+        project = _comic()
+        project["shots"][0]["h3_motion_prompt"] = "[0s-5s] the girl raises her chin."
+        self.assertIs(
+            validate_project(project, "comic.json", camera_template="warn"), project
+        )
+
+    def test_official_camera_vocabulary_passes(self):
+        project = _comic()
+        project["shots"][0]["h3_motion_prompt"] = (
+            "[0s-5s] the girl raises her chin as the camera pushes in at fast speed."
+        )
+        self.assertIs(validate_project(project, "comic.json"), project)
+
+
+class LipSyncLintTests(unittest.TestCase):
+    def _project(self, **shot):
+        base = {
+            "title": "测试漫剧",
+            "character_anchor": "a young woman with long black hair",
+            "onscreen_speaker": "女主",
+            "music": {"duration": 10, "lyrics": "[Instrumental]"},
+            "shots": [dict({
+                "shot_id": 1,
+                "duration": 5.0,
+                "h3_motion_prompt": "[0s-5s] the girl raises her chin as the camera pushes in.",
+            }, **shot)],
+        }
+        return base
+
+    def test_lip_sync_without_narration_is_rejected(self):
+        project = self._project(lip_sync=True, speaker="女主")
+        with self.assertRaises(ValueError) as ctx:
+            validate_project(project, "comic.json")
+        self.assertIn("lip_sync=true", str(ctx.exception))
+
+    def test_lip_sync_for_an_off_screen_speaker_is_rejected(self):
+        project = self._project(
+            lip_sync=True, speaker="旁白", narration="夜色沉沉，长街尽头亮起一盏孤灯。"
+        )
+        with self.assertRaises(ValueError) as ctx:
+            validate_project(project, "comic.json")
+        self.assertIn("画外音不能驱动口型", str(ctx.exception))
+
+    def test_lip_sync_for_the_on_screen_lead_passes(self):
+        project = self._project(
+            lip_sync=True, speaker="女主", narration="别弹了。你一弹，它们就会醒。"
+        )
+        self.assertIs(validate_project(project, "comic.json"), project)
+
+    def test_lip_sync_on_a_shot_without_the_anchor_is_rejected(self):
+        project = self._project(
+            lip_sync=True, speaker="女主", narration="别弹了。", no_anchor=True
+        )
+        with self.assertRaises(ValueError) as ctx:
+            validate_project(project, "comic.json")
+        self.assertIn("no_anchor", str(ctx.exception))
+
+
+class DeadAirLintTests(unittest.TestCase):
+    def _project(self, duration, narration="这城压着它们，压了七十年。"):
+        return {
+            "title": "测试漫剧",
+            "music": {"duration": 120, "lyrics": "[Instrumental]"},
+            "shots": [_shot(
+                1, duration, narration,
+                "[0s-5s] the girl raises her chin as the camera pushes in.",
+            )],
+        }
+
+    def _lint(self, project, **kwargs):
+        # 只观察 project.py 自己的空档判定，屏蔽 prompt_lint 的同词根提示
+        kwargs.setdefault("prompt_lint", "off")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            validate_project(project, "comic.json", **kwargs)
+        return buffer.getvalue()
+
+    def test_char_rate_estimate_reports_dead_air(self):
+        self.assertIn("空档", self._lint(self._project(8.0)))
+
+    def test_measured_voice_replaces_the_estimate(self):
+        report = self._lint(self._project(4.0), voice_durations={1: 3.2})
+        self.assertNotIn("空档", report)
+
+    def test_measured_voice_exposes_dead_air_the_estimate_missed(self):
+        self.assertNotIn("空档", self._lint(self._project(4.0)))
+        report = self._lint(self._project(4.0), voice_durations={1: 2.2})
+        self.assertIn("实测配音 2.2s", report)
+
+    def test_voice_durations_of_a_missing_folder_are_empty(self):
+        self.assertEqual(measure_voice_durations(None), {})
+        self.assertEqual(measure_voice_durations(FIXTURES / "no_such_tts_dir"), {})
+
+
 class SampleFixtureTests(unittest.TestCase):
     def test_mv_sample_is_valid_and_backward_compatible(self):
         path = FIXTURES / "project.sample.json"
@@ -126,6 +241,39 @@ class SampleFixtureTests(unittest.TestCase):
         path = FIXTURES / "comic.sample.json"
         project = load_json_tolerant(path)
         self.assertIs(validate_project(project, str(path)), project)
+
+
+class PromptLintWiringTests(unittest.TestCase):
+    """core/prompt_lint.py 挂到 validate_project 入口后的三档行为。"""
+
+    def _bad(self):
+        project = _comic()
+        project["shots"][0]["duration"] = 3.0  # 低于 H3 官方 4 秒下限
+        return project
+
+    def test_config_default_is_not_blocking(self):
+        # config.json 的 lint.prompt_lint 目前取 "warn"（第1集历史工程尚未整改）
+        project = self._bad()
+        self.assertIs(validate_project(project, "comic.json"), project)
+
+    def test_error_mode_blocks_before_gpu(self):
+        project = self._bad()
+        with self.assertRaises(ValueError) as ctx:
+            validate_project(project, "comic.json", prompt_lint="error")
+        self.assertIn("h3_duration_out_of_range", str(ctx.exception))
+
+    def test_warn_mode_prints_and_passes(self):
+        project = self._bad()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertIs(validate_project(project, "comic.json", prompt_lint="warn"), project)
+        self.assertIn("h3_duration_out_of_range", out.getvalue())
+
+    def test_off_mode_is_silent(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            validate_project(self._bad(), "comic.json", prompt_lint="off")
+        self.assertNotIn("h3_duration_out_of_range", out.getvalue())
 
 
 if __name__ == "__main__":

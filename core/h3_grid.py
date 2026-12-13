@@ -20,5 +20,25 @@ def snap_h3_frames(frames: int) -> int:
   return n
 
 
+def snap_h3_frames_nearest(frames: int) -> int:
+  """Grid value closest to `frames` (ties round up).
+
+  Audio-driven shots need the clip length to match the voice slot: rounding up
+  stretches the spoken line over a longer clip, so the lips drift away from the
+  TTS track that is mixed in afterwards. The concat step freeze-pads the few
+  missing frames.
+  """
+  target = max(H3_MIN_FRAMES, int(frames))
+  up = snap_h3_frames(target)
+  down = up - H3_GRID_STEP
+  if down < H3_MIN_FRAMES:
+    return up
+  return down if (up - target) > (target - down) else up
+
+
 def h3_frames_for_duration(seconds: float, fps: int) -> int:
   return min(H3_MAX_FRAMES, snap_h3_frames(round(float(seconds) * fps)))
+
+
+def h3_frames_for_duration_nearest(seconds: float, fps: int) -> int:
+  return min(H3_MAX_FRAMES, snap_h3_frames_nearest(round(float(seconds) * fps)))

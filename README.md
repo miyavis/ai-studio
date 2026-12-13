@@ -60,7 +60,7 @@
 | `poll_history_limit` | 批量轮询时 `/history` 的历史条数上限；0 表示不限制 |
 | `task_timeout_sec` / `render_cache.force_shots` | 批量任务等待上限（默认 14400s）；`force_shots` 里的镜号跳过指纹缓存强制重渲（如 `[26, 28]`），其余镜头仍严格按指纹判断，避免全局旁路导致改了提示词却不重渲 |
 | `refine.enabled` / `apply_to` / `steps` / `denoise` | 二采精修开关、范围（`all` 全部 / `climax` 仅高潮）、步数与重绘强度；OOM 时先改 `climax` 或关闭、再调低 steps/denoise |
-| `h3_audio_driven.enabled` | 生成时音画联合（默认 `true`）：**有台词的镜**自动走 MiniMax H3 r2v，把首帧作为 `<Picture 1>`、TTS 作为 `<Audio 1>`，H3 在生成时直接产出对口型视频（pi-H3 1.5 2 步，实测约 90 秒/镜，无需任何后处理嘴型脚本）；无台词镜继续 i2v 首帧直出。设为 `false` 时全部回退 i2v（嘴型不同步）。口型在生成阶段完成，不再需要 LongCat / LatentSync 后处理 |
+| `h3_audio_driven.enabled` | 生成时音画联合（默认 `true`）：**画内角色真的开口的镜**自动走 MiniMax H3 r2v，把首帧作为 `<Picture 1>`、TTS 作为 `<Audio 1>`，H3 在生成时直接产出对口型视频（pi-H3 1.5 2 步，实测约 90 秒/镜，无需任何后处理嘴型脚本）；旁白 / 画外音 / 配角 / 背影 / 空镜一律走 i2v 首帧直出（台词由后期 TTS 轨叠加，不驱动口型）。判定依据是逐镜 `speaker` 是否等于项目级 `onscreen_speaker`，也可逐镜用 `lip_sync` 显式覆盖。设为 `false` 时全部回退 i2v（嘴型不同步）。口型在生成阶段完成，不再需要 LongCat / LatentSync 后处理 |
 | 模型侧：DopeRef LoRA | `models/loras/minimax_h3_DopeRef_lora_diff.safetensors`（3.95 GB）经 `LoraLoaderModelOnly@1.0` 接在 pi-H3 1.5 adapter 之前，给 FL2VA 主干加 `<Picture>` 参考锁定、减少跨镜换脸；与 1.5 非 DWD 工作流兼容。移除该节点即可回退到纯 1.5 |
 | `studio_dir` | 预留字段，当前脚本未使用；路径由脚本所在目录推导 |
 
