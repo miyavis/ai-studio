@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .h3_grid import snap_h3_frames_nearest
+from .h3_grid import snap_h3_frames, snap_h3_frames_nearest
 from .h3_prompt import (
     DEFAULT_MUSIC,
     DEFAULT_SOUNDSCAPE,
@@ -438,13 +438,16 @@ def lint_project(
                     f"{dur:.2f}s 超出官方 {H3_MIN_SEC:.0f}-{H3_MAX_SEC:.0f}s",
                 )
             requested = int(round(dur * fps))
-            snapped = snap_h3_frames_nearest(requested)
-            if abs(snapped - requested) > 1:
+            if is_r2v:
+                snapped = snap_h3_frames(requested)  # r2v 向上吸附，视频帧数始终 >= 音频帧数
+            else:
+                snapped = snap_h3_frames_nearest(requested)
+            if is_r2v and snapped < requested:
                 _add(
                     findings,
                     "h3_frame_snap",
                     f"shots[{sid}].duration",
-                    f"请求 {requested} 帧吸附到 {snapped} 帧，差 {abs(snapped - requested)} 帧",
+                    f"请求 {requested} 帧吸附到 {snapped} 帧，差 {requested - snapped} 帧（r2v 镜向下吸附会导致视频帧数 < 配音帧数，口型提前收束）",
                 )
             if narration:
                 is_slow = bool(SLOW_RATE_RE.search(emotion))

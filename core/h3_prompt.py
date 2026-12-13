@@ -129,7 +129,7 @@ def normalize_camera_terms(text: str) -> str:
     if replacement is None:
       out = re.sub(
           pattern,
-          lambda m: "push in while zooming out" + (m.group(1) or ""),
+          lambda m: "push in at fast speed" + (m.group(1) or ""),
           out,
           flags=re.IGNORECASE,
       )
