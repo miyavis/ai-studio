@@ -55,6 +55,7 @@ def run_pipeline(
     steps: Iterable[tuple[str, Callable]],
     source: str = "project.json",
     state: Optional[dict] = None,
+    video_mode: str | None = None,
 ) -> dict:
   """Validate once, run named pipeline stages in order, and return shared state.
 
@@ -62,7 +63,7 @@ def run_pipeline(
   intermediate values (e.g. audio and durations) through ``state`` instead of
   forcing the two pipelines to share domain-specific functions.
   """
-  validated = validate_project(project, source)
+  validated = validate_project(project, source, video_mode=video_mode)
   shared = {} if state is None else state
   shared.setdefault("status", {})
   shared.setdefault("errors", [])
@@ -75,6 +76,9 @@ def run_pipeline(
       shared["errors"].append(f"{name}: {exc}")
       raise
     shared["status"].setdefault(name, "success")
+    failed = [key for key, value in shared["status"].items() if value == "failed"]
+    if failed:
+      raise RuntimeError(f"阶段 {name} 存在失败项，停止后续阶段：{', '.join(failed)}")
     LOG.info("Pipeline stage completed: %s", name)
   return shared
 

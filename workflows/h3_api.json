@@ -131,6 +131,15 @@
       "title": "首帧（脚本注入）"
     }
   },
+  "18": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "_placeholder.png"
+    },
+    "_meta": {
+      "title": "尾帧（脚本注入）"
+    }
+  },
   "11": {
     "class_type": "MiniMaxH3DirectorGroupImageToVideo",
     "inputs": {
@@ -139,10 +148,14 @@
       "first_frame": [
         "10",
         0
+      ],
+      "last_frame": [
+        "18",
+        0
       ]
     },
     "_meta": {
-      "title": "I2V 单段"
+      "title": "FL2VA 首尾帧单段"
     }
   },
   "12": {
@@ -172,7 +185,7 @@
         "9",
         0
       ],
-      "task_type": "i2v — 图生视频(Image to Video)",
+      "task_type": "fl2v — 首尾帧生视频(First-Last Frame)",
       "global_prompt": "cinematic anime shot, gentle camera push-in",
       "bd_grp_sample": "采样设置",
       "cfg": 1.0,
@@ -182,7 +195,7 @@
       "height": 864,
       "ref_max_size": 864,
       "total_frames": 124,
-      "timeline_data": "{\"version\": 5, \"editMode\": \"segment\", \"totalFrames\": 124, \"frameRate\": 24, \"video\": {\"fileName\": \"\", \"videoFile\": \"\", \"subfolder\": \"\"}, \"videoClips\": [], \"global\": {}, \"output\": {}, \"runSelectEnabled\": false, \"runSelection\": [], \"segments\": [], \"timelineMode\": \"segment\", \"width\": 480, \"height\": 864, \"refMaxSize\": 864, \"gen\": {}, \"keyframes\": [], \"durationSec\": 5.167, \"shots\": [], \"liveTaePreview\": false, \"batchDetailMode\": false, \"batchWorkspaces\": []}",
+      "timeline_data": "{\"version\": 5, \"editMode\": \"global\", \"totalFrames\": 124, \"frameRate\": 24, \"video\": {\"fileName\": \"\", \"videoFile\": \"\", \"subfolder\": \"\"}, \"videoClips\": [], \"global\": {\"taskType\": \"fl2v — 首尾帧生视频(First-Last Frame)\", \"prompt\": \"cinematic anime shot, gentle camera push-in\"}, \"output\": {}, \"runSelectEnabled\": false, \"runSelection\": [], \"segments\": [], \"timelineMode\": \"fl2v\", \"width\": 480, \"height\": 864, \"refMaxSize\": 864, \"gen\": {}, \"keyframes\": [], \"durationSec\": 5.167, \"shots\": [], \"liveTaePreview\": false, \"batchDetailMode\": false, \"batchWorkspaces\": []}",
       "bd_grp_advanced": "高级采样",
       "steps": 2,
       "sampler": "euler",

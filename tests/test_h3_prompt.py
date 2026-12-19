@@ -22,18 +22,6 @@ class BuildPromptTests(unittest.TestCase):
         self.assertLess(imd, snd)
         self.assertLess(snd, mus)
 
-    def test_time_markers_become_official_timeline_notation(self):
-        # 官方 base-en.txt §4.2：At 00:0X.000 只标切镜点，首镜不写时间戳。
-        # 一镜到底的素材不能伪造 From-to 区间（官方明确禁止区间写法）。
-        out = hp.build_i2va_prompt("[0s-2s] lantern sways. [2s-5s] camera slowly pushes down the street.")
-        self.assertIn(
-            "integrated_multimodal_description: [Shot 1] lantern sways, "
-            "then camera slowly pushes down the street.",
-            out,
-        )
-        self.assertNotIn("From 00:0", out)
-        self.assertNotIn("[0s-2s]", out)
-
     def test_plain_prompt_is_kept_verbatim(self):
         out = hp.build_i2va_prompt("镜头缓慢推进，人物抬头")
         self.assertIn("integrated_multimodal_description: [Shot 1] 镜头缓慢推进，人物抬头", out)
@@ -84,9 +72,9 @@ class CameraVocabularyTests(unittest.TestCase):
         self.assertNotIn("crane", out)
         self.assertNotIn("dolly", out)
 
-    def test_dolly_zoom_becomes_push_in_with_zoom_out(self):
+    def test_dolly_zoom_uses_official_camera_term(self):
         out = hp.normalize_camera_terms("a slow dolly zoom (vertigo effect)")
-        self.assertIn("push in while zooming out", out)
+        self.assertIn("push in at fast speed", out)
 
     def test_whip_pan_becomes_fast_pan(self):
         self.assertIn("pan right at fast speed", hp.normalize_camera_terms("a whip pan right"))
@@ -102,14 +90,14 @@ class CameraVocabularyTests(unittest.TestCase):
                 "The camera stays locked off at the same framing and lens as the first frame"
             )
         )
-        self.assertTrue(hp.locked_off_phrases("the movement settles back into stillness before the cut"))
+        self.assertFalse(hp.locked_off_phrases("the movement settles back into stillness before the cut"))
         self.assertFalse(hp.locked_off_phrases("the camera pushes in at fast speed"))
 
 
 class R2VAPromptTests(unittest.TestCase):
     def test_official_ref2va_structure(self):
         out = hp.build_r2va_prompt(
-            "[0s-4s] she plays the piano.",
+            "she plays the piano.",
             project={"character_anchor": "cyan-haired woman", "style_suffix": "realistic 3D"},
             narration="这城压着它们，压了七十年。",
             emotion="平静里带一点恨意",
@@ -124,7 +112,7 @@ class R2VAPromptTests(unittest.TestCase):
         # delivery cues only (_emotion_clause skips CJK text).
         self.assertNotIn("平静里带一点恨意", out)
         en = hp.build_r2va_prompt(
-            "[0s-4s] she plays the piano.",
+            "she plays the piano.",
             project={"character_anchor": "cyan-haired woman"},
             narration="hello",
             emotion="calm with a trace of resentment",
@@ -139,7 +127,7 @@ class R2VAPromptTests(unittest.TestCase):
 
     def test_on_screen_dialogue_drives_the_lips(self):
         out = hp.build_r2va_prompt(
-            "[0s-4s] she lifts her chin.",
+            "she lifts her chin.",
             project={"character_anchor": "a cyan-haired woman"},
             narration="我来按。",
             speaker="女主",
@@ -151,7 +139,7 @@ class R2VAPromptTests(unittest.TestCase):
 
     def test_off_screen_voice_uses_the_official_voiceover_phrase(self):
         out = hp.build_r2va_prompt(
-            "[0s-4s] ash sweeps the avenue.",
+            "ash sweeps the avenue.",
             project={"character_anchor": "a cyan-haired woman"},
             narration="别弹了。",
             speaker="旁白",
@@ -164,7 +152,7 @@ class R2VAPromptTests(unittest.TestCase):
 
     def test_subject_is_not_claimed_when_it_is_not_on_screen(self):
         out = hp.build_r2va_prompt(
-            "[0s-4s] ash sweeps the avenue.",
+            "ash sweeps the avenue.",
             project={"character_anchor": "a cyan-haired woman"},
             narration="别弹了。",
             speaker="旁白",
@@ -176,7 +164,7 @@ class R2VAPromptTests(unittest.TestCase):
 
     def test_picture_is_defined_as_the_first_frame(self):
         out = hp.build_r2va_prompt(
-            "[0s-4s] she plays the piano.",
+            "she plays the piano.",
             project={"character_anchor": "a cyan-haired woman"},
             composition="front-facing medium close-up of the girl at the piano",
         )
@@ -188,14 +176,14 @@ class R2VAPromptTests(unittest.TestCase):
 
     def test_summary_uses_the_keyframe_completion_task_type(self):
         out = hp.build_r2va_prompt(
-            "[0s-4s] she plays the piano.",
+            "she plays the piano.",
             project={"character_anchor": "a cyan-haired woman"},
         )
         self.assertTrue(out.split("summary:\n", 1)[1].startswith("[keyframe completion"))
 
     def test_speech_ban_is_dropped_from_the_soundscape_when_the_shot_has_a_line(self):
         out = hp.build_r2va_prompt(
-            "[0s-4s] she plays the piano.",
+            "she plays the piano.",
             project={"character_anchor": "a cyan-haired woman"},
             narration="我来按。",
             soundscape="Cold wind over concrete ruins, no dialogue, no narration, no singing.",
@@ -252,14 +240,6 @@ class VoiceModeTests(unittest.TestCase):
             self._project, {"speaker": "女主", "narration": "我来按。", "lip_sync": False}
         )
         self.assertEqual(mode, "i2v")
-
-
-class MarkerTests(unittest.TestCase):
-    def test_max_marker_end(self):
-        self.assertEqual(hp.max_time_marker("[0s-2s] a. [2s-5.5s] b."), 5.5)
-
-    def test_no_marker_returns_zero(self):
-        self.assertEqual(hp.max_time_marker("camera pushes in"), 0.0)
 
 
 if __name__ == "__main__":

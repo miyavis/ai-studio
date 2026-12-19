@@ -73,7 +73,7 @@ class BatchedKeyframeTests(unittest.TestCase):
                              if n["class_type"] == "SaveImage")
             self.assertEqual(save_node["inputs"]["filename_prefix"], "keyframe/001_")
 
-    def test_character_reference_uses_official_picture_1_token(self):
+    def test_character_reference_is_connected_with_resolution_and_token(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             keyframes, ref_image = root / "keyframes", root / "ref.png"
@@ -106,10 +106,45 @@ class BatchedKeyframeTests(unittest.TestCase):
             images = encoded["inputs"]["images"]
             self.assertIn("image_1", images)
             self.assertEqual(wf[images["image_1"][0]]["class_type"], "LoadImage")
-            self.assertIn("Picture 1 shows the character reference", encoded["inputs"]["prompt"])
+            self.assertEqual(encoded["inputs"]["resolution"], 1024)
+            self.assertIn("Use <image1> as the visual reference", encoded["inputs"]["prompt"])
 
 
 class BatchedVideoTests(unittest.TestCase):
+    def test_pika_mv_offscreen_lyrics_receive_song_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            frames, output = root / "frames", root / "output"
+            frames.mkdir()
+            output.mkdir()
+            (frames / "001.png").write_bytes(b"image")
+            song, excerpt = root / "song.wav", root / "excerpt.wav"
+            song.write_bytes(b"song")
+            excerpt.write_bytes(b"audio")
+            captured = []
+            def submit(tasks):
+                captured.extend(tasks)
+                return {1: {"prompt_id": "p1", "error": None}}
+            with patch.object(wr, "_h3_r2v_task_type", return_value="r2v"), \
+                 patch.object(wr, "upload_image", return_value="scene.png"), \
+                 patch.object(wr, "_slice_pika_audio_reference", return_value=excerpt) as slice_audio, \
+                 patch.object(wr, "upload_audio", return_value="audio.wav"), \
+                 patch.object(wr, "queue_prompts", side_effect=submit), \
+                 patch.object(wr, "wait_for_all", return_value={1: {"status": "success", "history": {}}}), \
+                 patch.object(wr, "_copy_videos", return_value=True):
+                render_h3_videos(
+                    WF_DIR / "h3_pika_ref2va_mv_api.json",
+                    [{"shot_id": 1, "duration": 4, "no_anchor": True,
+                      "narration": "一句歌词", "h3_motion_prompt": "Dust drifts."}],
+                    frames, output, project={"music": {"lyrics": "[verse]\n一句歌词"}},
+                    video_mode="pika_ref2va", reference_audio_path=song,
+                )
+            slice_audio.assert_called_once()
+            director = next(n for n in captured[0][1].values() if n["class_type"] == "MiniMaxH3Director")
+            segment = json.loads(director["inputs"]["timeline_data"])["segments"][0]
+            self.assertEqual(segment["refAudios"][0]["audioFile"], "audio.wav")
+            self.assertIn("off-screen singer", segment["prompt"])
+
     def test_batched_videos_upload_first_and_map_to_shot_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

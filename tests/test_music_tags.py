@@ -20,6 +20,16 @@ class SanitizeTests(unittest.TestCase):
         self.assertNotIn("bpm", out)
         self.assertNotIn("minor", out)
 
+    def test_bpm_and_key_kept_without_parameters(self):
+        out = sanitize_music_tags("pop, 128 bpm, G major", has_lyrics=True)
+        self.assertIn("128 bpm", out)
+        self.assertIn("G major", out)
+
+    def test_instrumental_tag_removed_when_lyrics_present(self):
+        out = sanitize_music_tags("pop, no vocals, instrumental", has_lyrics=True)
+        self.assertNotIn("no vocals", out)
+        self.assertNotIn("instrumental", out)
+
     def test_keyword_limit_is_reported_not_truncated(self):
         tags = ", ".join(f"tag{i}" for i in range(TAG_KEYWORD_LIMIT + 3))
         out = sanitize_music_tags(tags, has_lyrics=False)

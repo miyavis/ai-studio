@@ -20,10 +20,16 @@ from .h3_grid import snap_h3_frames, snap_h3_frames_nearest
 from .h3_prompt import (
     DEFAULT_MUSIC,
     DEFAULT_SOUNDSCAPE,
+    build_fl2va_prompt,
     build_i2va_prompt,
+    build_pika_ref2va_prompt,
     build_r2va_prompt,
     first_frame_clause,
+    has_song_vocals,
+    normalize_camera_terms,
     resolve_voice_mode,
+    tailframe_prompt,
+    _timeline_body,
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -38,7 +44,8 @@ H3_FPS = 24                          # H3 输出 24 FPS
 ACE_CAPTION_MAX_CHARS = 512          # ACE-Step INFERENCE.md: caption max 512 characters
 T2I_MIN_WORDS = 200                  # Qwen-Image-2.1 t2i 模板：约 20 句 / 400-500 词
 H3_I2V_MIN_WORDS = 150               # base-en.txt 逐镜详述要求（拼接后正文）
-H3_R2V_MIN_WORDS = 350               # ref-en.txt：detailed_description 350-500 词
+H3_REF2VA_MIN_WORDS = 350            # ref-en.txt：detailed_description 通常 350-500 词
+H3_REF2VA_MAX_WORDS = 500
 
 SPEECH_SECONDS_PER_CHAR = 0.33       # 实测中文中性语速（秒/字）
 SLOW_SPEECH_SECONDS_PER_CHAR = 0.50  # 实测中文「语速很慢」instruct（秒/字）
@@ -93,6 +100,11 @@ RATIO_RE = re.compile(
     re.I,
 )
 _TIMESTAMP_RE = re.compile(r"(?:\bAt\s+)?\b\d{1,2}:\d{2}(?::\d{2})?\.\d+\b")
+CAMERA_MOVE_RE = re.compile(
+    r"\bcamera\s+(?:slowly\s+|quickly\s+)?"
+    r"(?:pans?|tilts?|trucks?|pedestals?|pushes?|pulls?|dollies?|tracks?|cranes?|zooms?|orbits?)\b",
+    re.I,
+)
 BOOSTER_RE = re.compile(
     r"\b(?:unreal\s+engine(?:\s*\d+)?|octane\s+render|vray|corona\s+render|trending\s+on\s+artstation"
     r"|masterpiece|best\s+quality|ultra[-\s]?detailed|highly[-\s]?detailed|high\s+resolution"
@@ -122,10 +134,16 @@ RULES: dict[str, tuple[str, str]] = {
     "h3_canvas_not_multiple_of_32": (ERROR, "MiniMax H3：输出尺寸必须是 32 的倍数"),
     "h3_canvas_changed": (ERROR, "MiniMax H3：改画布会改视频 latent，同 seed 台词与服从度都变，重渲不可比"),
     "h3_duration_out_of_range": (ERROR, "MiniMax H3：官方输出时长 4-15 秒"),
+    "fl2va_first_frame_prompt_missing": (ERROR, "FL2VA：每镜需要首帧画面描述"),
+    "fl2va_endpoint_prompt_missing": (ERROR, "FL2VA：每镜需要尾帧提示词或可推导的动作终点"),
+    "fl2va_transition_missing": (ERROR, "FL2VA：提示词必须描述首帧到尾帧的过渡"),
     "h3_ref_limit_exceeded": (ERROR, "MiniMax H3 Ref2VA：≤9 图 / ≤3 视频 / ≤3 音频 / 总文件 ≤12"),
     "h3_scheduler_off_official": (WARN, "pi-H3 1.5：2 步与 4 步都用 max_raw_t 1.0、final_step_size_scale 0.5"),
     "h3_frame_snap": (WARN, "H3 帧数吸附 17k+5 后与请求镜长差 >1 帧，音画对轴会漂"),
-    "h3_thin_prompt": (WARN, "pi-H3 1.5 对提示词更敏感，薄提示词或格式不合规会比 1.0 更差"),
+    "h3_thin_prompt": (WARN, "MiniMax H3：按模式补足具体视觉/动作细节；Ref2VA 的 detailed_description 通常为 350-500 英文词"),
+    "h3_overlong_prompt": (WARN, "MiniMax H3 Ref2VA 的 detailed_description 通常为 350-500 英文词；删掉重复模板和无关动作"),
+    "h3_motion_overloaded": (WARN, "MiniMax H3：一镜用一个主动作和有动机的运镜，避免多段动作与多次换向抢节奏"),
+    "h3_ref2va_structure": (ERROR, "MiniMax H3 Ref2VA：必须按官方六段字段名与顺序组织完整提示词"),
     "t2i_ratio_or_resolution": (ERROR, "Qwen-Image 2.1：描述中不写宽高比与分辨率（含 style_suffix 拼接后）"),
     "t2i_quality_booster": (ERROR, "Qwen-Image 2.1：不写画质堆叠词与渲染器名（含 style_suffix 拼接后）"),
     "t2i_numeric_age": (ERROR, "Qwen-Image 2.1：年龄写人生阶段，不写数字"),
@@ -241,6 +259,7 @@ def lint_project(
     fps: int = H3_FPS,
     bgm_seed_source: Any = ...,
     voice_durations: dict[int, float] | None = None,
+    video_mode: str | None = None,
 ) -> list[Finding]:
     """按 project.json 校验拼装前与拼装后的首帧 / H3 / TTS / ACE-Step 四类提示词与参数。"""
     findings: list[Finding] = []
@@ -308,10 +327,22 @@ def lint_project(
         sid = shot.get("shot_id")
         motion = str(shot.get("h3_motion_prompt") or "")
         keyframe = str(shot.get("keyframe_t2i_prompt") or "")
+        endframe = str(shot.get("keyframe_end_t2i_prompt") or "")
         narration = str(shot.get("narration") or "").strip()
         emotion = str(shot.get("emotion") or "") or str(shot.get("instruct") or "")
         speaker = str(shot.get("speaker") or "").strip()
         no_anchor = bool(shot.get("no_anchor"))
+
+        motion_beats = len(re.findall(r"\bthen\b", motion, re.I)) + 1
+        camera_moves = len(CAMERA_MOVE_RE.findall(motion))
+        if motion_beats >= 3 or camera_moves >= 2:
+            _add(
+                findings,
+                "h3_motion_overloaded",
+                f"shots[{sid}].h3_motion_prompt",
+                f"检测到约 {motion_beats} 个动作节拍和 {camera_moves} 次运镜；建议检查是否有互不相关的动作，"
+                "并把多次换向收敛成一条有明确构图目的的路径。",
+            )
 
         if RANGE_BRACKET_RE.search(motion) or RANGE_WORD_RE.search(motion):
             _add(
@@ -376,6 +407,30 @@ def lint_project(
                 f"shots[{sid}].keyframe_t2i_prompt",
                 f"出现数字年龄 {age}，官方要求写人生阶段",
             )
+        if str(video_mode or "").lower() == "fl2va" and endframe:
+            if RATIO_RE.search(endframe):
+                _add(
+                    findings,
+                    "t2i_ratio_or_resolution",
+                    f"shots[{sid}].keyframe_end_t2i_prompt",
+                    f"命中 {RATIO_RE.findall(endframe)[:3]}，比例交给 latent 尺寸",
+                )
+            end_boost = BOOSTER_RE.findall(endframe)
+            if end_boost:
+                _add(
+                    findings,
+                    "t2i_quality_booster",
+                    f"shots[{sid}].keyframe_end_t2i_prompt",
+                    f"命中画质堆叠词 {sorted(set(b.lower() for b in end_boost))}",
+                )
+            end_age = NUMERIC_AGE_RE.findall(endframe)
+            if end_age:
+                _add(
+                    findings,
+                    "t2i_numeric_age",
+                    f"shots[{sid}].keyframe_end_t2i_prompt",
+                    f"出现数字年龄 {end_age}，官方要求写人生阶段",
+                )
 
         # 评估拼接 style + anchor 后的 T2I 完整厚度
         t2i_parts = [keyframe]
@@ -394,9 +449,93 @@ def lint_project(
 
         # 模拟实际送入 H3 的完整提示词并检查厚度
         voice_mode, onscreen_spk, subject_visible = resolve_voice_mode(project, shot)
-        is_r2v = voice_mode == "r2v"
+        fl2va = str(video_mode or "").lower() == "fl2va"
+        pika_ref2va = str(video_mode or "").lower() == "pika_ref2va"
+        song_vocals = has_song_vocals(project)
+        is_pika_audio_ref = (
+            pika_ref2va and bool(narration)
+            and (song_vocals or (voice_mode == "r2v" and bool(project.get("tts_enabled", True))))
+        )
+        is_r2v = (
+            voice_mode == "r2v" and not fl2va and not pika_ref2va
+            and str(video_mode or "").lower() != "i2va"
+        )
         comp = first_frame_clause(keyframe)
-        if is_r2v:
+        if fl2va:
+            clip_duration = float(shot.get("duration") or H3_MIN_SEC)
+            prompt_frames = snap_h3_frames(round(clip_duration * fps))
+            assembled_h3 = build_fl2va_prompt(
+                motion,
+                prompt_frames / fps,
+                soundscape,
+                music_desc,
+                style=style,
+                subject=anchor if subject_visible else "",
+                narration=narration,
+                speaker=speaker,
+                emotion=str(shot.get("emotion_en") or emotion),
+                native_dialogue=voice_mode == "r2v" and subject_visible,
+            )
+            if not keyframe.strip():
+                _add(
+                    findings,
+                    "fl2va_first_frame_prompt_missing",
+                    f"shots[{sid}].keyframe_t2i_prompt",
+                    "缺少首帧画面描述",
+                )
+            if not tailframe_prompt(shot, project).strip():
+                _add(
+                    findings,
+                    "fl2va_endpoint_prompt_missing",
+                    f"shots[{sid}].keyframe_end_t2i_prompt",
+                    "既没有尾帧提示词，也无法从动作提示词推导终点",
+                )
+            transition = _timeline_body(normalize_camera_terms(motion))
+            if (
+                not transition.strip()
+                or "Picture 1" not in assembled_h3
+                or "Picture 2" not in assembled_h3
+                or transition not in assembled_h3
+            ):
+                _add(
+                    findings,
+                    "fl2va_transition_missing",
+                    f"shots[{sid}].h3_motion_prompt",
+                    "缺少从首帧到尾帧的连续动作 / 运镜描述",
+                )
+        elif pika_ref2va:
+            assembled_h3 = build_pika_ref2va_prompt(
+                motion,
+                project,
+                soundscape,
+                music_desc,
+                narration=narration,
+                emotion=str(shot.get("emotion_en") or emotion),
+                speaker=speaker,
+                onscreen_speaker=onscreen_spk,
+                subject_visible=subject_visible,
+                composition=comp,
+                duration=float(shot.get("duration") or H3_MIN_SEC),
+                audio_reference=is_pika_audio_ref,
+                singing=song_vocals,
+            )
+            ref2va_sections = re.findall(
+                r"(?m)^(subject_definitions|summary|retention_analysis|detailed_description|"
+                r"overall_soundscape|non_diegetic_music):",
+                assembled_h3,
+            )
+            required_ref2va_sections = [
+                "subject_definitions", "summary", "retention_analysis",
+                "detailed_description", "overall_soundscape", "non_diegetic_music",
+            ]
+            if ref2va_sections != required_ref2va_sections:
+                _add(
+                    findings,
+                    "h3_ref2va_structure",
+                    f"shots[{sid}].h3_motion_prompt",
+                    f"Ref2VA 六段字段缺失、重复或顺序错误：{ref2va_sections}",
+                )
+        elif is_r2v:
             assembled_h3 = build_r2va_prompt(
                 motion,
                 project,
@@ -418,14 +557,23 @@ def lint_project(
                 subject=anchor if subject_visible else "",
                 composition=comp,
             )
-        floor = H3_R2V_MIN_WORDS if is_r2v else H3_I2V_MIN_WORDS
+        floor = H3_REF2VA_MIN_WORDS if is_r2v or pika_ref2va else H3_I2V_MIN_WORDS
         h3_words = _h3_body_words(assembled_h3)
-        if _words(motion) and h3_words < floor:
+        if not fl2va and _words(motion) and h3_words < floor:
             _add(
                 findings,
                 "h3_thin_prompt",
                 f"shots[{sid}].h3_motion_prompt",
-                f"拼装后正文仅 {h3_words} 词，{'r2v' if is_r2v else 'i2v'} 镜官方建议 ≥{floor} 词",
+                f"拼装后正文仅 {h3_words} 词，"
+                f"{'Pika Ref2VA' if pika_ref2va else 'r2v' if is_r2v else 'i2v'} 镜建议 ≥{floor} 词",
+            )
+        elif not fl2va and (is_r2v or pika_ref2va) and h3_words > H3_REF2VA_MAX_WORDS:
+            _add(
+                findings,
+                "h3_overlong_prompt",
+                f"shots[{sid}].h3_motion_prompt",
+                f"Ref2VA detailed_description 有 {h3_words} 词，超过通常建议的 {H3_REF2VA_MAX_WORDS} 词；"
+                "删掉重复身份说明、模板微动作和无关环境变化。",
             )
 
         if "duration" in shot and shot["duration"] is not None:
@@ -438,16 +586,16 @@ def lint_project(
                     f"{dur:.2f}s 超出官方 {H3_MIN_SEC:.0f}-{H3_MAX_SEC:.0f}s",
                 )
             requested = int(round(dur * fps))
-            if is_r2v:
-                snapped = snap_h3_frames(requested)  # r2v 向上吸附，视频帧数始终 >= 音频帧数
+            if is_r2v or fl2va or is_pika_audio_ref:
+                snapped = snap_h3_frames(requested)  # 画内原生对白与 FL2VA 使用向上吸附
             else:
                 snapped = snap_h3_frames_nearest(requested)
-            if is_r2v and snapped < requested:
+            if (is_r2v or fl2va or is_pika_audio_ref) and snapped < requested:
                 _add(
                     findings,
                     "h3_frame_snap",
                     f"shots[{sid}].duration",
-                    f"请求 {requested} 帧吸附到 {snapped} 帧，差 {requested - snapped} 帧（r2v 镜向下吸附会导致视频帧数 < 配音帧数，口型提前收束）",
+                    f"请求 {requested} 帧吸附到 {snapped} 帧，差 {requested - snapped} 帧（画内对白 / FL2VA 不可向下吸附）",
                 )
             if narration:
                 is_slow = bool(SLOW_RATE_RE.search(emotion))
@@ -698,12 +846,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("project", help="project.json 路径")
     ap.add_argument("--workflows", default="", help="逗号分隔的 kind=path，如 t2i=workflows/t2i_comic_api.json")
     ap.add_argument("--mode", default="error", choices=("error", "warn", "off"))
+    ap.add_argument(
+        "--video-mode", default="i2va",
+        choices=("i2va", "fl2va", "pika_ref2va"),
+    )
     ap.add_argument("--out", default="", help="把完整报告写入文件（Windows 控制台中文会乱码）")
     args = ap.parse_args(argv)
 
     raw = Path(args.project).read_text(encoding="utf-8-sig")
     proj = json.loads(re.sub(r"^\ufeff", "", raw))
-    findings = lint_project(proj)
+    findings = lint_project(proj, video_mode=args.video_mode)
     music = proj.get("music") or {}
     bgm_seed = music.get("seed") if isinstance(music, dict) else None
     for pair in filter(None, args.workflows.split(",")):

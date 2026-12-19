@@ -122,23 +122,21 @@ class CameraLintTests(unittest.TestCase):
     def test_locked_off_boilerplate_is_rejected(self):
         project = _comic()
         project["shots"][0]["h3_motion_prompt"] = (
-            "[0s-5s] the girl raises her chin. The camera stays locked off at the same "
+            "the girl raises her chin. The camera stays locked off at the same "
             "framing and lens as the first frame, no zoom and no push-in."
         )
         with self.assertRaises(ValueError) as ctx:
-            validate_project(project, "comic.json")
+            validate_project(project, "comic.json", camera_template="error")
         self.assertIn("锁机位模板", str(ctx.exception))
 
-    def test_shot_without_any_camera_motion_is_rejected(self):
+    def test_shot_without_camera_motion_is_allowed(self):
         project = _comic()
-        project["shots"][0]["h3_motion_prompt"] = "[0s-5s] the girl raises her chin and looks up."
-        with self.assertRaises(ValueError) as ctx:
-            validate_project(project, "comic.json")
-        self.assertIn("没有任何摄影机运动", str(ctx.exception))
+        project["shots"][0]["h3_motion_prompt"] = "the girl raises her chin and looks up."
+        self.assertIs(validate_project(project, "comic.json"), project)
 
     def test_camera_lint_can_be_downgraded_to_a_warning(self):
         project = _comic()
-        project["shots"][0]["h3_motion_prompt"] = "[0s-5s] the girl raises her chin."
+        project["shots"][0]["h3_motion_prompt"] = "the girl raises her chin."
         self.assertIs(
             validate_project(project, "comic.json", camera_template="warn"), project
         )
@@ -146,7 +144,7 @@ class CameraLintTests(unittest.TestCase):
     def test_official_camera_vocabulary_passes(self):
         project = _comic()
         project["shots"][0]["h3_motion_prompt"] = (
-            "[0s-5s] the girl raises her chin as the camera pushes in at fast speed."
+            "the girl raises her chin as the camera pushes in at fast speed."
         )
         self.assertIs(validate_project(project, "comic.json"), project)
 
@@ -161,7 +159,7 @@ class LipSyncLintTests(unittest.TestCase):
             "shots": [dict({
                 "shot_id": 1,
                 "duration": 5.0,
-                "h3_motion_prompt": "[0s-5s] the girl raises her chin as the camera pushes in.",
+                "h3_motion_prompt": "the girl raises her chin as the camera pushes in.",
             }, **shot)],
         }
         return base
@@ -202,7 +200,7 @@ class DeadAirLintTests(unittest.TestCase):
             "music": {"duration": 120, "lyrics": "[Instrumental]"},
             "shots": [_shot(
                 1, duration, narration,
-                "[0s-5s] the girl raises her chin as the camera pushes in.",
+                "the girl raises her chin as the camera pushes in.",
             )],
         }
 
@@ -251,10 +249,10 @@ class PromptLintWiringTests(unittest.TestCase):
         project["shots"][0]["duration"] = 3.0  # 低于 H3 官方 4 秒下限
         return project
 
-    def test_config_default_is_not_blocking(self):
-        # config.json 的 lint.prompt_lint 目前取 "warn"（第1集历史工程尚未整改）
+    def test_config_default_blocks_invalid_duration(self):
         project = self._bad()
-        self.assertIs(validate_project(project, "comic.json"), project)
+        with self.assertRaisesRegex(ValueError, "h3_duration_out_of_range"):
+            validate_project(project, "comic.json")
 
     def test_error_mode_blocks_before_gpu(self):
         project = self._bad()

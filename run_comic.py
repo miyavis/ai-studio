@@ -11,6 +11,7 @@ from pathlib import Path
 
 from core.comfy_client import (
     BASE_DIR,
+    CFG,
     COMFY_OUTPUT_DIR,
     FPS,
     batched,
@@ -33,12 +34,13 @@ from core.media_utils import (
 )
 from core.music_tags import sanitize_music_tags
 from core.h3_grid import H3_MAX_FRAMES
+from core.h3_backend import select_h3_backend
 from core.h3_prompt import resolve_voice_mode
-from core.prompt_lint import normalize_speaker_label
+from core.prompt_lint import _estimate_speech_seconds, normalize_speaker_label
 from core.workflow_runner import (
-    AUDIO_DRIVEN_ENABLED,
     render_h3_videos,
     render_keyframes,
+    render_tailframes,
     run_acestep,
     target_resolution,
 )
@@ -51,16 +53,18 @@ TTS_QWEN3_WF_PATH = BASE_DIR / "workflows" / "tts_qwen3_api.json"
 TTS_QWEN3_CUSTOM_WF_PATH = BASE_DIR / "workflows" / "tts_qwen3_custom_api.json"
 T2I_WF_PATH = BASE_DIR / "workflows" / "t2i_comic_api.json"
 H3_WF_PATH = BASE_DIR / "workflows" / "h3_api.json"
+H3_PIKA_WF_PATH = BASE_DIR / "workflows" / "h3_pika_ref2va_api.json"
 COMIC_ROOT = BASE_DIR / "projects" / "comic"
 
 COMIC_STAGES = (
     "生成器乐配乐",
     "多角色配音与时长对齐",
-    "绘制首帧",
+    "绘制关键帧",
     "渲染 H3 视频",
     "生成台词字幕",
     "混音与成片合成",
 )
+
 
 QWEN3_VOICE_DESIGN = {
     "旁白": ("成熟稳重的男声旁白，吐字清晰，富有故事感与悬念张力，语速适中偏快", 1008601),
@@ -250,7 +254,8 @@ def _voice_request(shot: dict, custom_design: dict, base_seed: int,
   }
 
 
-def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=None) -> list:
+def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=None,
+                           native_h3_dialogue: bool = False) -> list:
   base_durs = [float(s.get("duration", 5.0)) for s in shots]
   report = status if status is not None else {}
   if not project.get("tts_enabled", True) or not any((s.get("narration") or "").strip() for s in shots):
@@ -275,11 +280,14 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
   custom_presets = project.get("voice_presets") or {}
   base_seed = int(project.get("voice_seed") or 880000)
   aligned, used_gpu = [], False
+  native_slots = _native_dialogue_slots(project, shots) if native_h3_dialogue else set()
 
   needs = [
       _voice_request(shot, custom_design, base_seed, custom_presets)
       for shot in shots
-      if (shot.get("narration") or "").strip() and not _find_voice(tts_dir, shot["shot_id"])
+      if (shot.get("narration") or "").strip()
+      and shot["shot_id"] not in native_slots
+      and not _find_voice(tts_dir, shot["shot_id"])
   ]
   qwen3_results = {}
   if use_qwen3 and qwen3_wf and needs:
@@ -306,6 +314,19 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
     if audio_file and sid in qwen3_results and qwen3_results.get(sid):
       report[f"配音_{sid}"] = "success"
       print(f"  -> 第 {sid:03d} 镜本地配音已保存/命中 [{request['speaker'] or '旁白'}]")
+
+    if sid in native_slots:
+      report[f"配音_{sid}"] = "native"
+      if not audio_file:
+        estimate, desc = _estimate_speech_seconds(request["clean_text"])
+        need = max(orig_dur, round(estimate + 0.35, 2))
+        aligned.append(need)
+        print(
+            f"  -> 第 {sid:03d} 镜由 H3 原生生成对白与口型，按{desc}估算时长 {need:.2f}s；"
+            "跳过外部 TTS。"
+        )
+        continue
+      print(f"  -> 第 {sid:03d} 镜由 H3 原生生成对白与口型，已有 TTS 仅用于时长参考。")
 
     if not audio_file:
       try:
@@ -348,7 +369,8 @@ def _write_comic_subtitles(shots: list, durations: list, out_dir: Path):
     subtitles.append(text)
     if text:
       vp = _find_voice(tts_dir, shot["shot_id"])
-      sub_dur = min(dur, media_dur(vp) + 0.15) if vp else dur
+      estimate, _desc = _estimate_speech_seconds(text)
+      sub_dur = min(dur, media_dur(vp) + 0.15) if vp else min(dur, estimate + 0.15)
       srt_lines += [str(idx), f"{srt_time(t)} --> {srt_time(t + max(0.5, sub_dur))}", text, ""]
       idx += 1
     t += dur
@@ -356,18 +378,18 @@ def _write_comic_subtitles(shots: list, durations: list, out_dir: Path):
   (out_dir / "字幕.srt").write_text("\n".join(srt_lines), encoding="utf-8")
 
 
-def _r2v_slots(project: dict, shots: list, tts_dir: Path) -> set:
-  if not AUDIO_DRIVEN_ENABLED:
-    return set()
+def _native_dialogue_slots(project: dict, shots: list) -> set:
+  """On-screen dialogue stays on H3's native FL2VA audio track."""
   return {
       s["shot_id"] for s in shots
       if resolve_voice_mode(project, s)[0] == "r2v"
-      and _find_voice(tts_dir, s["shot_id"])
+      and (s.get("narration") or "").strip()
   }
 
 
 def _build_ambience_track(shots: list, frames_all: list, out_dir: Path, tmp: Path,
-                          muted: set = frozenset()):
+                          muted: set = frozenset(), native_dialogue: set = frozenset(),
+                          ambience_gain_db: float = -18.0):
   lines, with_audio, muted_count = [], 0, 0
   for i, s in enumerate(shots):
     slot = frames_all[i] / FPS
@@ -378,9 +400,10 @@ def _build_ambience_track(shots: list, frames_all: list, out_dir: Path, tmp: Pat
       muted_count += 1
     elif src.is_file():
       try:
+        gain = 0.0 if s["shot_id"] in native_dialogue else float(ambience_gain_db)
         run_ffmpeg([
             "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn",
-            "-af", f"apad=whole_dur={slot:.6f}", "-t", f"{slot:.6f}",
+            "-af", f"volume={gain:g}dB,apad=whole_dur={slot:.6f}", "-t", f"{slot:.6f}",
             "-ar", "48000", "-ac", "2", str(dst),
         ], check=True)
         ok = True
@@ -401,13 +424,14 @@ def _build_ambience_track(shots: list, frames_all: list, out_dir: Path, tmp: Pat
       "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
       "-i", str(tmp / "alist.txt"), "-c:a", "pcm_s16le", str(track),
   ], check=True)
-  print(f"  -> 已混入 {with_audio}/{len(shots)} 镜的 H3 原生环境音")
+  print(f"  -> 已混入 {with_audio}/{len(shots)} 镜的 H3 原生音轨")
   if muted_count:
-    print(f"  -> {muted_count} 个 r2v 镜的原生人声已静音（避免与 TTS 叠出幽灵声）")
+    print(f"  -> {muted_count} 个后期 TTS 镜头的 H3 原生音轨已静音，避免对白重复")
   return track
 
 
-def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
+def step4_compose(project: dict, shots: list, durations: list, out_dir: Path,
+                  backend: str = "pika_h3_ref2va"):
   bgms = sorted(out_dir.glob("bgm.*"))
   if not bgms or any(not (out_dir / f"shot_{s['shot_id']:03d}.mp4").exists() for s in shots):
     raise RuntimeError("缺少 BGM 或部分镜头视频，无法合成漫剧成片")
@@ -433,17 +457,30 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
     fade_label = "[aoutf]"
   with temporary_work_dir(out_dir / "_compose") as tmp:
     tmp_movie = tmp / "成片.mp4"
+    video_wf = H3_WF_PATH if backend == "pi_h3_fl2va" else H3_PIKA_WF_PATH
     target_size = delivery_size(
-        project, "comic", H3_WF_PATH, target_resolution(H3_WF_PATH) or (480, 864)
+        project, "comic", video_wf, target_resolution(video_wf) or (480, 864)
     )
     listfile = concat_video_segments(shots, frames_all, out_dir, tmp, target_size)
 
     tts_dir = out_dir / "tts"
+    native_dialogue = (
+        _native_dialogue_slots(project, shots)
+        if backend == "pi_h3_fl2va" else set()
+    )
+    tts_overlay = {
+        s["shot_id"] for s in shots
+        if project.get("tts_enabled", True)
+        and _find_voice(tts_dir, s["shot_id"])
+        and s["shot_id"] not in native_dialogue
+    }
     full_voice = None
-    if tts_dir.exists() and list(tts_dir.glob("voice_*.*")):
+    if tts_dir.exists() and tts_overlay:
       vlines = []
       for i, s in enumerate(shots):
-        slot, va, sw = frames_all[i] / FPS, _find_voice(tts_dir, s["shot_id"]), tmp / f"v{i:03d}.wav"
+        slot = frames_all[i] / FPS
+        va = _find_voice(tts_dir, s["shot_id"]) if s["shot_id"] in tts_overlay else None
+        sw = tmp / f"v{i:03d}.wav"
         if va:
           run_ffmpeg([
               "-y", "-hide_banner", "-loglevel", "error", "-i", str(va),
@@ -463,12 +500,19 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path):
       ], check=True)
 
     ambience = None
-    if project.get("h3_ambience", True):
+    ambience_muted = set(tts_overlay)
+    if not project.get("h3_ambience", True):
+      ambience_muted = {s["shot_id"] for s in shots} - native_dialogue
+    if project.get("h3_ambience", True) or native_dialogue:
       ambience = _build_ambience_track(
           shots, frames_all, out_dir, tmp,
-          muted=_r2v_slots(project, shots, out_dir / "tts"),
+          muted=ambience_muted,
+          native_dialogue=native_dialogue,
+          ambience_gain_db=float(project.get("h3_ambience_gain_db", -18)),
       )
-    amb_gain = float(project.get("h3_ambience_gain_db", -18))
+    # _build_ambience_track applies per-shot gains so native dialogue stays audible
+    # while ordinary H3 room tone remains quiet.
+    amb_gain = 0.0
 
     srt_path = out_dir / "字幕.srt"
     burn_sub = bool(project.get("burn_subtitles", True)) and srt_path.exists() and srt_path.stat().st_size > 10
@@ -528,16 +572,22 @@ def main():
     work_dir = resolve_target_dir(sys.argv, COMIC_ROOT, r"projects\comic\漫剧名\第1集\project.json")
     project_path = work_dir / "project.json"
     project = load_json_tolerant(project_path)
+    backend, video_mode = select_h3_backend(project, CFG)
+    video_wf_path = H3_PIKA_WF_PATH if video_mode == "pika_ref2va" else H3_WF_PATH
     validate_project(
         project, str(project_path),
         voice_durations=measure_voice_durations(work_dir / "output" / "tts"),
         voice_presets=effective_voice_presets(project),
+        video_mode=video_mode,
     )
     keyframes_dir, out_dir = work_dir / "keyframes", work_dir / "output"
     keyframes_dir.mkdir(exist_ok=True)
     out_dir.mkdir(exist_ok=True)
 
-    print(f">>> 启动【竖屏漫剧全自动生产线】 | 工程目录: {work_dir.relative_to(BASE_DIR)}")
+    print(
+        f">>> 启动【竖屏漫剧全自动生产线】 | 视频后端: {backend} | "
+        f"工程目录: {work_dir.relative_to(BASE_DIR)}"
+    )
 
     def ordered_shots(validated):
       return sorted(validated.get("shots", []), key=lambda s: s.get("shot_id", 0))
@@ -548,17 +598,24 @@ def main():
 
     def voices(validated, state):
       state["durations"] = step1b_generate_voices(
-          validated, ordered_shots(validated), out_dir, status=state.setdefault("status", {})
+          validated, ordered_shots(validated), out_dir,
+          status=state.setdefault("status", {}),
+          native_h3_dialogue=backend == "pi_h3_fl2va",
       )
 
     def frames(validated, state):
-      result = render_keyframes(T2I_WF_PATH, validated, ordered_shots(validated), keyframes_dir, mode="comic")
-      state.setdefault("status", {}).update({f"首帧_{sid}": v for sid, v in result.items()})
+      ordered = ordered_shots(validated)
+      first = render_keyframes(T2I_WF_PATH, validated, ordered, keyframes_dir, mode="comic")
+      state.setdefault("status", {}).update({f"首帧_{sid}": v for sid, v in first.items()})
+      if backend == "pi_h3_fl2va":
+        tail = render_tailframes(T2I_WF_PATH, validated, ordered, keyframes_dir, mode="comic")
+        state.setdefault("status", {}).update({f"尾帧_{sid}": v for sid, v in tail.items()})
 
     def videos(validated, state):
       result = render_h3_videos(
-          H3_WF_PATH, ordered_shots(validated), keyframes_dir, out_dir,
+          video_wf_path, ordered_shots(validated), keyframes_dir, out_dir,
           state["durations"], label="漫剧视频", project=validated,
+          video_mode=video_mode,
       )
       state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
 
@@ -567,12 +624,15 @@ def main():
 
     def compose(validated, state):
       if validated.get("compose", True):
-        step4_compose(validated, ordered_shots(validated), state["durations"], out_dir)
+        step4_compose(
+            validated, ordered_shots(validated), state["durations"], out_dir,
+            backend=backend,
+        )
 
     callbacks = {
         "生成器乐配乐": bgm,
         "多角色配音与时长对齐": voices,
-        "绘制首帧": frames,
+        "绘制关键帧": frames,
         "渲染 H3 视频": videos,
         "生成台词字幕": subtitles,
         "混音与成片合成": compose,
@@ -580,7 +640,7 @@ def main():
     run_pipeline(
         project,
         [(name, callbacks[name]) for name in COMIC_STAGES],
-        str(project_path), state=state,
+        str(project_path), state=state, video_mode=video_mode,
     )
     print_status_summary(state)
     if has_failures(state):

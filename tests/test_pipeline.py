@@ -12,6 +12,18 @@ from core.pipeline import (
 
 
 class RunPipelineTests(unittest.TestCase):
+    def test_failed_shot_stops_before_next_stage(self):
+        called = []
+
+        def failed_frame(project, state):
+            state["status"]["首帧_1"] = "failed"
+
+        with self.assertRaisesRegex(RuntimeError, "首帧_1"):
+            run_pipeline(self.project, [
+                ("frames", failed_frame),
+                ("video", lambda project, state: called.append("video")),
+            ])
+        self.assertEqual(called, [])
     def setUp(self):
         self.project = {
             "music": {"duration": 9.0, "lyrics": "[verse]\n一句歌词"},

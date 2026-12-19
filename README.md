@@ -1,6 +1,6 @@
 # AI 漫剧 / 音乐 MV 全自动生产线
 
-本地 ComfyUI（秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、首帧绘制、H3 视频渲染、字幕与成片合成。
+本地 ComfyUI（秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
 
 > 当前分支 `optimize/pipeline-reliability` 正在执行可靠性优化，进度见 `docs/OPTIMIZATION_PLAN.md`。
 
@@ -8,10 +8,10 @@
 
 | 流水线 | 入口 | 主要阶段 |
 |---|---|---|
-| 横屏音乐 MV | `run_mv.py` | 原生编曲一次直出 → ASR 智能掐头去尾 + 音画对轴 → 首帧 → H3 视频 → SRT/LRC/切点表 → 合成 `成片.mp4` |
-| 竖屏漫剧 | `run_comic.py` | 器乐 BGM → 本地 Qwen3-TTS（失败回退 Edge-TTS）多角色配音 → 首帧 → H3 视频 → 台词/字幕 → 混音 + 硬字幕烧录成片 |
+| 横屏音乐 MV | `run_mv.py` | 原生编曲一次直出 → ASR 智能掐头去尾 + 音画对轴 → 首帧 → Pika H3 Ref2VA（按镜裁切歌曲音频作口型参考）→ SRT/LRC/切点表 → 合成 `成片.mp4`；可选 pi-H3 |
+| 竖屏漫剧 | `run_comic.py` | 器乐 BGM → Qwen3-TTS / Edge-TTS 配音 → 参考帧 → Pika H3 Ref2VA（TTS 参考驱动画内口型）→ 台词/字幕 → 混音 + 硬字幕烧录成片；可选 pi-H3 FL2VA |
 
-两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*` 会自动跳过。首帧与视频按**内容指纹**续跑（提示词、时长、seed、首帧素材或工作流变化后会自动重做该镜而不是静默复用旧片），指纹记录在输出目录的 `.render_fingerprints.json`；删掉单镜素材后重跑只补该镜再重新合成。首帧、视频与本地 Qwen3-TTS 现在按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。二采精修范围由 `config.json` 的 `refine.apply_to` 控制：`all` 为全部镜头，`climax` 为仅高潮镜。
+两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*` 会自动跳过。关键帧、pi-H3 尾帧与视频按**内容指纹**续跑（提示词、时长、seed、参考图或工作流变化后会自动重做该镜），指纹记录在输出目录的 `.render_fingerprints.json`；删掉单镜素材后重跑只补该镜再重新合成。关键帧、尾帧、视频与本地 Qwen3-TTS 按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。二采精修范围由 `config.json` 的 `refine.apply_to` 控制：`all` 为全部镜头，`climax` 为仅高潮镜。Pika 后端只需关键帧，不生成 pi-H3 FL2VA 尾帧。
 
 ## 前置条件
 
@@ -59,9 +59,9 @@
 | `batch_size` / `max_batch_size` | 批量提交大小与硬上限（默认 2 / 8）；只减少提交与轮询开销，不并发执行 GPU 作业 |
 | `poll_history_limit` | 批量轮询时 `/history` 的历史条数上限；0 表示不限制 |
 | `task_timeout_sec` / `render_cache.force_shots` | 批量任务等待上限（默认 14400s）；`force_shots` 里的镜号跳过指纹缓存强制重渲（如 `[26, 28]`），其余镜头仍严格按指纹判断，避免全局旁路导致改了提示词却不重渲 |
-| `refine.enabled` / `apply_to` / `steps` / `denoise` | 二采精修开关、范围（`all` 全部 / `climax` 仅高潮）、步数与重绘强度；OOM 时先改 `climax` 或关闭、再调低 steps/denoise |
-| `h3_audio_driven.enabled` | 生成时音画联合（默认 `true`）：**画内角色真的开口的镜**自动走 MiniMax H3 r2v，把首帧作为 `<Picture 1>`、TTS 作为 `<Audio 1>`，H3 在生成时直接产出对口型视频（pi-H3 1.5 2 步，实测约 90 秒/镜，无需任何后处理嘴型脚本）；旁白 / 画外音 / 配角 / 背影 / 空镜一律走 i2v 首帧直出（台词由后期 TTS 轨叠加，不驱动口型）。判定依据是逐镜 `speaker` 是否等于项目级 `onscreen_speaker`，也可逐镜用 `lip_sync` 显式覆盖。设为 `false` 时全部回退 i2v（嘴型不同步）。口型在生成阶段完成，不再需要 LongCat / LatentSync 后处理 |
-| 模型侧：DopeRef LoRA | `models/loras/minimax_h3_DopeRef_lora_diff.safetensors`（3.95 GB）经 `LoraLoaderModelOnly@1.0` 接在 pi-H3 1.5 adapter 之前，给 FL2VA 主干加 `<Picture>` 参考锁定、减少跨镜换脸；与 1.5 非 DWD 工作流兼容。移除该节点即可回退到纯 1.5 |
+| `refine.enabled` / `apply_to` / `steps` / `denoise` | 含 `MiniMaxH3DirectorRefine` 节点的工作流的二采精修开关、范围（`all` 全部 / `climax` 仅高潮）、步数与重绘强度；默认 Pika Ref2VA 六步路径不使用 pi-H3 latent_upscale 精修 |
+| `h3_backend` | 同时控制 MV 与漫剧，默认 `pika_h3_ref2va`：关键帧作为角色/场景参考；漫剧画内对白使用 TTS 作 Ref2VA 口型参考，MV 逐镜裁切歌曲音频作参考。设为 `pi_h3_fl2va` 可回退；漫剧使用 pi-H3 FL2VA 首尾帧，MV 使用 pi-H3 I2V。pi-H3 漫剧对白由 H3 原生生成，声线不保证与 TTS 一致 |
+| 模型侧：DopeRef LoRA | `models/loras/minimax_h3_DopeRef_lora_diff.safetensors`（3.95 GB）只用于可选的 pi-H3 1.5 FL2VA 工作流，帮助参考锁定；Pika 使用独立的 Ref2VA INT8 + `pika_h3_flex_ref2va_v1_bf16.safetensors` 配置，不加载 DopeRef |
 | `studio_dir` | 预留字段，当前脚本未使用；路径由脚本所在目录推导 |
 
 批量配置的上限由 `MAX_BATCH_SIZE` 硬编码为 8，`batch_size` 超过上限时自动收敛到 8。批量提交只减少请求开销，不并发执行 GPU 作业；ComfyUI 仍按自身队列串行渲染。
@@ -86,3 +86,7 @@ python -m unittest discover -s tests
 - `docs/AI_漫剧与MV_秋叶整合包终极操作手册.md`：面向创作者的图文操作手册
 - `docs/OPTIMIZATION_PLAN.md`：可靠性优化计划与进度，含「自动化边界与人工职责」
 - `CHANGELOG.md`：本分支全部变更记录
+
+## 流程与工作流核对
+
+详见 [流程与工作流对照](docs/流程与工作流对照.md)。逐镜失败会在当前批次结束后阻止后续阶段，修复失败镜头后可续跑。
