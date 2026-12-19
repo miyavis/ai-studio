@@ -34,6 +34,8 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 # 二、标准执行工作流（严格按阶段推进）
 
+MV 制作时遵循 [MV 制作复盘与质检](MV制作复盘与质检.md)。默认先检查全部首帧，再逐镜检查视频，使用 `review_mv.py` 记录当前文件版本的批准状态。对轴后核听重复歌词与尾奏，长镜头检查生成时长是否覆盖剪辑时长。成片合成后检查音画并准备横竖封面。
+
 ## 阶段一：意图识别与缺省信息引导（对话交互）
 
 当用户表达想做「漫剧 / 动画 / 小说视频」或「MV / 歌曲视频」时，判断当前缺失哪些核心要素，用简洁友好的话术**一次性**确认（用户首句已给全就直接进阶段二）：
@@ -117,28 +119,34 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - **不写任何否定词**：无人空镜写 `nobody` / `the stage stands empty`，**不要写 `no people` / `no letters` / `no text`**；服装遮盖写 `fully opaque fabric over solid lining`，**不要写 `no sheer fabric` / `no bare skin`**。
 - **`style_suffix` 与 `negative_prompt` 不得互相否定**（同一词两边都出现 = 报错）。
 
-#### 0.2 `h3_motion_prompt`（MiniMax H3 / pi-H3 1.5）——一镜到底的连续散文
+#### 0.2 `h3_motion_prompt`（Pika H3 Flex Ref2VA，或可选 pi-H3 FL2VA）——一镜到底的连续散文
 
-官方口径（base-en.txt §4.1/§4.2）：**时间戳只用来标"切镜点"，单条素材内绝不写时间戳**——
+官方口径（MiniMax H3 Video Prompt Writing Guide）：**时间戳只用来标真实切镜点，单条素材内不写时间戳**——
 `[Shot 2] At 00:03.500, the camera cuts to …` 表示画面真的切到另一个镜头。我们每镜是一条连续素材，所以：
 
 ```
-⟨首帧承接：主体此刻的状态⟩, ⟨画面内主动作：具体动词 + 身体部位 + 幅度⟩,
-⟨摄影机运动：官方运镜词 + 幅度 + 速度⟩; then ⟨第二段动作⟩, the camera ⟨换方向的运镜⟩.
+⟨参考图中的起始状态⟩ → ⟨一个连贯、可见的主动作及其物理过程⟩
+→ ⟨动作结果；FL2VA 再逐步收束到尾帧状态⟩。
+⟨只有在能改善跟随或构图时才写一条摄影机路径；否则省略。⟩
 ```
 
 例：
 ```
-The lantern sways and the wet street throws long reflections; the camera trucks left at slow speed past the shuttered storefronts. Then the shutters rattle, her head turns toward the sound, and the camera pushes in with small amplitude at fast speed on her face.
+She braces the lantern against a gust; its flame bends sharply, then her grip steadies as the wind passes. A Static Shot keeps her hands and the flame readable.
 ```
 
-- **不要写 `[Shot 1]` 标签**：脚本会自己补 `[Shot 1]`、首行引用句 `<Picture 1> is the first frame of [Shot 1]` 与两个声音字段。
+- **不要写 `[Shot 1]` 标签**：脚本会按后端生成结构。默认 Pika 将 `<Picture 1>` 作为角色/场景参考而非固定首帧；切换 pi-H3 FL2VA 时则标记首帧与尾帧。
 - **禁止** `[0s-2s]` / `[2s-5s]` 区间写法，也禁止 `From 00:00.000 to 00:02.000` 或 `At 00:02.000`——一镜到底两段之间用 `then` / `as` / 顺承句连接，**不要靠时间戳控制节拍**。
 - **禁止任何否定词**：H3 在 `cfg=1.0` 下没有负面分支，脚本已禁止向 H3 注入 `negative_prompt`；你在 `h3_motion_prompt`、`character_anchor`、`h3_soundscape` 中也**绝不能写 `no text`、`no dialogue`、`no bare skin`、`Strictly avoid`** 等否定词，否则会把禁词当正向概念喂给模型。
+- **动作按物理过程写**：明确谁在什么位置、用什么动作改变了什么，写出观众能看见的结果。一个主动作可以包含必要的连续步骤和直接反应；删掉与因果无关的动作、物件变化和环境特效。眨眼、呼吸、衣发运动只在情境确实需要时写，不要每镜自动补一套微动作。
+- **运镜可选**：官方允许 `Static Shot`。动作和构图已清楚时可以不写运镜；确有跟随、揭示或强调目的时再选一条路径，并只在有帮助时写幅度和速度。不要按情绪/题材套固定运镜，不要把推、摇、环绕等不同路径堆在同一镜。静机位需要明确说明时使用 `Static Shot`。
+- **FL2VA 额外要求**：首帧状态 → 可观察的中间变化 → 差异逐步缩小 → 尾帧落点；默认一镜到底，最后必须到达尾帧。两张图必须是同一角色与同一套服装、场景和光线，除非剧情明确要求变化；动作只改动剧情需要变化的姿势、物件状态或构图。
+- 校验只对明显的多动作/多运镜堆叠给非阻断警告；缺少运镜词本身不算错误，也不需要为了过校验硬加摄影机运动。
 - **禁止省略号**（`……` / `...`）：官方反馈省略号常伤清晰度。
 - **`duration` 必须在 4.0～15.0 秒**：H3 官方输出下限 4 秒，低于 4 秒直接报错。
-- **提示词厚度要求（拼装后正文）**：pi-H3 1.5 对提示词厚度敏感，拼装后正文 i2v 镜建议 ≥150 英文词，r2v 镜（`detailed_description`）建议 **350～500 英文词**。
-- 台词由脚本按官方对白格式写入：`<Subject 1> (S1) says: <d>[Chinese]原文</d>`，画外音用 `says in an off-screen voiceover` 并紧跟"嘴唇保持闭合"的正面描述；**这些不用你在 `h3_motion_prompt` 里手写**。
+- **默认 Pika Ref2VA**：镜头图作为场景与构图参考；仅当配置 `pika_use_identity_reference: true` 且角色可见时，再把定妆图作为额外身份参考。双参考尚未验证能稳定锁脸。画内对白镜将同一段 Qwen3-TTS / Edge-TTS 音频作为 `<Audio 1>` 口型参考，并在成片中混入该 TTS。提示词必须按 MiniMax H3 Ref2VA 规范使用六段结构：`subject_definitions`、`summary`、`retention_analysis`、`detailed_description`、`overall_soundscape`、`non_diegetic_music`；参考标签按输入顺序连续编号，`detailed_description` 的画风说明放在 `[Shot 1]` 前。完整 `detailed_description` 通常以 350–500 个英文词为目标；这是组装后的整段长度，不是 `h3_motion_prompt` 字段长度。台词优先逐字保留。
+- **可选 pi-H3 FL2VA**：首尾帧分别约束开始与结束状态，`h3_motion_prompt` 描述两帧之间连续发生的动作和运镜；画内对白由 H3 原生生成音轨与嘴型，因此音色不保证与外部 TTS 一致。
+- 旁白、画外音和 `lip_sync: false` 的台词交给 TTS 后期配音；MV 逐镜用歌曲对应区间作为音频参考，**不用在 `h3_motion_prompt` 里手写台词格式**。`config.json` 的 `h3_backend` 同时控制 MV 与漫剧，默认是 `pika_h3_ref2va`，可改为 `pi_h3_fl2va`。
 
 #### 0.3 `emotion` 与台词字数（Qwen3-TTS 本地配音）
 
@@ -159,7 +167,7 @@ The lantern sways and the wet street throws long reflections; the camera trucks 
 - `title`：`<漫剧名称> · <当前集数>`
 - `compose`：默认一律填 **`true`**（自动合成完整 `成片.mp4`）。
 - `delivery_size`（可选）：`[宽, 高]`，默认取 `config.json` 的 `delivery_size.comic`（768×1376）。**开精修后必须让合成目标等于精修后的物理尺寸**，否则素材会被缩回 H3 基础分辨率。
-- `tts_enabled`：`true`（开启多角色自动配音与音画对轴，优先本地 `Qwen3CustomVoice` / `Qwen3VoiceDesign`，缺工作流时自动退回云端 `Edge-TTS`）。
+- `tts_enabled`：`true`（旁白、画外音与关闭口型同步的台词会使用 Qwen3-TTS / Edge-TTS 后期配音；画内同步对白使用 H3 原生生成音轨并按台词长度估算镜长。已有的画内对白 TTS 缓存只作时长参考，不叠入成片）。
 - `tts_engine`：`"qwen3"`（默认优先本地 Qwen3-TTS；如需强制用云端高速 Edge-TTS 可填 `"edge"`）。
 - `burn_subtitles`：`true`（开启竖屏底部防遮挡硬字幕自动烧录）。
 - `character_anchor`：英文，锁定主角外貌 + 服装（**严禁包含 `no ...`、`without ...` 等否定词，严禁包含数字年龄**）。
@@ -177,14 +185,14 @@ The lantern sways and the wet street throws long reflections; the camera trucks 
 - `shots`（根据剧情长度动态安排约 20～36 个镜头，**每镜 `duration` 固定 4.0～15.0 秒**）：
   - `duration`：**H3 官方输出时长 4.0～15.0 秒，低于 4.0 秒直接报错**。
   - `keyframe_t2i_prompt`：静态首帧英文提示词，**按 0.1 的八段骨架写成连续散文**；**凡是无人空镜或仅出现配角的镜头，必须加上 `"no_anchor": true`**。
-  - `h3_motion_prompt`：**只写动作与运镜，按 0.2 写成一条连续散文**（不写 `[Shot N]` 标签、不写任何时间戳或区间，两段动作用 `then` 顺承）。每一镜都必须同时写清 **①画面内主动作**与 **②摄影机运动**（用官方运镜词），且两段之间运动方向必须变化。
-  - **禁止锁机位模板句**：`stays locked off`、`no zoom and no push-in`、`camera move stays slow and minimal`、`no camera movement` 等直接报错。
+  - `keyframe_end_t2i_prompt`（可选，仅 pi-H3 FL2VA 使用）：该镜尾帧英文提示词，描述动作完成时的姿势、物件状态和最终构图。未填写时脚本从 `h3_motion_prompt` 最后一个动作段自动生成，并以该镜首帧作图像参考；Pika Ref2VA 使用镜头图作参考，不生成尾帧。
+  - `h3_motion_prompt`：**只写动作与运镜，按 0.2 写成一条连续散文**（不写 `[Shot N]` 标签、不写任何时间戳或区间）。写清起始状态、一个连贯主动作、物理过程和可见结果；需要时增加一个直接相关的反应。摄影机运动可省略；只有明确的跟随、揭示或强调目的时才写。呼吸、视线、重心、衣发等微动作只在本镜确实需要时补充，不要当成每镜固定模板。
+- **静机位写法**：需要锁定构图时使用官方词 `Static Shot`。旧式模板句可能触发提示；没有摄影机运动时可直接省略运镜，不必为了通过校验虚构推拉摇移。
   - `is_climax`：普通镜 `false`，全集最燃的 6 镜以内填 `true`。
   - `speaker`：该镜说话角色标签，严格从 `["旁白", "男主", "女主", "反派", "萝莉", "老者"]` 中选用（或在顶层写 `"voice_presets"` 覆盖映射）。
   - `lip_sync`（可选布尔）：**只有画内主角真的开口、且嘴在画面里看得见时才填 `true`**（正脸/侧脸开口镜）。旁白、画外音、背影、只出手部的镜一律 `false`。
-  - **r2v 镜的提示词要更厚**：走 r2v 的镜（`lip_sync: true`）拼装后 `detailed_description` 官方建议 **350～500 英文词**，因此这类镜的 `h3_motion_prompt` 必须写满主体动作、表情微动、构图层次与环境光影，确保拼装后 ≥350 词。
   - `emotion`（可选）：中文情绪语气微调指令（**不写语速**）。
-  - `emotion_en`（可选）：同一情绪的**英文**描述（如 `"calmly, with a hint of hatred"`），**所有 `lip_sync: true` 的 r2v 镜必须填写 `emotion_en`**，防止中文直接混入 H3 英文正文。
+  - `emotion_en`（可选）：同一情绪的**英文**描述（如 `"calmly, with a hint of hatred"`），会用于 H3 对白镜的英文语气提示。
   - `narration`：该镜纯净中文台词/旁白（字数按镜长反推，不要带角色名前缀，**不要写省略号 `……` / `...`**）。
 
 ### 2. MV `project.json` 规范（防呆铁律）
@@ -204,32 +212,32 @@ The lantern sways and the wet street throws long reflections; the camera trucks 
 - `shots`（**严禁输出空数组 `[]`，所有 `duration` 之和必须严格等于 `music.duration`**）：
   - **一对一音画对轴铁律**：除前奏、间奏、尾奏纯音乐空镜（`narration: ""`）外，**所有 `narration` 非空的镜头数量必须与 `music.lyrics` 中的实际歌词行数严格一一对应（一句歌词对应一个镜头）**。
   - **配角与空镜防串脸铁律**：凡是**无人空镜**或**仅出现配角/路人（非主角本人）**的镜头，必须加上 **`"no_anchor": true`**。
-  - **单镜时长铁律**：所有镜头（含副歌快切）**`duration` 必须在 4.0～15.0 秒之间**；副歌快感靠画面大幅度运镜与强光效在 4 秒内做出两拍感，不可把镜长压到 4 秒以下。
+  - **单镜时长**：H3 单次生成按当前模型与校验范围保持 **4.0～15.0 秒**。副歌的节奏感通过歌词乐句、镜头内容变化和剪辑切点建立，不用持续快速运镜或强光效代替节奏设计。
   - `keyframe_t2i_prompt`：按 0.1 的八段散文骨架写。
-  - `h3_motion_prompt`：按 0.2 写成一条连续散文（不写区间时间戳、不写 `[Shot N]`，前后两段用 `then` 顺承）；演唱镜加 `singing passionately, mouth moving to the rhythm`。
+  - `h3_motion_prompt`：按 0.2 写成一条连续散文（不写区间时间戳、不写 `[Shot N]`），以一个主要表演或环境动作完成本镜；运镜可省略，只有画面目的明确时才选择。演唱镜结合具体歌词节奏写表情、视线和身体重心变化，不只写 `singing passionately, mouth moving to the rhythm`。
   - `narration`：填该镜对应的**中文歌词原句**（纯前奏/间奏/尾奏填 `""`）。
 
 ### 3. 运镜与动作设计铁律（漫剧 / MV 通用）
 
-**H3 官方运镜词表（只能用这些）**：`Push In / Pull Out`（推/拉）、`Pan Left / Pan Right`（摇）、`Truck Left / Truck Right`（横移）、`Tilt Up / Tilt Down`（俯仰）、`Pedestal Up / Pedestal Down`（升降）、`Arc Shot`（环绕）、`Tracking Shot`（跟拍）、`Zoom In / Zoom Out`（变焦）、`Static Shot`（固定机位）、`Shake Slightly / Shake Strongly`（抖动）、`POV`（主观视角）、`Roll Clockwise / Counterclockwise`（滚转）。幅度写 `with small amplitude` / `with large amplitude`，速度写 `at slow speed` / `at fast speed`。
+**H3 官方运镜表达（优先使用）**：`Push In / Pull Out`（推/拉）、`Pan Left / Pan Right`（摇）、`Truck Left / Truck Right`（横移）、`Tilt Up / Tilt Down`（俯仰）、`Pedestal Up / Pedestal Down`（升降）、`Arc Shot`（环绕）、`Tracking Shot`（跟拍）、`Zoom In / Zoom Out`（变焦）、`Static Shot`（固定机位）、`Shake Slightly / Shake Strongly`（抖动）、`POV`（主观视角）、`Roll Clockwise / Counterclockwise`（滚转）。幅度和速度只在确实重要时写：`with small/large amplitude`、`at slow/fast speed`；普通幅度和速度可省略。
 
-| 情绪 / 场景 | 推荐运镜（官方词） | 画面内主动作示例 |
+按构图目标选运镜，不按情绪或题材套模板：
+
+| 画面目的 | 可选官方运镜 | 例子 |
 |---|---|---|
-| 危机、对峙、打脸 | `push in at fast speed + hard stop`、`tracking shot with shake slightly` | 猛地抬头、握拳、后退半步、衣摆甩动 |
-| 悬疑、发现、反转 | `arc shot at slow speed around the subject`、`focus shift from foreground to face` | 眼神游移、手指颤动、瞳孔收缩 |
-| 爆发、高潮、副歌 | `pan right at fast speed`、`truck right at fast speed`、`pedestal up + pull out` | 挥臂、跃起、转身、发丝与衣摆大幅扬起 |
-| 悲伤、离别、尾奏 | `pull out at slow speed`、`push in at fast speed` | 垂眼、松手、背影远去、指尖滑落 |
-| 日常对话、主歌 | `push in with small amplitude`、`tracking shot`、`shake slightly` | 点头、挑眉、转身看向对方、头发被风吹起 |
-| 空镜、前奏 | `pedestal down from sky to stage`、`truck right at slow speed` | 尘埃/雨滴/光柱流动、窗帘轻摆 |
+| 保持表情、手势或动作细节清楚 | `Static Shot` | 人物抬眼、落泪、手指松开物件 |
+| 跟着移动主体 | `Tracking Shot` | 人物穿过房间，镜头平稳跟随 |
+| 展示主体周围空间 | `Pull Out`、`Truck` 或 `Pan` | 从角色移向门口、街道或另一件关键物体 |
+| 强调一个重要细节 | `Push In` | 镜头靠近角色手中的信物或面部表情 |
 
-- **两段结构**：前半建立空间与主体，后半必须改变景别或运动方向（用 `then` 顺承，不用时间戳）。
+- **动作结构**：从主体当前状态写到一个可见动作结果；只在动作因果需要时用 `then` 连接后续步骤，不强制加第二段动作或改变运镜方向。
 - **景别节奏**：连续 3 个以上同景别视为不合格；每 3～5 镜至少插入 1 个特写或大远景。
-- **嘴型方案**：**只有画内主角真的开口且嘴部可见的镜**（`lip_sync: true`）走 H3 r2v 音画联合（首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`）；旁白、画外音、背影、只出手部的镜一律走 i2v（台词由后期 TTS 轨叠加）。
+- **嘴型方案**：默认 Pika Ref2VA 使用关键帧与画内对白 TTS 音频参考生成口型，并在成片中复用同一段 TTS；MV 有歌词的镜头使用对应歌曲区间作为音频参考，包括画外演唱镜头。旁白、画外音、背影及 `lip_sync: false` 的漫剧镜头只在后期混入 TTS。设置 `h3_backend: "pi_h3_fl2va"` 时，漫剧改用首尾帧 FL2VA 和 H3 原生对白，MV 改用 pi-H3 普通图生视频。
 
 > **GPU 前提示词拦截（`core/prompt_lint.py`）**：
-> - `validate_project()` 写盘校验时自动执行全量拦截（包含拼装后的 `style_suffix`、`character_anchor`、`h3_soundscape` 与 `build_r2va_prompt` 正文厚度校验）。
-> - 新建工程或完成历史工程整改后，务必确保 `config.json` 的 `lint.prompt_lint` 设为 **`"error"`**（违规即阻断，零 GPU 浪费）；仅在临时兼容未整改老工程时才设为 `"warn"`。
-> - 手动复检命令：`python -m core.prompt_lint <STUDIO_DIR>\projects\comic\<剧名>\<集数>\project.json --workflows t2i=workflows/t2i_comic_api.json,h3=workflows/h3_api.json,tts=workflows/tts_qwen3_api.json,acestep=workflows/acestep_api.json --mode error --out lint.txt`
+> - `validate_project()` 写盘校验时自动执行全量拦截（包含拼装后的 `style_suffix`、`character_anchor`、`h3_soundscape`；默认 Pika Ref2VA 校验六段结构与音频参考提示词，pi-H3 FL2VA 则检查首帧、尾帧和过渡动作）。动作节拍/运镜堆叠过多会给出非阻断警告。
+> - 新建工程或完成历史工程整改后，务必确保 `config.json` 的 `lint.prompt_lint` 设为 **`"error"`**（违规即阻断，零 GPU 浪费）；缺省也按 `"error"` 处理。制作前修正违规工程。
+> - 手动复检命令（默认 Pika）：`python -m core.prompt_lint <STUDIO_DIR>\projects\comic\<剧名>\<集数>\project.json --video-mode pika_ref2va --workflows t2i=workflows/t2i_comic_api.json,h3=workflows/h3_pika_ref2va_api.json,tts=workflows/tts_qwen3_api.json,acestep=workflows/acestep_api.json --mode error --out lint.txt`；使用 pi-H3 时把 `video-mode` 和 H3 工作流分别改成 `fl2va` / `h3_api.json`。
 
 ---
 
@@ -253,14 +261,15 @@ The lantern sways and the wet street throws long reflections; the camera trucks 
    - 借助 `mediakit-cli` 识别真实首句起唱与末句结束时间，自动裁切过长前奏/尾奏并做平滑淡入淡出（输出 `song_clean.flac`）。
 2. **漫剧双引擎多角色配音 + 硬字幕直出（已内置 `run_comic.py`）**：
    - 优先调用本地 `Qwen3CustomVoice`（按 `QWEN3_VOICE_PRESETS` 锁定中文原生声线与固定角色种子），缺工作流时退回云端 `Edge-TTS`，配音完毕自动释放显存。
-   - 自动根据真实配音时长延展对应镜头画面，并将人声（`+2dB`）、BGM（`-20dB`）、H3 原生环境音（`-18dB`，r2v 镜自动静音防重影声）与竖屏底部硬字幕合成为 `output\成片.mp4`。
-3. **H3 2 步加速与二采联动**：
-   - 遵循工作流 `pi-Flow Scheduler` 的 2 步设置，并根据 `config.json` 的 `refine` 配置执行 `latent_upscale` 精修。
-   - 帧数按官方 17k+5 网格请求（r2v 镜向上吸附确保视频帧数 ≥ 配音帧数，多余帧由合成端截断；i2v 镜向上取整并在合成时截断尾部）。
-4. **口型在生成阶段完成**：
-   - 仅 `lip_sync: true` 且画内主角可见的镜头切到 **r2v 音画联合**；提示词由 `core/h3_prompt.build_r2va_prompt()` 按官方 Ref2VA 格式拼装（已彻底隔离 `negative_prompt`，杜绝 `cfg=1` 下的反向概念污染）。
+   - 默认 Pika 将画内对白 TTS 同时送作 Ref2VA 音频参考，并在成片中混入同一段 TTS；MV 按镜裁切歌曲片段作音频参考，成片仍使用完整歌曲。TTS 镜头静音 H3 生成音轨以避免重复。使用 pi-H3 FL2VA 时则保留 H3 原生对白音轨，跳过该镜 TTS 混音。最终混合 TTS（`+2dB`）、BGM（`-20dB`）和普通 H3 环境音（默认 `-18dB`），再烧录竖屏底部硬字幕。
+3. **H3 后端与采样配置**：
+   - 默认 MV 与漫剧使用 Pika H3 Flex Ref2VA：INT8 底模、Pika Ref2VA LoRA、LCM / 6 步 / CFG 1.0；切换 pi-H3 时使用 pi-Flow Scheduler 的 2 步工作流，漫剧启用 FL2VA 首尾帧，MV 使用 I2V。
+   - 帧数按官方 17k+5 网格请求，超出目标的尾帧由合成端定格补齐。
+4. **Pika Ref2VA 默认音频参考 / pi-H3 回退**：
+   - 默认每镜生成并缓存一张参考帧；漫剧画内对白 TTS 作为 Ref2VA 音频参考并复用于最终混音，MV 按镜裁切歌曲音频作为参考，最终成片仍使用完整歌曲。Pika 模式无需生成尾帧。
+   - 将 `config.json` 的 `h3_backend` 设为 `pi_h3_fl2va` 时，漫剧生成首尾帧并由 FL2VA 约束起止画面；MV 使用 pi-H3 普通图生视频。漫剧画内对白由 H3 原生生成，音色与 Qwen3-TTS 不保证一致。
 5. **素材保留硬规矩**：
-   - **永不清理**：`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*.*`、`song*.flac`、`字幕.srt`、`MV同步歌词.lrc`、`分镜切点表.txt`、`project.json`。
+   - **永不清理**：`keyframes\*.png`（含 `*_end.png` 尾帧）、`output\shot_*.mp4`、`output\tts\voice_*.*`、`song*.flac`、`字幕.srt`、`MV同步歌词.lrc`、`分镜切点表.txt`、`project.json`。
    - **重做不覆盖**：重出成片时旧版自动归档为 `成片_旧版_HHMMSS.mp4`。
 6. **剪映增强限制提醒**：
    - 剪映的「补分辨率」「AI 补帧」属于 AI Ultra 积分权益，仅会员无积分时不可用——**不要向用户承诺能开这两个功能**。
@@ -270,7 +279,7 @@ The lantern sways and the wet street throws long reflections; the camera trucks 
 # 六、异常处理
 
 1. **连不上 `127.0.0.1:8188`（Connection refused）**：请用户先启动秋叶 ComfyUI（网页端能打开），确认后重跑启动器；脚本支持断点续跑。
-2. **单镜画面或配音不理想**：删 `keyframes\00X.png` + `output\shot_00X.mp4`（重配音则删 `output\tts\voice_00X.*`，改了台词或情绪同步改 `project.json`），重跑——只补该镜并重新合成。
+2. **单镜画面或配音不理想**：删 `keyframes\00X.png`、`keyframes\00X_end.png` 和 `output\shot_00X.mp4`（重配音则删 `output\tts\voice_00X.*`，改了台词或情绪同步改 `project.json`），重跑——只补该镜并重新合成。
 3. **二采 OOM**：先把 `config.json` 的 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、`refine.steps` 降到 4、`denoise` 降到 0.4。
 4. **缺模型**：读 workflow 里的权重名，在 `<整合包>\ComfyUI\models\` 下逐项核对，把缺失清单给用户。
 5. **虚拟桌面不可用（Windows 空密码账户，错误码 1327）**：改用主桌面接管模式继续，并提示用户给账户设非空密码后重启客户端。

@@ -8,7 +8,8 @@ import sys
 import time
 from pathlib import Path
 
-from core.comfy_client import BASE_DIR, FPS, load_json_tolerant, resolve_target_dir
+from core.comfy_client import BASE_DIR, CFG, FPS, load_json_tolerant, resolve_target_dir
+from core.h3_backend import select_h3_backend
 from core.pipeline import has_failures, print_status_summary, run_pipeline, stage_banner, temporary_work_dir
 from core.project import validate_project
 from core.media_utils import (
@@ -27,6 +28,7 @@ from core.workflow_runner import render_h3_videos, render_keyframes, run_acestep
 ACESTEP_WF_PATH = BASE_DIR / "workflows" / "acestep_api.json"
 T2I_WF_PATH = BASE_DIR / "workflows" / "t2i_mv_api.json"
 H3_WF_PATH = BASE_DIR / "workflows" / "h3_api_mv.json"
+H3_PIKA_WF_PATH = BASE_DIR / "workflows" / "h3_pika_ref2va_mv_api.json"
 MV_ROOT = BASE_DIR / "projects" / "mv"
 
 # 唯一的阶段声明表：编号打印与实际执行顺序都从这里派生。
@@ -411,7 +413,8 @@ def _write_subtitles(project: dict, shots: list, durations: list, out_dir: Path)
   (out_dir / "分镜切点表.txt").write_text("\n".join(rows), encoding="utf-8")
 
 
-def step4_compose(project: dict, shots: list, out_dir: Path, durations: list, audio: Path):
+def step4_compose(project: dict, shots: list, out_dir: Path, durations: list,
+                  audio: Path, workflow_path: Path = H3_WF_PATH):
   if not audio or not Path(audio).exists():
     raise RuntimeError("缺少可用音轨，无法合成 MV 成片")
   if any(not (out_dir / f"shot_{s['shot_id']:03d}.mp4").exists() for s in shots):
@@ -426,7 +429,7 @@ def step4_compose(project: dict, shots: list, out_dir: Path, durations: list, au
 
   with temporary_work_dir(out_dir / "_compose") as tmp:
     target_size = delivery_size(
-        project, "mv", H3_WF_PATH, target_resolution(H3_WF_PATH) or (864, 480)
+        project, "mv", workflow_path, target_resolution(workflow_path) or (864, 480)
     )
     listfile = concat_video_segments(shots, frames_all, out_dir, tmp, target_size)
     tmp_movie = tmp / "成片.mp4"
@@ -450,12 +453,18 @@ def main():
     work_dir = resolve_target_dir(sys.argv, MV_ROOT, r"projects\mv\歌曲名\project.json")
     project_path = work_dir / "project.json"
     project = load_json_tolerant(project_path)
-    validate_project(project, str(project_path))
+    backend, selected_mode = select_h3_backend(project, CFG)
+    video_mode = "pika_ref2va" if selected_mode == "pika_ref2va" else "i2va"
+    video_wf_path = H3_PIKA_WF_PATH if video_mode == "pika_ref2va" else H3_WF_PATH
+    validate_project(project, str(project_path), video_mode=video_mode)
     keyframes_dir, out_dir = work_dir / "keyframes", work_dir / "output"
     keyframes_dir.mkdir(exist_ok=True)
     out_dir.mkdir(exist_ok=True)
 
-    print(f">>> 启动【横屏音乐 MV 生产线】 | 工程目录: {work_dir.relative_to(BASE_DIR)}")
+    print(
+        f">>> 启动【横屏音乐 MV 生产线】 | 视频后端: {backend} | "
+        f"工程目录: {work_dir.relative_to(BASE_DIR)}"
+    )
 
     def ordered_shots(validated):
       return sorted(validated.get("shots", []), key=lambda s: s.get("shot_id", 0))
@@ -469,23 +478,52 @@ def main():
 
     def prepare(validated, state):
       state["audio"], state["durations"] = step1b_prepare(validated, out_dir)
+      if len(state["durations"]) != len(ordered_shots(validated)) or any(
+          d <= 0 for d in state["durations"]):
+        raise ValueError("音画对轴时长无效，请检查歌词与镜头数量")
+      (out_dir / "镜头时长.json").write_text(
+          json.dumps(state["durations"], ensure_ascii=False, indent=2), encoding="utf-8")
 
     def frames(validated, state):
       result = render_keyframes(T2I_WF_PATH, validated, ordered_shots(validated), keyframes_dir, mode="mv")
       state.setdefault("status", {}).update({f"首帧_{sid}": v for sid, v in result.items()})
 
     def videos(validated, state):
+      if validated.get("review", {}).get("enabled", True):
+        from core.mv_review import check_review
+        shots = ordered_shots(validated)
+        check_review(shots, keyframes_dir, out_dir / "review", "images")
+        offset = 0.0
+        for shot, duration in zip(shots, state["durations"]):
+          result = render_h3_videos(
+              video_wf_path, [shot], keyframes_dir, out_dir, [duration],
+              label="MV 视频", project=validated, audio_driven=False,
+              video_mode=video_mode, reference_audio_path=(
+                  state["audio"] if video_mode == "pika_ref2va" else None),
+              reference_audio_offset=offset,
+          )
+          if result.get(shot["shot_id"]) not in ("success", "skipped"):
+            raise RuntimeError(f"第 {shot['shot_id']} 镜渲染失败")
+          check_review([shot], out_dir, out_dir / "review", "videos")
+          offset += float(duration)
+        state.setdefault("status", {}).update({f"视频_{s['shot_id']}": "success" for s in shots})
+        return
       result = render_h3_videos(
-          H3_WF_PATH, ordered_shots(validated), keyframes_dir, out_dir,
+          video_wf_path, ordered_shots(validated), keyframes_dir, out_dir,
           state["durations"], label="MV 视频", project=validated,
           audio_driven=False,
+          video_mode=video_mode,
+          reference_audio_path=(state["audio"] if video_mode == "pika_ref2va" else None),
       )
       state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
 
     def finish(validated, state):
       shots = ordered_shots(validated)
       if validated.get("compose", True):
-        step4_compose(validated, shots, out_dir, state["durations"], state["audio"])
+        step4_compose(
+            validated, shots, out_dir, state["durations"], state["audio"],
+            workflow_path=video_wf_path,
+        )
       else:
         _write_subtitles(validated, shots, state["durations"], out_dir)
 
@@ -500,7 +538,7 @@ def main():
     run_pipeline(
         project,
         [(name, callbacks[name]) for name in MV_STAGES],
-        str(project_path), state=state,
+        str(project_path), state=state, video_mode=video_mode,
     )
     print_status_summary(state)
     if has_failures(state):

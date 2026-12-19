@@ -2,6 +2,7 @@ import json
 import random
 import re
 import shutil
+import tempfile
 import urllib.request
 from pathlib import Path
 from .comfy_client import (
@@ -25,9 +26,11 @@ from .comfy_client import (
 from .h3_grid import (
     H3_MAX_FRAMES, h3_frames_for_duration, h3_frames_for_duration_nearest,
 )
+from .media_utils import run_ffmpeg
 from .h3_prompt import (
-    DEFAULT_MUSIC, DEFAULT_SOUNDSCAPE, build_i2va_prompt, build_r2va_prompt,
-    first_frame_clause, max_time_marker, resolve_voice_mode,
+    DEFAULT_MUSIC, DEFAULT_SOUNDSCAPE, build_fl2va_prompt, build_i2va_prompt,
+    build_pika_ref2va_prompt, build_r2va_prompt, first_frame_clause,
+    has_song_vocals, resolve_voice_mode, tailframe_prompt,
 )
 from .render_cache import (
     file_signature,
@@ -89,6 +92,8 @@ def apply_acestep_params(
     set_params(node, "duration", float(duration))
     if instrumental:
       set_params(node, "language", "unknown")
+    elif not str(node.get("inputs", {}).get("language") or "").strip():
+      set_params(node, "language", "zh" if re.search(r"[\u4e00-\u9fff]", text) else "unknown")
     if bpm:
       set_params(node, "bpm", int(bpm))
     if keyscale:
@@ -209,11 +214,18 @@ def _build_single_keyframe_task(
     proj_neg: str,
     ref_uploaded: str | None,
     ref_sig: str,
+    frame_kind: str = "first",
+    prompt_override: str | None = None,
+    reference_image_path: Path | None = None,
 ) -> tuple[str, tuple[int, dict, Path] | None, str | None]:
   """Build a single keyframe workflow task. Returns (status_tag, task_tuple, fingerprint)."""
   sid = shot["shot_id"]
-  dst = keyframes_dir / f"{sid:03d}.png"
-  raw_prompt = str(shot.get("keyframe_t2i_prompt") or "").strip()
+  is_tail = frame_kind == "tail"
+  dst = keyframes_dir / (f"{sid:03d}_end.png" if is_tail else f"{sid:03d}.png")
+  raw_prompt = str(
+      prompt_override if prompt_override is not None
+      else shot.get("keyframe_t2i_prompt") or ""
+  ).strip()
   low_p = raw_prompt.lower()
   norm_p = _norm_ws(raw_prompt)
   already_has_anchor = bool(norm_anchor and norm_anchor in norm_p)
@@ -229,31 +241,41 @@ def _build_single_keyframe_task(
   else:
     t2i_prompt = f"{anchor.rstrip('.')}. {body}" if use_anchor else body
 
-  shot_ref = bool(ref_uploaded and not shot.get("no_anchor"))
+  effective_ref_sig = file_signature(reference_image_path) if reference_image_path else ref_sig
+  shot_ref = bool(reference_image_path or (ref_uploaded and not shot.get("no_anchor")))
   if shot_ref:
     ref_prefix = (
-        "Picture 1 shows the character reference; keep the face, hair and outfit consistent. "
+        "Use <image1> as the opening frame of this shot; preserve its scene, subject identity, "
+        "clothing and visual style while following the requested final-frame state. "
+        if is_tail else
+        "Use <image1> as the visual reference. Preserve the referenced subject's face, hair and outfit when present. "
     )
     t2i_prompt = ref_prefix + t2i_prompt
 
   # 稳定种子仍包含 proj_neg，但断点续跑指纹排除 proj_neg，防止改全局负面词导致全片重渲
-  seed = stable_seed("keyframe", mode, sid, t2i_prompt, anchor, proj_style, proj_neg, ref_sig, wf_sig)
+  cache_kind = "tailframe" if is_tail else "keyframe"
+  seed = stable_seed(cache_kind, mode, sid, t2i_prompt, anchor, proj_style, proj_neg, effective_ref_sig, wf_sig)
   fp = fingerprint(
-      "keyframe", mode, sid, t2i_prompt, anchor, proj_style, ref_sig, wf_sig, seed,
+      cache_kind, mode, sid, t2i_prompt, anchor, proj_style, effective_ref_sig, wf_sig, seed,
   )
-  if is_fresh(keyframes_dir, f"keyframe_{sid}", fp, dst, force=sid in FORCE_SHOTS):
+  cache_key = f"tailframe_{sid}" if is_tail else f"keyframe_{sid}"
+  if is_fresh(keyframes_dir, cache_key, fp, dst, force=sid in FORCE_SHOTS):
     return "skipped", None, fp
 
   wf = json.loads(json.dumps(base_wf))
   if shot_ref:
+    uploaded_ref = ref_uploaded
+    if reference_image_path is not None:
+      uploaded_ref = upload_image(reference_image_path)
     ref_node = str(max(int(k) for k in wf if str(k).isdigit()) + 1)
     wf[ref_node] = {
         "class_type": "LoadImage",
-        "inputs": {"image": ref_uploaded},
-        "_meta": {"title": "角色参考图"},
+        "inputs": {"image": uploaded_ref},
+        "_meta": {"title": "首帧终点参考图" if is_tail else "角色参考图"},
     }
     for _key, node in find_nodes(wf, "ref_image_text"):
       node.setdefault("inputs", {})["images"] = {"image_1": [ref_node, 0]}
+      node["inputs"]["resolution"] = 1024
   for _key, node in find_nodes(wf, "text_encode"):
     meta_title = str(node.get("_meta", {}).get("title", "")).lower()
     if "neg" in meta_title:
@@ -263,7 +285,7 @@ def _build_single_keyframe_task(
       set_params(node, "negative", proj_neg)
   for node in wf.values():
     set_params(node, "seed", seed)
-  set_output_prefix(wf, f"keyframe/{sid:03d}_")
+  set_output_prefix(wf, f"keyframe/{sid:03d}_end_" if is_tail else f"keyframe/{sid:03d}_")
   return "pending", (sid, wf, dst), fp
 
 
@@ -354,6 +376,12 @@ def render_keyframes(
     if sid in status:
       continue
     try:
+      shot_ref_path = str(shot.get("visual_ref_image") or "").strip()
+      shot_ref = Path(shot_ref_path) if shot_ref_path else None
+      if shot_ref is not None and not shot_ref.is_absolute():
+        shot_ref = BASE_DIR / shot_ref
+      if shot_ref is not None and not shot_ref.is_file():
+        raise FileNotFoundError(f"镜头专用参考图不存在：{shot_ref}")
       st, task_item, fp = _build_single_keyframe_task(
           shot,
           base_wf=base_wf,
@@ -363,9 +391,10 @@ def render_keyframes(
           anchor=anchor,
           norm_anchor=norm_anchor,
           proj_style=proj_style,
-          proj_neg=proj_neg,
+          proj_neg=str(shot.get("negative_prompt") or proj_neg),
           ref_uploaded=ref_uploaded,
           ref_sig=ref_sig,
+          reference_image_path=shot_ref,
       )
       if st == "skipped":
         print(f"  -> 第 {sid:03d} 镜首帧已存在且输入未变，自动跳过。")
@@ -397,6 +426,81 @@ def render_keyframes(
   return status
 
 
+def render_tailframes(
+    wf_path: Path,
+    project: dict,
+    shots: list,
+    keyframes_dir: Path,
+    mode: str = "comic",
+):
+  """Render cached end frames, using each shot's opening image as the reference."""
+  if not wf_path.exists():
+    print(f">>> 未检测到 {wf_path.name}，跳过尾帧生成。")
+    return {int(s["shot_id"]): "failed" for s in shots}
+  base_wf = load_json_tolerant(wf_path)
+  wf_sig = workflow_signature(wf_path)
+  anchor = str(project.get("character_anchor") or "").strip()
+  proj_style = str(project.get("style_suffix") or "").strip()
+  proj_neg = str(project.get("negative_prompt") or "").strip()
+  status, tasks, fingerprints = {}, [], {}
+
+  for shot in shots:
+    sid = int(shot["shot_id"])
+    first_frame = keyframes_dir / f"{sid:03d}.png"
+    if not first_frame.is_file():
+      status[sid] = "failed"
+      print(f"  [失败] 第 {sid:03d} 镜缺少首帧，无法生成尾帧。")
+      continue
+    try:
+      prompt = tailframe_prompt(shot, project)
+      if not prompt:
+        raise ValueError("缺少可用的尾帧提示词或动作终点")
+      st, task_item, fp = _build_single_keyframe_task(
+          shot,
+          base_wf=base_wf,
+          wf_sig=wf_sig,
+          keyframes_dir=keyframes_dir,
+          mode=mode,
+          anchor=anchor,
+          norm_anchor=_norm_ws(anchor),
+          proj_style=proj_style,
+          proj_neg=proj_neg,
+          ref_uploaded=None,
+          ref_sig=file_signature(first_frame),
+          frame_kind="tail",
+          prompt_override=prompt,
+          reference_image_path=first_frame,
+      )
+      if st == "skipped":
+        print(f"  -> 第 {sid:03d} 镜尾帧已存在且输入未变，自动跳过。")
+        status[sid] = "skipped"
+      elif task_item is not None and fp is not None:
+        tasks.append(task_item)
+        fingerprints[sid] = fp
+        print(f"  已准备第 {sid:03d} 镜 FL2VA 尾帧工作流")
+    except Exception as exc:
+      status[sid] = "failed"
+      print(f"  [失败] 第 {sid:03d} 镜尾帧工作流准备失败：{exc}")
+
+  if tasks:
+    print(f"\n================ 批量绘制 {len(tasks)} 张 FL2VA 尾帧 ================")
+    submissions = {}
+    for batch in batched(tasks):
+      submissions.update(queue_prompts([(sid, wf) for sid, wf, _ in batch]))
+    results = wait_for_all(submissions, timeout_sec=TASK_TIMEOUT_SEC)
+    for sid, _wf, dst in tasks:
+      result = results.get(sid) or {}
+      if result.get("status") == "success" and _copy_images(result.get("history") or {}, dst):
+        status[sid] = "success"
+        record(keyframes_dir, f"tailframe_{sid}", fingerprints[sid])
+        print(f"    已保存尾帧: {dst}")
+      else:
+        status[sid] = "failed"
+        print(f"  [失败] 第 {sid:03d} 镜尾帧渲染失败：{result.get('error') or '未捕获到图像输出'}")
+  free_vram()
+  return status
+
+
 def _h3_r2v_task_type() -> str | None:
   try:
     with urllib.request.urlopen(
@@ -408,6 +512,187 @@ def _h3_r2v_task_type() -> str | None:
   except Exception:
     pass
   return None
+
+
+def _h3_fl2v_task_type() -> str:
+  fallback = "fl2v — 首尾帧生视频(First-Last Frame)"
+  try:
+    with urllib.request.urlopen(
+        f"{COMFY_URL}/object_info/MiniMaxH3Director", timeout=15) as resp:
+      info = json.load(resp)["MiniMaxH3Director"]
+    for label in info["input"]["required"]["task_type"][0]:
+      if str(label).lower().startswith("fl2v"):
+        return str(label)
+  except Exception:
+    pass
+  return fallback
+
+
+def _apply_fl2va_frames(wf: dict, first_name: str, last_name: str,
+                        prompt: str, duration: float, task_type: str) -> bool:
+  """Wire first and last image loaders into the H3 Director FL2VA group."""
+  image_nodes = find_nodes(wf, "load_image")
+  group_nodes = find_nodes(wf, "i2v_group")
+  if len(image_nodes) < 2 or not group_nodes:
+    return False
+  first = next(
+      ((key, node) for key, node in image_nodes
+       if "首帧" in str(node.get("_meta", {}).get("title", ""))
+       or "first frame" in str(node.get("_meta", {}).get("title", "")).lower()),
+      image_nodes[0],
+  )
+  last = next(
+      ((key, node) for key, node in image_nodes
+       if key != first[0] and (
+           "尾帧" in str(node.get("_meta", {}).get("title", ""))
+           or "last frame" in str(node.get("_meta", {}).get("title", "")).lower()
+       )),
+      next((pair for pair in image_nodes if pair[0] != first[0]), None),
+  )
+  if last is None:
+    return False
+  first[1].setdefault("inputs", {})["image"] = first_name
+  last[1].setdefault("inputs", {})["image"] = last_name
+  for _gid, node in group_nodes:
+    inputs = node.setdefault("inputs", {})
+    if "first_frame" not in inputs or "last_frame" not in inputs:
+      return False
+    inputs["first_frame"] = [first[0], 0]
+    inputs["last_frame"] = [last[0], 0]
+    set_params(node, "prompt", prompt)
+    set_params(node, "duration", duration)
+  for _key, node in find_nodes(wf, "director"):
+    inputs = node.setdefault("inputs", {})
+    inputs["task_type"] = task_type
+    timeline = inputs.get("timeline_data")
+    if isinstance(timeline, str):
+      try:
+        data = json.loads(timeline)
+        data["timelineMode"] = "fl2v"
+        data.setdefault("global", {})["taskType"] = task_type
+        data.setdefault("global", {})["prompt"] = prompt
+        data["durationSec"] = round(duration, 3)
+        inputs["timeline_data"] = json.dumps(data, ensure_ascii=False)
+      except Exception:
+        pass
+  return True
+
+
+def _pika_ref_item(image_name: str, index: int = 0) -> dict:
+  return {
+      "index": index, "imageFile": image_name, "fileName": "",
+      "type": "input", "subfolder": "",
+  }
+
+
+def _pika_audio_item(audio_name: str, index: int = 0) -> dict:
+  return {
+      "index": index, "audioFile": audio_name, "fileName": "",
+      "type": "input", "subfolder": "",
+  }
+
+
+def _slice_pika_audio_reference(audio_path: Path, offset: float,
+                                duration: float) -> Path:
+  """Create a temporary WAV excerpt for a single MV shot's Ref2VA audio."""
+  handle = tempfile.NamedTemporaryFile(prefix="pika_ref_", suffix=".wav", delete=False)
+  output = Path(handle.name)
+  handle.close()
+  try:
+    run_ffmpeg([
+        "-y", "-hide_banner", "-loglevel", "error", "-i", str(audio_path),
+        "-ss", f"{max(0.0, offset):.3f}", "-t", f"{max(0.1, duration):.3f}",
+        "-map", "0:a:0", "-vn", "-ar", "48000", "-ac", "2",
+        "-c:a", "pcm_s16le", str(output),
+    ], check=True)
+    return output
+  except Exception:
+    output.unlink(missing_ok=True)
+    raise
+
+
+def _apply_pika_ref2va(wf: dict, image_name: str, audio_name: str | None,
+                       prompt: str, frames: int, duration: float,
+                       task_type: str, shot_id: int,
+                       identity_image_name: str | None = None) -> bool:
+  """Populate the Pika Director timeline with one shot's image/audio references."""
+  directors = find_nodes(wf, "director")
+  if not directors:
+    return False
+  for _node_id, node in directors:
+    inputs = node.setdefault("inputs", {})
+    raw = inputs.get("timeline_data")
+    if not isinstance(raw, str):
+      return False
+    try:
+      timeline = json.loads(raw)
+    except (TypeError, ValueError):
+      return False
+
+    refs = []
+    if identity_image_name:
+      refs.append(_pika_ref_item(identity_image_name, len(refs)))
+    refs.append(_pika_ref_item(image_name, len(refs)))
+    ref_audios = [_pika_audio_item(audio_name)] if audio_name else []
+    templates = timeline.get("segments") or []
+    if not templates:
+      return False
+    segment = json.loads(json.dumps(templates[0]))
+    segment.update({
+        "id": f"sh_{shot_id:03d}",
+        "start": 0,
+        "length": frames,
+        "frameCount": frames,
+        "durationSec": duration,
+        "prompt": prompt,
+        "taskType": task_type,
+        "refs": refs,
+        "refAudios": ref_audios,
+        "refVideos": [],
+        "genImage": {"imageFile": "", "fileName": ""},
+        "startImage": None,
+        "endImage": None,
+        "negativePrompt": "",
+        "refImageSize": "1280",
+    })
+    timeline["segments"] = [segment]
+    timeline["timelineMode"] = "prompt_batch"
+    timeline["totalFrames"] = frames
+    timeline["durationSec"] = duration
+    timeline["frameRate"] = int(inputs.get("frame_rate") or FPS)
+    timeline["width"] = int(inputs.get("width") or 480)
+    timeline["height"] = int(inputs.get("height") or 864)
+    timeline["refMaxSize"] = int(inputs.get("ref_max_size") or 864)
+    timeline["shots"] = []
+    timeline["keyframes"] = []
+    timeline["videoClips"] = []
+    global_data = timeline.setdefault("global", {})
+    global_data["prompt"] = ""
+    global_data["refs"] = []
+    global_data["refAudios"] = []
+    global_data["refVideos"] = []
+    global_data["taskType"] = task_type
+    timeline["output"] = timeline.get("output") or {}
+    timeline["output"]["audioMode"] = "generate"
+
+    workspace = timeline.setdefault("batchWorkspaces", {}).setdefault("r2v", {})
+    workspace["selectedIndex"] = 0
+    workspace["editMode"] = "segment"
+    workspace["segments"] = [json.loads(json.dumps(segment))]
+    workspace["runSelection"] = []
+    common = workspace.setdefault("globalCommon", {})
+    common["commonEnabled"] = False
+    common["commonCollapsed"] = False
+    common["prompt"] = ""
+    common["refs"] = []
+    common["refAudios"] = []
+    common["refVideos"] = []
+
+    inputs["task_type"] = task_type
+    inputs["global_prompt"] = ""
+    inputs["total_frames"] = frames
+    inputs["timeline_data"] = json.dumps(timeline, ensure_ascii=False)
+  return True
 
 
 def _find_voice_file(tts_dir: Path, sid: int) -> Path | None:
@@ -457,13 +742,53 @@ def render_h3_videos(
     label: str = "视频",
     project: dict = None,
     audio_driven: bool | None = None,
+    video_mode: str = "i2va",
+    reference_audio_path: Path | None = None,
+    reference_audio_offset: float = 0.0,
 ):
   if audio_driven is None:
     audio_driven = AUDIO_DRIVEN_ENABLED
+  video_mode = str(video_mode).lower()
+  if video_mode not in ("i2va", "fl2va", "pika_ref2va"):
+    raise ValueError(f"不支持的 H3 视频模式：{video_mode}")
+  fl2v_task_type = _h3_fl2v_task_type() if video_mode == "fl2va" else ""
+  pika_task_type = _h3_r2v_task_type() if video_mode == "pika_ref2va" else ""
   base_wf = load_json_tolerant(wf_path)
   wf_sig = workflow_signature(wf_path)
   refine_sig = fingerprint(json.dumps(REFINE_CFG, sort_keys=True, ensure_ascii=False))
   status, tasks, fingerprints = {}, [], {}
+  audio_offsets, elapsed = [], max(0.0, float(reference_audio_offset))
+  for idx, shot in enumerate(shots):
+    audio_offsets.append(elapsed)
+    elapsed += (
+        float(durations[idx]) if durations and idx < len(durations)
+        else float(shot.get("duration", 4))
+    )
+  reference_audio_path = Path(reference_audio_path) if reference_audio_path else None
+  if reference_audio_path is not None and not reference_audio_path.is_file():
+    raise FileNotFoundError(f"H3 音频参考不存在：{reference_audio_path}")
+
+  proj = project or {}
+  character_anchor = str(proj.get("character_anchor") or "").strip()
+  character_ref_value = str(proj.get("character_ref_image") or "").strip()
+  character_ref_path: Path | None = None
+  if character_ref_value:
+    character_ref_path = Path(character_ref_value)
+    if not character_ref_path.is_absolute():
+      character_ref_path = BASE_DIR / character_ref_path
+  elif character_anchor:
+    character_ref_path = keyframes_dir.parent / "character_ref.png"
+
+  identity_image_name: str | None = None
+  identity_image_sig = ""
+  if video_mode == "pika_ref2va" and character_ref_path and character_ref_path.is_file():
+    has_anchor_shots = any(
+        _is_anchor_shot(shot, character_anchor) if character_anchor
+        else not bool(shot.get("no_anchor"))
+        for shot in shots
+    )
+    if has_anchor_shots:
+      identity_image_sig = file_signature(character_ref_path)
 
   for idx, shot in enumerate(shots):
     sid = shot["shot_id"]
@@ -476,30 +801,97 @@ def render_h3_videos(
     try:
       climax = shot.get("is_climax", False)
       refine_scope = str(REFINE_CFG.get("apply_to", "climax")).lower()
-      refine_enabled = bool(REFINE_CFG.get("enabled", True)) and (
+      refine_enabled = video_mode != "pika_ref2va" and bool(REFINE_CFG.get("enabled", True)) and (
           refine_scope == "all" or (refine_scope == "climax" and climax)
       )
       raw_prompt = shot["h3_motion_prompt"]
       proj = project or {}
+      narration = str(shot.get("narration") or "").strip()
       voice_file = (
           _find_voice_file(out_dir / "tts", sid)
-          if str(shot.get("narration") or "").strip() else None
+          if narration and bool(proj.get("tts_enabled", True)) else None
       )
       speaker = str(shot.get("speaker") or "").strip()
       voice_mode, onscreen_speaker, subject_visible = resolve_voice_mode(proj, shot)
-      use_r2v = bool(audio_driven) and voice_file is not None and voice_mode == "r2v"
-      if voice_file is not None and not use_r2v:
+      fl2va = video_mode == "fl2va"
+      pika_ref2va = video_mode == "pika_ref2va"
+      shot_audio_offset = audio_offsets[idx] if idx < len(audio_offsets) else 0.0
+      pika_audio_source = None
+      if pika_ref2va:
+        if reference_audio_path and reference_audio_path.is_file():
+          pika_audio_source = reference_audio_path
+        elif narration and voice_mode == "r2v" and voice_file is not None:
+          pika_audio_source = voice_file
+      use_pika_audio_ref = pika_ref2va and pika_audio_source is not None
+      if (
+          pika_ref2va and voice_mode == "r2v" and narration
+          and bool(proj.get("tts_enabled", True))
+          and reference_audio_path is None and pika_audio_source is None
+      ):
+        raise RuntimeError(f"第 {sid:03d} 镜缺少 TTS 音频，Pika 无法用它驱动口型")
+      use_r2v = (
+          not fl2va and not pika_ref2va and bool(audio_driven)
+          and voice_file is not None and voice_mode == "r2v"
+      )
+      native_dialogue = fl2va and bool(narration) and voice_mode == "r2v" and subject_visible
+      if native_dialogue and voice_file is not None:
         print(
-            f"  [提示] 第 {sid:03d} 镜台词为画外音（{speaker or '未标注'}），"
-            f"改走 i2v，台词由后期 TTS 轨承担，不驱动画面内口型。"
+            f"  -> 第 {sid:03d} 镜使用 H3 原生对白与口型；TTS 文件只作时长参考，不进入成片混音。"
+        )
+      elif voice_file is not None and not (use_r2v or use_pika_audio_ref):
+        print(
+            f"  [提示] 第 {sid:03d} 镜使用后期 TTS 配音（{speaker or '未标注'}），"
+            "不驱动画面内口型。"
         )
       soundscape = proj.get("h3_soundscape") or DEFAULT_SOUNDSCAPE
       music = proj.get("h3_music") or DEFAULT_MUSIC
       composition = first_frame_clause(str(shot.get("keyframe_t2i_prompt") or ""))
-      if use_r2v:
+      img_file = keyframes_dir / f"{sid:03d}.png"
+      tail_file = keyframes_dir / f"{sid:03d}_end.png"
+      img_sig = file_signature(img_file)
+      tail_sig = file_signature(tail_file) if fl2va else ""
+      main_character_visible = (
+          _is_anchor_shot(shot, character_anchor) if character_anchor
+          else not bool(shot.get("no_anchor"))
+      )
+      use_identity_reference = bool(
+          pika_ref2va and subject_visible and main_character_visible
+          and proj.get("pika_use_identity_reference", False)
+          and identity_image_sig
+          and identity_image_sig != img_sig
+      )
+      effective_identity_sig = identity_image_sig if use_identity_reference else ""
+      requested_frames = int(round(dur * FPS))
+      target_frames = h3_frames_for_duration(dur, FPS)
+      effective_duration = round(target_frames / FPS, 3)
+      if fl2va:
+        prompt = build_fl2va_prompt(
+            raw_prompt, effective_duration, soundscape, music,
+            style=str(proj.get("style_suffix") or ""),
+            subject=(str(proj.get("character_anchor") or "") if subject_visible else ""),
+            narration=narration,
+            speaker=speaker,
+            emotion=str(shot.get("emotion_en") or shot.get("emotion") or ""),
+            native_dialogue=native_dialogue,
+        )
+      elif pika_ref2va:
+        prompt = build_pika_ref2va_prompt(
+            raw_prompt, proj, soundscape, music,
+            narration=narration,
+            emotion=str(shot.get("emotion_en") or shot.get("emotion") or ""),
+            speaker=speaker,
+            onscreen_speaker=onscreen_speaker,
+            subject_visible=subject_visible,
+            composition=composition,
+            duration=effective_duration,
+            audio_reference=use_pika_audio_ref,
+            singing=has_song_vocals(proj),
+            identity_reference=use_identity_reference,
+        )
+      elif use_r2v:
         prompt = build_r2va_prompt(
             raw_prompt, proj, soundscape, music,
-            narration=str(shot.get("narration") or ""),
+            narration=narration,
             emotion=str(shot.get("emotion_en") or shot.get("emotion") or ""),
             speaker=speaker,
             onscreen_speaker=onscreen_speaker,
@@ -515,31 +907,38 @@ def render_h3_videos(
             ),
             composition=composition,
         )
-      marker_end = max_time_marker(raw_prompt)
-      if marker_end > dur + 1e-3:
-        print(
-            f"  [提示] 第 {sid:03d} 镜提示词时间点到 {marker_end:.2f}s，"
-            f"超过该镜时长 {dur:.2f}s，尾部动作会被截断。"
-        )
-      img_file = keyframes_dir / f"{sid:03d}.png"
-      img_sig = file_signature(img_file)
-
+      if pika_ref2va and not img_file.is_file():
+        raise RuntimeError(f"缺少 Pika Ref2VA 参考图：{img_file.name}，请先完成关键帧阶段")
+      if fl2va and not tail_file.is_file():
+        raise RuntimeError(f"缺少 FL2VA 尾帧：{tail_file.name}，请先完成尾帧阶段")
+      if fl2va and not img_file.is_file():
+        raise RuntimeError(f"缺少 FL2VA 首帧：{img_file.name}，请先完成首帧阶段")
       # r2v 镜必须保证视频时长 >= 音频时长，否则口型会在音频结束前提前收束；
       # 统一用向上吸附，多余帧由 concat_video_segments 端 tpad 截断/定格补齐，
       # 绝不让 H3 渲染出的帧数低于音频帧数。
-      requested_frames = int(round(dur * FPS))
-      target_frames = h3_frames_for_duration(dur, FPS)
-
       voice_sig = (
-          file_signature(voice_file) if use_r2v and voice_file is not None else ""
+          file_signature(voice_file) if use_r2v and voice_file is not None else
+          fingerprint(
+              file_signature(pika_audio_source),
+              round(shot_audio_offset, 3) if pika_audio_source == reference_audio_path else 0,
+              effective_duration,
+          ) if use_pika_audio_ref and pika_audio_source is not None else ""
+      )
+      audio_ref_offset = (
+          shot_audio_offset
+          if use_pika_audio_ref and pika_audio_source == reference_audio_path else 0.0
       )
       seed = stable_seed(
-          "video", sid, prompt, dur, wf_sig, img_sig, refine_sig, refine_enabled,
-          voice_sig, use_r2v, target_frames,
+          "video", sid, video_mode, prompt, dur, wf_sig, img_sig,
+          effective_identity_sig, tail_sig,
+          refine_sig, refine_enabled, voice_sig, use_r2v, native_dialogue,
+          use_pika_audio_ref, audio_ref_offset, target_frames,
       )
       fp = fingerprint(
-          "video", sid, prompt, dur, wf_sig, img_sig,
-          refine_sig, refine_enabled, seed, voice_sig, use_r2v, target_frames,
+          "video", sid, video_mode, prompt, dur, wf_sig, img_sig,
+          effective_identity_sig, tail_sig,
+          refine_sig, refine_enabled, seed, voice_sig, use_r2v,
+          use_pika_audio_ref, audio_ref_offset, native_dialogue, target_frames,
       )
       if is_fresh(out_dir, f"video_{sid}", fp, dst, force=sid in FORCE_SHOTS):
         print(f"  -> 第 {sid:03d} 镜{label}已存在且输入未变，自动跳过（支持单镜删除重做）。")
@@ -547,13 +946,44 @@ def render_h3_videos(
         continue
 
       uploaded_img_name = upload_image(img_file) if img_file.exists() else None
+      uploaded_tail_name = upload_image(tail_file) if fl2va else None
+      if use_identity_reference and identity_image_name is None and character_ref_path:
+        identity_image_name = upload_image(character_ref_path)
       wf = json.loads(json.dumps(base_wf))
       if requested_frames > H3_MAX_FRAMES:
         print(
             f"  [提示] 第 {sid:03d} 镜请求 {dur:.2f}s（{requested_frames} 帧），"
             f"超过 H3 训练上限 15s / {H3_MAX_FRAMES} 帧，已按上限渲染；请拆镜或缩短旁白。"
         )
-      if use_r2v:
+      if fl2va:
+        converted = _apply_fl2va_frames(
+            wf, uploaded_img_name or "", uploaded_tail_name or "", prompt,
+            effective_duration, fl2v_task_type,
+        )
+        if not converted:
+          raise RuntimeError("H3 FL2VA 改造失败：工作流需包含首尾帧 LoadImage 与 i2v 组节点")
+      elif pika_ref2va:
+        uploaded_voice = None
+        if use_pika_audio_ref and pika_audio_source is not None:
+          if pika_audio_source == reference_audio_path:
+            audio_excerpt = _slice_pika_audio_reference(
+                pika_audio_source, shot_audio_offset, effective_duration
+            )
+            try:
+              uploaded_voice = upload_audio(audio_excerpt)
+            finally:
+              audio_excerpt.unlink(missing_ok=True)
+          else:
+            uploaded_voice = upload_audio(pika_audio_source)
+        converted = _apply_pika_ref2va(
+            wf, uploaded_img_name or "", uploaded_voice, prompt,
+            target_frames, round(target_frames / FPS, 3),
+            pika_task_type or "r2v — 参考主体生视频(Reference to Video)", sid,
+            identity_image_name=(identity_image_name if use_identity_reference else None),
+        )
+        if not converted:
+          raise RuntimeError("Pika Ref2VA 工作流改造失败：需包含 MiniMaxH3Director 与时间线段模板")
+      elif use_r2v:
         uploaded_voice = upload_audio(voice_file)
         converted = _apply_r2v_audio(
             wf, uploaded_voice, prompt, round(target_frames / FPS, 3),
@@ -583,16 +1013,23 @@ def render_h3_videos(
           v.get("inputs", {}).pop("clear_vram_before_refine", None)
 
       wf_steps = 2
+      for _k, n in find_nodes(wf, "director"):
+        try:
+          wf_steps = int(n.get("inputs", {}).get("steps", wf_steps))
+        except (TypeError, ValueError):
+          pass
       for _k, n in find_nodes(wf, "scheduler"):
-        wf_steps = int(n.get("inputs", {}).get("steps", 2))
+        if not pika_ref2va:
+          wf_steps = int(n.get("inputs", {}).get("steps", wf_steps))
 
-      if uploaded_img_name:
+      if uploaded_img_name and not fl2va:
         for _k, node in find_nodes(wf, "load_image"):
           node.setdefault("inputs", {})["image"] = uploaded_img_name
       for _k, node in find_nodes(wf, "director"):
         inputs = node.setdefault("inputs", {})
         set_params(node, "seed", seed)
-        inputs["control_after_generate"] = "fixed"
+        if "control_after_generate" in inputs:
+          inputs["control_after_generate"] = "fixed"
         set_params(node, "steps", wf_steps)
         inputs["cfg"] = 1.0
         set_params(node, "frames", target_frames)
@@ -604,15 +1041,26 @@ def render_h3_videos(
             inputs["timeline_data"] = json.dumps(tl)
           except Exception:
             pass
-        set_params(node, "prompt", prompt)
+        if not pika_ref2va:
+          set_params(node, "prompt", prompt)
       for _k, node in find_nodes(wf, "i2v_group"):
         set_params(node, "prompt", prompt)
         set_params(node, "duration", round(target_frames / FPS, 3))
 
       tag = (
           f"{dur:.2f}s | 渲染 {target_frames} 帧"
-          + (" | r2v 音画联合（TTS 驱动口型）" if use_r2v else " | i2v 首帧直出")
-          + (f" | latent_upscale 精修（{refine_scope}）" if refine_enabled else " | 2步极速直出")
+          + (
+              " | fl2va 首尾帧过渡（画内对白由 H3 原生生成）" if fl2va
+              else " | Pika Ref2VA 参考图 + 音频口型参考" if pika_ref2va and use_pika_audio_ref
+              else " | Pika Ref2VA 参考图生成" if pika_ref2va
+              else " | r2v 音画联合（TTS 驱动口型）" if use_r2v
+              else " | i2v 首帧直出"
+          )
+          + (
+              f" | latent_upscale 精修（{refine_scope}）" if refine_enabled
+              else " | LCM 6步直出" if pika_ref2va
+              else " | 2步极速直出"
+          )
       )
       print(f"  已准备第 {sid:03d} 镜{label}工作流 [{tag}]")
       set_output_prefix(wf, f"video/{sid:03d}_")

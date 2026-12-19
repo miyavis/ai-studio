@@ -1,5 +1,7 @@
 # 真实环境验证清单
 
+> 本清单保留历史验证项目。当前后端和工作流选择见 [流程与工作流对照](流程与工作流对照.md)。Pika 身份一致性需要实机抽帧复核。
+
 > 分支：`optimize/pipeline-reliability`  
 > 用途：在装有秋叶 ComfyUI 整合包、模型与 GPU 的机器上逐项实跑确认。  
 > 说明：以下项目**不覆盖**离线单测（`python -m unittest discover -s tests -t .`，96 项已通过），需人工执行并填写结果。

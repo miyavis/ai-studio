@@ -51,8 +51,6 @@ LOCKED_OFF_PHRASES = (
     "camera move stays slow and minimal",
     "framing close to the first frame",
     "same framing and lens as the first frame",
-    "settles back into stillness before the cut",
-    "motion begins almost still",
     "no camera movement",
     "camera does not move",
     "without any camera movement",
@@ -75,7 +73,6 @@ CAMERA_MOTION_PATTERNS = (
     r"\broll(?:s|ed|ing)?\b",
 )
 
-_TIME_RANGE_RE = re.compile(r"\[\s*(\d+(?:\.\d+)?)\s*s\s*-\s*(\d+(?:\.\d+)?)\s*s\s*\]", re.IGNORECASE)
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _DIALOGUE_BAN_RE = re.compile(
     r",?\s*with\s+no\s+dialogue(?:\s*,\s*no\s+narration)?(?:\s*,?\s*and\s+no\s+singing)?"
@@ -102,24 +99,8 @@ def _adapt_style_for_h3(style: str) -> str:
 
 
 def _timeline_body(motion_prompt: str) -> str:
-  """Fold legacy `[0s-2s]` beats into one continuous prose sentence."""
-  text = (motion_prompt or "").strip()
-  parts = _TIME_RANGE_RE.split(text)
-  if len(parts) == 1:
-    return text
-  beats = [parts[0].strip()] if parts[0].strip() else []
-  for i in range(1, len(parts) - 2, 3):
-    body = parts[i + 2].strip()
-    if body:
-      beats.append(body)
-  if not beats:
-    return ""
-  return ", then ".join(b.rstrip(". ") for b in beats) + "."
-
-
-def max_time_marker(motion_prompt: str) -> float:
-  ends = [float(m.group(2)) for m in _TIME_RANGE_RE.finditer(motion_prompt or "")]
-  return max(ends) if ends else 0.0
+  """Return the continuous shot description."""
+  return (motion_prompt or "").strip()
 
 
 def normalize_camera_terms(text: str) -> str:
@@ -148,7 +129,7 @@ def locked_off_phrases(motion_prompt: str) -> list[str]:
   return [phrase for phrase in LOCKED_OFF_PHRASES if phrase in text]
 
 
-def first_frame_clause(keyframe_prompt: str, limit: int = 200) -> str:
+def first_frame_clause(keyframe_prompt: str, limit: int = 500) -> str:
   """Compress a keyframe prompt into one opening-composition clause."""
   text = re.sub(r"\s+", " ", (keyframe_prompt or "").strip())
   if not text:
@@ -158,6 +139,32 @@ def first_frame_clause(keyframe_prompt: str, limit: int = 200) -> str:
   return text.rstrip(".")
 
 
+def tailframe_prompt(shot: dict, project: dict | None = None) -> str:
+  """Build an end-frame image prompt from an explicit prompt or the final action beat.
+
+  ``keyframe_end_t2i_prompt`` is the precise per-shot override. When it is not
+  supplied, use the last described action as the endpoint and let the opening
+  frame act as the image reference for the image model.
+  """
+  item = shot or {}
+  explicit = str(item.get("keyframe_end_t2i_prompt") or "").strip()
+  if explicit:
+    return explicit
+  motion = _timeline_body(str(item.get("h3_motion_prompt") or "")).strip()
+  if not motion:
+    return ""
+  # Usually the final clause after "then" states the action's terminal state.
+  endpoint = re.split(r"\bthen\b", motion, flags=re.IGNORECASE)[-1].strip(" ,.;")
+  if not endpoint:
+    endpoint = motion
+  return (
+      "Final still from the same shot as the reference image. Preserve the same "
+      "subjects, identity, clothing, props, scene, lighting and visual style. "
+      f"Show the action at its completed endpoint: {endpoint}. "
+      "Depict a coherent settled composition at the end of the camera move."
+  )
+
+
 def infer_onscreen_speaker(anchor: str) -> str:
   low = (anchor or "").lower()
   if re.search(r"\b(man|boy|male|guy|gentleman|swordsman|his|he)\b", low):
@@ -165,6 +172,13 @@ def infer_onscreen_speaker(anchor: str) -> str:
   if re.search(r"\b(woman|girl|lady|female|dame|her|she)\b", low):
     return "女主"
   return "女主"
+
+
+def has_song_vocals(project: dict | None) -> bool:
+  """Return whether the project music field contains lyrics rather than an instrumental cue."""
+  music = (project or {}).get("music") or {}
+  lyrics = str(music.get("lyrics") or "").strip()
+  return bool(lyrics and lyrics.lower() not in ("[instrumental]", "instrumental"))
 
 
 def resolve_voice_mode(project: dict | None, shot: dict | None) -> tuple[str, str, bool]:
@@ -251,6 +265,65 @@ def build_i2va_prompt(
   return (
       f"{ALIGNMENT_LINE}\n\n"
       f"integrated_multimodal_description: [Shot 1] {head}{body}\n\n"
+      f"overall_soundscape: {clean_sound}\n\n"
+      f"non_diegetic_music: {music}"
+  )
+
+
+def build_fl2va_prompt(
+    motion_prompt: str,
+    duration: float,
+    soundscape: str = DEFAULT_SOUNDSCAPE,
+    music: str = DEFAULT_MUSIC,
+    style: str = "",
+    subject: str = "",
+    narration: str = "",
+    speaker: str = "",
+    emotion: str = "",
+    native_dialogue: bool = False,
+) -> str:
+  """FL2VA prompt: anchor the opening and ending images, then describe their path."""
+  body = _timeline_body(normalize_camera_terms(motion_prompt)).strip()
+  seconds = max(0.0, float(duration))
+  h3_style = _adapt_style_for_h3(style)
+  opening = []
+  if h3_style:
+    opening.append(h3_style.rstrip(".") + ".")
+  if subject:
+    opening.append(
+        "The same " + str(subject).strip().rstrip(".")
+        + " remains visually consistent in face, hair, clothing and proportions."
+    )
+  start = "The shot starts in the exact scene, pose and composition established by <Picture 1>."
+  transition = (
+      "The visible action develops continuously in one unbroken shot. " + body
+  )
+  speech = ""
+  line = (narration or "").strip()
+  if native_dialogue and line:
+    profile = SPEAKER_PROFILES.get(speaker, DEFAULT_SPEAKER_PROFILE)
+    clause = _emotion_clause(emotion)
+    delivery = f" with {clause}" if clause else ""
+    speech = (
+        f" The {profile} (S1) says{delivery}: "
+        f"<d>[Chinese] {line}</d> The visible speaker's mouth moves naturally "
+        "with the generated line and settles closed when the line ends."
+    )
+  clean_sound = sanitize_h3_soundscape(soundscape)
+  ending = (
+      "The action then resolves into the final pose, object state and composition "
+      "shown by <Picture 2> at the end of the shot."
+  )
+  body_text = " ".join(opening + [start, transition + speech, ending]).strip()
+  alignment = (
+      "How the reference pictures align with the target video — Picture 1 "
+      "(from Shot 1) aligns with the 0.00-second mark of the target video; "
+      f"Picture 2 (from Shot 1) aligns with the {seconds:.2f}-second mark "
+      "of the target video."
+  )
+  return (
+      f"{alignment}\n\n"
+      f"integrated_multimodal_description: [Shot 1] {body_text}\n\n"
       f"overall_soundscape: {clean_sound}\n\n"
       f"non_diegetic_music: {music}"
   )
@@ -364,5 +437,212 @@ def build_r2va_prompt(
       + "\n\nretention_analysis:\n" + "\n".join(retention_analysis)
       + "\n\ndetailed_description:\n" + "\n".join(detailed)
       + f"\n\noverall_soundscape: {scene_soundscape}"
+      + f"\n\nnon_diegetic_music: {music}"
+  )
+
+
+def build_pika_ref2va_prompt(
+    motion_prompt: str,
+    project: dict | None = None,
+    soundscape: str = DEFAULT_SOUNDSCAPE,
+    music: str = DEFAULT_MUSIC,
+    narration: str = "",
+    emotion: str = "",
+    speaker: str = "",
+    onscreen_speaker: str = "",
+    subject_visible: bool = True,
+    composition: str = "",
+    duration: float = 5.0,
+    audio_reference: bool = False,
+    singing: bool = False,
+    identity_reference: bool = False,
+) -> str:
+  """Pika H3 Flex Ref2VA prompt; the still is a reference, not a fixed first frame."""
+  proj = project or {}
+  anchor = str(proj.get("character_anchor", "") or "").strip()
+  if subject_visible and not anchor:
+    anchor = "the person shown in <Picture 1>"
+  style = _adapt_style_for_h3(str(proj.get("style_suffix", "") or ""))
+  narration = str(narration or "").strip()
+  speaker = str(speaker or "").strip()
+  onscreen_speaker = str(onscreen_speaker or "").strip()
+  has_subject = bool(subject_visible)
+  has_identity_reference = bool(identity_reference and has_subject)
+  has_audio = bool(audio_reference and narration)
+  on_screen_dialogue = has_audio and has_subject and (
+      not onscreen_speaker or not speaker or speaker == onscreen_speaker
+  )
+
+  definitions = []
+  if has_subject and has_identity_reference:
+    definitions.append(
+        f"<Subject 1> is the main character whose identity and appearance are "
+        f"defined by <Picture 1>: {anchor.rstrip('.')}."
+    )
+    definitions.append(
+        "<Picture 2> is the shot-planning reference for [Shot 1], showing its "
+        "setting, props, viewpoint, and subject placement."
+    )
+  elif has_subject:
+    definitions.append(
+        f"<Subject 1> is the visible character represented in <Picture 1>: {anchor.rstrip('.')}."
+    )
+    definitions.append(
+        "<Picture 1> is an appearance and shot-planning reference for <Subject 1>; "
+        "the performance develops from its composition into continuous motion."
+    )
+  else:
+    definitions.append(
+        "<Picture 1> is the visual reference for the scene, subject appearance, "
+        "and composition used in [Shot 1], guiding the scene as its action develops."
+    )
+  if has_audio:
+    if on_screen_dialogue:
+      definitions.append(
+          "<Audio 1> is the voice and timing reference for <Subject 1> (S1); "
+          + (
+              "it guides the sung lyrics, musical phrasing, and synchronized "
+              "mouth movement."
+              if singing else
+              "it guides the spoken line and synchronized mouth movement."
+          )
+      )
+    else:
+      definitions.append(
+          (
+              "<Audio 1> is the voice and timing reference for the off-screen singer "
+              "(S1), guiding the sung lyrics, vocal phrasing, and timing."
+              if singing else
+              "<Audio 1> is the voice and timing reference for the off-screen speaker "
+              "(S1), guiding the spoken line and delivery."
+          )
+      )
+
+  task_prefix = "reference generation + audio reference" if has_audio else "reference generation"
+  summary = (
+      f"[{task_prefix}] Generate a {max(0.0, float(duration)):.2f}-second video "
+      + (
+          "guided by <Picture 1> for <Subject 1>'s identity and <Picture 2> for "
+          "the shot's setting and composition. The described performance unfolds "
+          "naturally within this visual plan."
+          if has_identity_reference else
+          "guided by <Picture 1>. Preserve the referenced visual identity and scene "
+          "while the described performance unfolds naturally."
+      )
+  )
+
+  retention = []
+  if has_subject and has_identity_reference:
+    retention.append(
+        "<Subject 1> (appears in [Shot 1]): fully_preserved - retain the same "
+        "recognizable face, hair, clothing, body proportions, and defining details "
+        "from <Picture 1>."
+    )
+    retention.append(
+        "<Picture 2> ([Shot 1] scene reference): partially_preserved - retain the "
+        "important setting, props, and composition cues while allowing the action "
+        "and pose to change."
+    )
+  elif has_subject:
+    retention.append(
+        "<Subject 1> (appears in [Shot 1]): fully_preserved - keep the same "
+        "recognizable face, hair, clothing, proportions, and defining details "
+        "from <Picture 1> while allowing the requested pose and action to change."
+    )
+  else:
+    retention.append(
+        "<Picture 1> ([Shot 1] visual reference): fully_preserved - retain its "
+        "recognizable subject design, scene palette, and important composition cues."
+    )
+  if has_audio:
+    retention.append(
+        (
+            "<Audio 1>: reference - follow its sung lyrics, vocal phrasing, and "
+            "timing; the production mix may use the supplied song separately."
+            if singing else
+            "<Audio 1>: reference - follow its spoken content, voice character, and "
+            "timing; the production mix may use the supplied audio separately."
+        )
+    )
+
+  body = _timeline_body(normalize_camera_terms(motion_prompt)).strip()
+  detail = []
+  if style:
+    detail.append(f"The target video uses {style.rstrip('.')}.")
+  else:
+    detail.append(
+        "The target video follows the visual style, lighting, and color palette "
+        "established by the reference images."
+    )
+  detail.append(
+      (
+          "[Shot 1] Use <Picture 2> as the shot-planning reference for the setting, "
+          "props, viewpoint, and subject placement; use <Subject 1> from <Picture 1> "
+          "to guide the character's identity as the pose and action develop."
+          if has_identity_reference else
+          "[Shot 1] Use <Picture 1> as the visual and shot-planning reference for "
+          "the subject, scene, and composition as the performance develops."
+      )
+  )
+  if composition:
+    composition_ref = "<Picture 2>" if has_identity_reference else "<Picture 1>"
+    detail.append(
+        f"{composition_ref} establishes the subject placement, setting, and key props: "
+        f"{composition.rstrip('.')}."
+    )
+  if has_subject:
+    detail.append(
+        (
+            "Keep <Subject 1>'s face, hair, clothing, proportions, and distinctive "
+            "features consistent with <Picture 1>, while pose, gaze, and expression "
+            "change as required by the described performance."
+            if has_identity_reference else
+            "Keep <Subject 1>'s face, hair, clothing, proportions, and distinctive "
+            "features consistent with the reference while pose, gaze, and expression "
+            "change as required by the described performance."
+        )
+    )
+  if has_audio:
+    if on_screen_dialogue:
+      clause = _emotion_clause(emotion)
+      delivery = f" with {clause}" if clause else " with the delivery heard in <Audio 1>"
+      if singing:
+        performance = f"<Subject 1> (S1) sings{delivery}: <d>[Chinese] {narration}</d>. "
+        timing = (
+            "Use <Audio 1> to guide the lyric timing, musical phrasing, and "
+            "natural mouth movement; the visible singer stops at the end of the phrase."
+        )
+      else:
+        performance = f"<Subject 1> (S1) speaks{delivery}: <d>[Chinese] {narration}</d> "
+        timing = (
+            "Use <Audio 1> to guide the syllable timing and natural mouth movement; "
+            "the visible speaker stops speaking when the line ends."
+        )
+      detail.append(performance + timing)
+    else:
+      detail.append(
+          (
+              f"An off-screen singer (S1) sings, <d>[Chinese] {narration}</d> "
+              "with the vocal timing and phrasing guided by <Audio 1>; the visible "
+              "characters continue their described actions."
+              if singing else
+              f"An off-screen speaker (S1) says, <d>[Chinese] {narration}</d> "
+              "while the visible characters continue their described actions and reactions."
+          )
+      )
+  elif narration:
+    detail.append(
+        "The narration is added in post-production; the visible characters perform "
+        "the scene naturally and respond to what is happening."
+    )
+  if body:
+    detail.append(body)
+
+  return (
+      "subject_definitions:\n" + "\n".join(definitions)
+      + "\n\nsummary:\n" + summary
+      + "\n\nretention_analysis:\n" + "\n".join(retention)
+      + "\n\ndetailed_description:\n" + "\n".join(detail)
+      + f"\n\noverall_soundscape: {sanitize_h3_soundscape(soundscape)}"
       + f"\n\nnon_diegetic_music: {music}"
   )

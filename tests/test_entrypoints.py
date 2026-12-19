@@ -11,6 +11,7 @@ import run_mv
 
 def _mv_project():
     return {
+        "review": {"enabled": False},
         "music": {"duration": 9.0, "lyrics": "[verse]\n一句歌词"},
         "shots": [
             {"shot_id": 1, "duration": 4.0, "h3_motion_prompt": "pan"},

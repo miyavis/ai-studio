@@ -17,7 +17,9 @@ D:\AI_Studio\
 │   ├── t2i_comic_api.json           <-- 竖屏漫剧文生图首帧工作流（画布固定 720 × 1280，严格 9:16）
 │   ├── t2i_mv_api.json              <-- 横屏 MV 文生图首帧工作流（画布固定 1280 × 720，严格 16:9）
 │   ├── h3_api.json                  <-- MiniMax H3 竖屏漫剧视频工作流（480 × 864）
+│   ├── h3_pika_ref2va_api.json      <-- Pika H3 Flex Ref2VA 漫剧工作流（INT8 / 6步）
 │   ├── h3_api_mv.json               <-- MiniMax H3 横屏 MV 视频工作流（864 × 480）
+│   ├── h3_pika_ref2va_mv_api.json   <-- Pika H3 Flex Ref2VA 横屏 MV 工作流（864 × 480）
 │   ├── tts_qwen3_api.json           <-- 本地 Qwen3-TTS 声音设计（Qwen3VoiceDesign），工程写了 voice_design 时走这条
 │   └── tts_qwen3_custom_api.json    <-- 本地 Qwen3-TTS 固定音色（Qwen3CustomVoice），默认走这条（角色 → 音色映射）
 │
@@ -69,25 +71,23 @@ D:\AI_Studio\
      "render_cache": { "force_shots": [] },
      "refine": { "enabled": true, "apply_to": "all", "steps": 6, "denoise": 0.5 },
      "h3_audio_driven": { "enabled": true },
-     "lint": { "camera_template": "error", "prompt_lint": "warn" }
+     "h3_backend": "pika_h3_ref2va",
+     "lint": { "camera_template": "warn", "prompt_lint": "warn" }
    }
    ```
 
-   > **`lint` 段不能省**：`lint.camera_template` 管运镜/锁机位校验，`lint.prompt_lint` 管 GPU 前提示词与参数门禁（`off` / `warn` / `error`）。**缺 key 时 `prompt_lint` 默认 `off`，等于把门禁静默关掉**；工程整改完建议改成 `"error"`（违规即阻断，零 GPU 浪费），只有临时兼容未整改老工程才留 `"warn"`。
-   > `batch_size`（默认 2，硬上限 `max_batch_size` 8）控制首帧 / 视频 / 本地配音的按镜批量提交；`poll_history_limit` 0 表示不限制；`task_timeout_sec` 是单任务超时；`render_cache.force_shots` 填镜号列表可强制重渲指定镜。
+   > **`lint` 段不能省**：`lint.camera_template` 只检查旧式锁机位模板句；不写运镜是有效选择，不会因缺少运镜词被拦截。`lint.prompt_lint` 管 GPU 前提示词与参数门禁（`off` / `warn` / `error`）。缺少配置时按 `"error"` 校验，制作前修正违规工程。
+   > `h3_backend` 同时控制 MV 与漫剧，默认 `pika_h3_ref2va`，可设为 `pi_h3_fl2va` 回退；漫剧回退使用首尾帧 FL2VA，MV 回退使用 pi-H3 图生视频。`batch_size`（默认 2，硬上限 `max_batch_size` 8）控制关键帧 / 尾帧 / 视频 / 本地配音的按镜批量提交；`poll_history_limit` 0 表示不限制；`task_timeout_sec` 是单任务超时；`render_cache.force_shots` 填镜号列表可强制重渲指定镜。
 
-   > 口型在 H3 生成阶段完成，**无需任何后处理嘴型脚本**：**画内角色真的开口的镜**自动走 r2v，首帧作 `<Picture 1>`、`tts/voice_{镜号}.*` 作 `<Audio 1>`，H3 直接产出对口型视频（约 90 秒/镜）。旁白 / 画外音 / 配角 / 背影 / 空镜走 i2v，台词由后期 TTS 轨叠加、不驱动口型。
-   > 判定规则：逐镜 `speaker` 等于项目级 `onscreen_speaker`（或该镜没有 `speaker`）**且**该镜不是 `no_anchor`（画面里没有主角）时走 r2v；否则走 i2v。逐镜可用 `lip_sync: true/false` 显式覆盖。
-   > r2v 提示词由 `core/h3_prompt.build_r2va_prompt()` 按官方 Ref2VA 格式拼装（`subject_definitions` / `summary` / `retention_analysis` / `detailed_description` + `<d>[Chinese] 台词</d>` + 情绪），完整写入 `project.json` 的角色锚点与画风。模型侧另用 DopeRef LoRA（`models/loras/minimax_h3_DopeRef_lora_diff.safetensors`，3.95GB）经 `LoraLoaderModelOnly@1.0` 锁 `<Picture>` 身份。身份保持仍非像素级一致，需人工检查跨镜一致性。
-   > `h3_audio_driven.enabled=false` 时全部退回 i2v（嘴型不再同步）。旧的 LongCat / LatentSync 后处理已移除。
+   > 漫剧默认走 Pika H3 Flex Ref2VA，每镜使用关键帧作角色/场景参考，不生成尾帧。`lip_sync: true` 且画内角色可见时，Qwen3-TTS / Edge-TTS 音频既作为 Ref2VA 口型参考，也作为最终对白混音，因此声线一致。MV 逐镜裁切对应歌曲区间作 Pika 音频参考，成片继续使用完整歌曲。把 `h3_backend` 设为 `pi_h3_fl2va` 可切回回退路径；漫剧画内对白由 H3 原生生成，音色与外部 TTS 不保证一致。
 
    - `aki_python` 留空时，启动器会按「环境变量 `COMFY_PYTHON` → 扫描 C~G 盘 `ComfyUI-aki*\python\python.exe`」自动找。
    - `comfy_output` 留空时，脚本由 `python.exe` 向上两级反推 `\ComfyUI\output`。
 3. **工作流节点规范**：
    - **音频工作流 (`acestep_api.json`)**：末尾接 **`SaveAudio`** 或 **`SaveAudioAdvanced`**，不能用仅能试听不存盘的 `PreviewAudio`。
-   - **视频工作流 (`h3_api.json` / `h3_api_mv.json`)**：底模 **`fl2va`** + **`pi_h3_1_5_2step_adapter`**，一采 `steps=2`、`cfg=1.0`、`euler`；二采 `MiniMaxH3DirectorRefine` 用 `mode=latent_upscale`（真正启用 `h3_latent` 放大器）、`sampler=res_multistep`、`skip_fl2v=true`（保护首尾帧）；末尾使用 **`SaveVideo`** 或 **`VHS_VideoCombine`**。
-   - `pi-Flow Scheduler` 现为 **pi-H3 1.5** 参数（`max_raw_t=1.0` / `final_step_size_scale=0.5`），与 `pi_h3_1_5_2step_adapter` 配套；1.5 改善 i2v 一致性、减少跨镜身份漂移，但提示词需用官方详细格式（`build_r2va_prompt()` 已自动满足）。旧的 1.0 适配器 `pi_h3_2step_adapter` 可保留作回退。
-   - **首帧工作流 (`t2i_mv_api.json` / `t2i_comic_api.json`)**：`TextEncodeQwenImage21` + `KSampler`，`steps=25`、`cfg=2.0`、`euler`、`simple`（官方模板为 `cfg=1`，此时负向提示词不生效；`cfg=2` 是保留负向提示词又不明显损伤画质的取值）。
+   - **默认视频工作流 (`h3_pika_ref2va_api.json` / `h3_pika_ref2va_mv_api.json`)**：MiniMax H3 Ref2VA INT8 底模 + `pika_h3_flex_ref2va_v1_bf16` LoRA，`LCM` / 6 步 / CFG 1.0；Director 时间线按镜写入参考图，漫剧画内对白镜写入 TTS，MV 演唱镜写入对应歌曲区间作为音频参考。末尾使用 **`SaveVideo`** 或 **`VHS_VideoCombine`**。
+   - **可选 pi-H3 工作流 (`h3_api.json`)**：底模 **`fl2va`** + **`pi_h3_1_5_2step_adapter`**，一采 `steps=2`、`cfg=1.0`、`euler`；`first_frame` 与 `last_frame` 都必须接入图片节点。`pi-Flow Scheduler` 使用 `max_raw_t=1.0` / `final_step_size_scale=0.5`。
+   - **关键帧工作流 (`t2i_mv_api.json` / `t2i_comic_api.json`)**：`TextEncodeQwenImage21` + `KSampler`。Pika 每镜只需角色/场景参考关键帧；切换 pi-H3 FL2VA 时再按首帧参考绘制尾帧，`keyframe_end_t2i_prompt` 可逐镜指定尾帧状态。
 
 ### 3. 安装豆包桌面端 Skill（实现对话全自动落盘与运行）
 1. 打开 **豆包桌面客户端**，进入 **「技能 / Skills」** 管理面板，新建自定义技能目录（例如 `ai-comic-mv-director`），将本套装 `docs\SKILL.md` 放入其中并启用。
@@ -136,19 +136,19 @@ D:\AI_Studio\
    - **caption 不堆否定词**：漫剧 BGM 不再自动追加 `instrumental only, no vocals, no singing`（ACE-Step 官方点名的互斥/否定式 caption 会左右互搏），`music.tags` 只写正面风格词；官方建议 5～12 个关键词，超过 512 字符会被 lint 按 `ace_caption_too_long` 拦下。
    - **字数时长防呆**：自动根据歌词纯字数估算合理演唱时长，防止“词少时长长”逼着模型末尾乱哼凑时长。
    - **ASR 智能去尾**：利用 `mediakit-cli` 识别末句人声结束时间，若后方拖有超过 7.5 秒的冗余尾奏，自动在末句后 4.5 秒处截取并做 2.5 秒平滑淡出（输出 `*_trimmed.flac`；阈值 `tail_pad` / `max_intro` / `intro_keep` 可在 `project.json` 的 `music` 中覆盖）。
-2. **H3 2 步极速 + 二采动态联动**：
-   - 尊重工作流 `pi_h3_1_5_2step_adapter` 的 `steps=2` 设置，单镜渲染速度提升近一倍；模型链路先经 DopeRef LoRA 锁身份，再挂 1.5 adapter（顺序不可反）。
-   - `config.json` 中的 `refine.enabled`、`refine.apply_to`、`refine.steps`、`refine.denoise` 已与工作流 `16` 号节点打通：`refine.apply_to="all"`（默认）时每镜都做 latent_upscale 精修（输出约 1376×768），`"climax"` 时仅高潮镜精修；OOM 时先改 `"climax"` 或关闭，再调低 steps/denoise。
-   - 画内角色开口的镜自动切到 H3 r2v 音画联合：首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`，H3 在生成时直接产出对口型（实测约 90–95 秒/镜），无需 LongCat / LatentSync 后处理。旁白 / 画外音 / 配角 / 背影 / 空镜走 i2v（台词后期叠加，不驱动口型）。r2v 身份保持接近但不像素级一致，需人工检查跨镜脸/服装。`config.json` 的 `h3_audio_driven.enabled=false` 可关闭。
+2. **H3 后端与采样配置**：
+   - 默认 Pika H3 Flex Ref2VA 使用 INT8 底模、Pika Ref2VA LoRA、LCM / 6 步 / CFG 1.0；设置 `h3_backend="pi_h3_fl2va"` 后使用 pi-H3 的 2 步采样和回退路径。
+   - `refine` 配置只作用于包含 `MiniMaxH3DirectorRefine` 的工作流；Pika 的 6 步 Ref2VA 路径不套用 pi-H3 latent_upscale 精修。
+   - 默认 Pika 每镜绘制一张参考帧；画内对白 TTS 作为 Ref2VA 音频参考驱动口型，并在成片中复用。MV 有歌词的镜头按镜裁切歌曲音频作参考，包括画外演唱，成片继续使用完整歌曲。可将 `h3_backend` 改为 `pi_h3_fl2va` 使用 pi-H3 回退路径。
 3. **H3 帧网格、提示词与原生音频（脚本自动处理）**：
    - **帧网格**：官方导演台会把帧数向上吸附到 `17k+5`（5 / 22 / 39 / … / 124 / … / 362）。脚本现在直接按网格请求帧数，合成阶段**截断尾部**而不是变速，慢推镜不会被加速。
    - **时长上限**：单镜超过 15 秒（362 帧，模型训练上限）时按上限渲染并定格补齐，同时打印提示——请把这类镜头拆成两镜或缩短旁白。
-   - **提示词**：i2v 镜按官方 I2VA 格式（首行引用句 + `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music`，并写入画风、角色锚点与开场构图）；r2v 镜按官方 Ref2VA 格式（含 `<d>[Chinese] 台词</d>` 与 `retention_analysis`）。`h3_motion_prompt` 按官方口径写成**一条连续散文**：不写 `[Shot N]` 标签（脚本自动补），也不写时间戳——官方把 `At 00:0X.000` 留给真正的切镜点，两段动作用 `then` 顺承。旧的 `[0s-2s]` / `[2s-5s]` 区间写法被官方口径否定，脚本会把它们折叠成 `then` 散文以兼容历史工程，但 `core/prompt_lint` 会按 `h3_range_notation` 判为违规——`lint.prompt_lint` 取 `error` 时直接拦停，取 `warn` 时只打印（详见 `docs/SKILL.md` 阶段三 0.2 与下文第 4 条）。
-   - **原生环境音**：漫剧合成时会把 H3 生成的音轨作为环境音层混入（默认 `-18dB`，可用 `project.json` 的 `h3_ambience_gain_db` 调整，`"h3_ambience": false` 关闭）；MV 仍只用歌曲。
-4. **GPU 前提示词/参数门禁（`core/prompt_lint.py`，28 条规则）**：
+   - **提示词**：默认 Pika 严格使用 MiniMax H3 Ref2VA 六段结构：`subject_definitions`、`summary`、`retention_analysis`、`detailed_description`、`overall_soundscape`、`non_diegetic_music`。配置角色定妆图且启用 `pika_use_identity_reference` 时，`<Picture 1>` 定义角色身份，`<Picture 2>` 作为本镜场景与构图参考；单图时 `<Picture 1>` 作为本镜参考，不代表固定开场帧。画内 TTS 对白以 `<Audio 1>` 作为声音和时间参考。`detailed_description` 先写画风再写 `[Shot 1]`；对白/歌词逐字放在 `<d>[Chinese] ...</d>`，`retention_analysis` 只写参考保留关系。完整 `detailed_description` 通常以 350–500 个英文词为目标，这不是 `h3_motion_prompt` 单字段的字数要求。`h3_motion_prompt` 只提供动作与运镜：一个连贯主动作、物理过程和可见结果；FL2VA 还要逐步接近尾帧。运镜可省略，只有跟随、揭示或强调构图时才写；不要按情绪套模板，也不要每镜自动添加眨眼、呼吸、头发飘动或结尾停顿。
+   - **H3 音轨混合**：普通环境音默认 `-18dB`（可用 `project.json` 的 `h3_ambience_gain_db` 调整）；Pika 的 TTS 镜头静音 H3 生成音轨，再混入同一段参考 TTS，避免重复对白。pi-H3 FL2VA 保留 H3 原生对白音轨，并跳过该镜 TTS。
+4. **GPU 前提示词/参数门禁（`core/prompt_lint.py`，34 条规则）**：
    - 工程校验时自动跑在 `validate_project()` 里（`run_comic.py` / `run_mv.py` 启动即校验），覆盖 `project.json` 的提示词与参数口径，每条都带官方依据（Qwen-Image 2.1 / MiniMax H3 含 pi-H3 1.5 / Qwen3-TTS / ACE-Step 1.5）。档位取 `config.json` 的 `lint.prompt_lint`（`off` / `warn` / `error`）。
    - 覆盖的典型问题：`h3_range_notation`（区间写法）、`h3_shot_label_written_in`（手写 `[Shot N]` 或时间戳）、`h3_abstract_adjectives`（`cinematic` 一类抽象画质词）、`h3_thin_prompt` / `t2i_thin_prompt`（提示词过薄）、`tts_speaker_language_mismatch`（中文台词配到英/日原生声线）、`tts_line_overruns_shot`（台词超镜长）、`ace_seed_randomized`（BGM 未固定 seed）等。
-   - 手动复检（零 GPU 成本）：`python -m core.prompt_lint <project.json> --workflows t2i=workflows/t2i_comic_api.json,h3=workflows/h3_api.json,acestep=workflows/acestep_api.json --mode error --out lint.txt`；**工作流节点参数（`t2i_steps_low` 这类步数 / cfg / 画布 / seed 规则）只有带 `--workflows` 才查**，且只认 `t2i` / `h3` / `acestep` 三种 kind。
+   - 手动复检（零 GPU 成本，默认 Pika）：`python -m core.prompt_lint <project.json> --video-mode pika_ref2va --workflows t2i=workflows/t2i_comic_api.json,h3=workflows/h3_pika_ref2va_api.json,acestep=workflows/acestep_api.json --mode error --out lint.txt`；pi-H3 回退时改为 `--video-mode fl2va` 和 `h3=workflows/h3_api.json`。
 5. **本地 Qwen3-TTS 多角色配音（角色音色已真正生效）**：
    - 默认走 `tts_qwen3_custom_api.json`（`Qwen3CustomVoice`），按 `speaker` 映射到中文原生音色：`旁白` / `老者` → `Uncle_Fu`、`男主` → `Dylan`、`女主` → `Serena`、`反派` → `Eric`、`萝莉` → `Vivian`；工程顶层 `voice_presets` 可覆盖这张表，配音与 lint 读同一张。
    - 查表顺序是先按原标签、再按归一标签（`女机械师` → `女主`、`地底` → `旁白`），自由写的标签不会静默落到默认音色；lint 与配音共用同一张归一表。
@@ -156,6 +156,6 @@ D:\AI_Studio\
    - **0.1.10 之前渲染的 `output/tts/` 是脏数据**（预设没透传，全片都是模板写死的 `Serena`），重出配音前先把该目录删掉。
 6. **画风与标题动态解耦**：
    - 支持在 `project.json` 中自定义 `title`、`style_suffix`、`negative_prompt`，不同题材自动切换专属画风与 LRC 标题。
-   - `character_ref_image`（可选）：主角参考图路径，可写绝对路径或相对 `<STUDIO_DIR>` 的路径。首帧渲染会上传该图并接入 Qwen-Image 2.1 的 `image_1`，提示词中以 "Picture 1" 引用，用于跨镜锁定主角长相与服装；不填则按纯文本 `character_anchor` 生成，行为与旧版一致。
+   - `character_ref_image`（可选）：主角参考图路径，可写绝对路径或相对 `<STUDIO_DIR>` 的路径。首帧渲染会上传该图并接入 Qwen-Image 2.1 的 `image_1`，提示词中以 `<image1>` 引用，用于跨镜锁定主角长相与服装；不填则按纯文本 `character_anchor` 生成，行为与旧版一致。
 7. **剪映会员与积分提醒**：
    - 剪映的「补分辨率」和「AI 补帧」属于 AI Ultra 积分权益，仅会员无积分时不可用；普通 1080p 导出、字幕导入、拼接不受影响。

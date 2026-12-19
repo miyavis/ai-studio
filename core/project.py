@@ -8,12 +8,17 @@ from pathlib import Path
 from typing import Any
 
 from .h3_prompt import (
+    build_fl2va_prompt,
+    build_pika_ref2va_prompt,
     build_r2va_prompt,
     first_frame_clause,
-    has_camera_motion,
+    has_song_vocals,
     infer_onscreen_speaker,
     locked_off_phrases,
+    normalize_camera_terms,
     resolve_voice_mode,
+    _timeline_body,
+    tailframe_prompt,
 )
 from .prompt_lint import (
     SPEECH_SECONDS_PER_CHAR,
@@ -62,7 +67,7 @@ def _sentences(text: str) -> list[str]:
 
 
 def _lint_camera(project: dict, shots: list, source: str, mode: str) -> None:
-  """Reject locked-off boilerplate and shots without any camera movement."""
+  """Flag obsolete locked-camera boilerplate without requiring camera movement."""
   if mode == "off":
     return
   problems: list[str] = []
@@ -74,11 +79,6 @@ def _lint_camera(project: dict, shots: list, source: str, mode: str) -> None:
       problems.append(
           f"shots[{sid}].h3_motion_prompt 含锁机位模板（{'; '.join(phrases)}）"
       )
-    elif not has_camera_motion(motion):
-      problems.append(
-          f"shots[{sid}].h3_motion_prompt 没有任何摄影机运动（需使用 Push In / Pan / "
-          "Truck / Tilt / Pedestal / Arc Shot / Tracking Shot 等官方运镜词）"
-      )
   if not problems:
     return
   message = f"{source}: 运镜校验未通过 —— " + "；".join(problems)
@@ -87,8 +87,8 @@ def _lint_camera(project: dict, shots: list, source: str, mode: str) -> None:
     return
   raise ValueError(
       message
-      + "。请重写该镜的 h3_motion_prompt（见 docs/SKILL.md「运镜与动作设计铁律」），"
-        "或把 config.json 的 lint.camera_template 改为 \"warn\" 临时放行。"
+      + "。请把旧式锁机位描述改成官方词 Static Shot，或仅在有明确构图目的时描述运镜；"
+        "也可把 config.json 的 lint.camera_template 改为 \"warn\" 临时放行。"
   )
 
 
@@ -119,7 +119,8 @@ def measure_voice_durations(tts_dir: Path | str | None) -> dict[int, float]:
 
 
 def _lint_shots(project: dict, shots: list, source: str,
-                voice_durations: dict[int, float] | None = None) -> None:
+                voice_durations: dict[int, float] | None = None,
+                video_mode: str | None = None) -> None:
   """Soft checks: repeated boilerplate, off-screen speech, dead air."""
   anchor = str(project.get("character_anchor") or "")
   onscreen = str(project.get("onscreen_speaker") or "").strip() or infer_onscreen_speaker(anchor)
@@ -153,7 +154,7 @@ def _lint_shots(project: dict, shots: list, source: str,
     ):
       print(
           f"  [警告] {source}: shots[{sid}].emotion 是中文（{emotion}），"
-          f"pi-H3 1.5 的提示词正文需为英文，请补 emotion_en（英文语气描述）。"
+          f"H3 Ref2VA 的提示词正文需为英文，请补 emotion_en（英文语气描述）。"
       )
 
     if narration and "duration" in shot:
@@ -187,7 +188,43 @@ def _lint_shots(project: dict, shots: list, source: str,
             "无法对口型。"
         )
 
-    if voice_mode == "r2v":
+    pika_ref2va = str(video_mode or "").lower() == "pika_ref2va"
+    song_vocals = has_song_vocals(project)
+    if (
+        pika_ref2va and lip_sync is True and not project.get("tts_enabled", True)
+        and not song_vocals
+    ):
+      raise ValueError(
+          f"{source}: shots[{sid}].lip_sync=true 但 tts_enabled=false；"
+          "Pika Ref2VA 需要该镜 TTS 音频作为口型参考。"
+      )
+
+    if pika_ref2va:
+      audio_reference = bool(narration) and (
+          song_vocals or (voice_mode == "r2v" and bool(project.get("tts_enabled", True)))
+      )
+      prompt = build_pika_ref2va_prompt(
+          motion, project,
+          narration=narration,
+          emotion=str(shot.get("emotion_en") or emotion),
+          speaker=speaker,
+          onscreen_speaker=onscreen,
+          subject_visible=subject_visible,
+          composition=first_frame_clause(str(shot.get("keyframe_t2i_prompt") or "")),
+          duration=float(shot.get("duration") or 5.0),
+          audio_reference=audio_reference,
+          singing=song_vocals,
+      )
+      words = _detail_words(prompt)
+      if words < REF2VA_MIN_WORDS:
+        print(
+            f"  [警告] {source}: shots[{sid}] 的 Pika Ref2VA detailed_description 只有 {words} 词"
+            f"（官方完整参考生成通常建议 {REF2VA_MIN_WORDS}–500 词），建议补充与本镜相关的主体、构图、动作或环境细节。"
+        )
+    elif (
+        voice_mode == "r2v"
+        and str(video_mode or "").lower() not in ("fl2va", "i2va")
+    ):
       prompt = build_r2va_prompt(
           motion, project,
           narration=narration,
@@ -213,11 +250,43 @@ def _lint_shots(project: dict, shots: list, source: str,
       )
 
 
+def _validate_fl2va_shots(project: dict, shots: list, source: str) -> None:
+  """Check both endpoint-image prompts and a usable transition prompt per shot."""
+  for shot in shots:
+    sid = shot.get("shot_id")
+    first = shot.get("keyframe_t2i_prompt")
+    if not isinstance(first, str) or not first.strip():
+      raise ValueError(
+          f"{source}: shots[{sid}].keyframe_t2i_prompt 必须提供 FL2VA 首帧画面描述。"
+      )
+    if "keyframe_end_t2i_prompt" in shot and not isinstance(
+        shot.get("keyframe_end_t2i_prompt"), str
+    ):
+      raise ValueError(
+          f"{source}: shots[{sid}].keyframe_end_t2i_prompt 必须是字符串。"
+      )
+    end = tailframe_prompt(shot, project)
+    motion = str(shot.get("h3_motion_prompt") or "").strip()
+    duration = float(shot.get("duration", 5.0))
+    prompt = build_fl2va_prompt(motion, duration)
+    if not end.strip() or not motion:
+      raise ValueError(
+          f"{source}: shots[{sid}] 缺少 FL2VA 尾帧或首尾帧过渡描述。"
+      )
+    normalized_transition = _timeline_body(normalize_camera_terms(motion))
+    required = ("Picture 1", "Picture 2", "integrated_multimodal_description:")
+    if any(part not in prompt for part in required) or normalized_transition not in prompt:
+      raise ValueError(
+          f"{source}: shots[{sid}] 的 FL2VA 提示词未同时包含首帧、尾帧和完整过渡动作。"
+      )
+
+
 def validate_project(project: Any, source: str = "project.json",
                     camera_template: str | None = None,
                     voice_durations: dict[int, float] | None = None,
                     prompt_lint: str | None = None,
-                    voice_presets: dict[str, str] | None = None) -> dict:
+                    voice_presets: dict[str, str] | None = None,
+                    video_mode: str | None = None) -> dict:
   """Validate the common project/shot structure and return the original mapping.
 
   Validation is intentionally permissive about optional fields so older project
@@ -307,18 +376,21 @@ def validate_project(project: Any, source: str = "project.json",
       else str(_load_lint_cfg().get("camera_template") or "error").lower()
   )
   _lint_camera(project, shots, source, mode)
-  _lint_shots(project, shots, source, voice_durations)
+  if str(video_mode or "").lower() == "fl2va":
+    _validate_fl2va_shots(project, shots, source)
+  _lint_shots(project, shots, source, voice_durations, video_mode=video_mode)
 
   pl_mode = (
       str(prompt_lint).lower()
       if prompt_lint is not None
-      else str(_load_lint_cfg().get("prompt_lint") or "off").lower()
+      else str(_load_lint_cfg().get("prompt_lint") or "error").lower()
   )
   if pl_mode != "off":
     findings = lint_project(
         project,
         voice_presets=voice_presets,
         voice_durations=voice_durations,
+        video_mode=video_mode,
     )
     enforce(findings, mode=pl_mode, source=source)
   return project

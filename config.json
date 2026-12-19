@@ -5,8 +5,14 @@
   "comfy_output": "",
   "fps": 24,
   "delivery_size": {
-    "comic": [768, 1376],
-    "mv": [1376, 768]
+    "comic": [
+      768,
+      1376
+    ],
+    "mv": [
+      1376,
+      768
+    ]
   },
   "batch_size": 2,
   "max_batch_size": 8,
@@ -24,6 +30,7 @@
   "h3_audio_driven": {
     "enabled": true
   },
+  "h3_backend": "pika_h3_ref2va",
   "lint": {
     "camera_template": "error",
     "prompt_lint": "error"

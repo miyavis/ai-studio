@@ -93,23 +93,6 @@ class StructureMarkerTests(unittest.TestCase):
 
 
 class TagSanitisingTests(unittest.TestCase):
-  def test_bpm_and_key_are_dropped_when_params_are_set(self):
-    tags = run_mv._sanitize_music_tags("pop, piano, 128 bpm, G major", True, 128, "G major")
-    self.assertNotIn("bpm", tags.lower())
-    self.assertNotIn("major", tags.lower())
-    self.assertIn("pop", tags)
-    self.assertIn("piano", tags)
-
-  def test_bpm_and_key_are_kept_without_params(self):
-    tags = run_mv._sanitize_music_tags("pop, 128 bpm, G major", True)
-    self.assertIn("128 bpm", tags)
-    self.assertIn("G major", tags)
-
-  def test_vocal_conflicting_tags_are_still_purged(self):
-    tags = run_mv._sanitize_music_tags("pop, no vocals, instrumental", True)
-    self.assertNotIn("no vocals", tags)
-    self.assertNotIn("instrumental", tags)
-
   def test_step1_passes_sanitised_tags_and_budget(self):
     tags, _lyrics, duration = _generate({
         "lyrics": LONG_LYRICS,
