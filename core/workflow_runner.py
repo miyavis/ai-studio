@@ -44,7 +44,9 @@ from .workflow_template import find_nodes, matches, set_params
 
 TASK_TIMEOUT_SEC = int(CFG.get("task_timeout_sec", 14400) or 14400)
 FORCE_SHOTS = {int(i) for i in ((CFG.get("render_cache") or {}).get("force_shots") or [])}
-AUDIO_DRIVEN_ENABLED = bool((CFG.get("h3_audio_driven") or {}).get("enabled", True))
+# 旧 i2v+r2v 旁路开关已废弃：口型统一由 h3_backend 选择的后端处理
+# （Pika Ref2VA 用参考音频、pi-H3 FL2VA 用原生对白）。audio_driven 参数
+# 仅为兼容调用签名保留，不再从 config 读取。
 
 
 def _norm_ws(text: str) -> str:
@@ -746,8 +748,10 @@ def render_h3_videos(
     reference_audio_path: Path | None = None,
     reference_audio_offset: float = 0.0,
 ):
+  # 默认 False：两条受支持后端都不走 i2v+r2v 旁路（pika_ref2va 用参考
+  # 音频驱动口型，fl2va 用 H3 原生对白），该旁路只为兼容旧调用签名保留。
   if audio_driven is None:
-    audio_driven = AUDIO_DRIVEN_ENABLED
+    audio_driven = False
   video_mode = str(video_mode).lower()
   if video_mode not in ("i2va", "fl2va", "pika_ref2va"):
     raise ValueError(f"不支持的 H3 视频模式：{video_mode}")

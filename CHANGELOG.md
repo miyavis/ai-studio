@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 移除遗留的 `config.json` 字段 `h3_audio_driven.enabled`：口型路径现由 `h3_backend` 统一决定（Pika Ref2VA 参考音频 / pi-H3 FL2VA 原生对白），旧的 i2v+r2v 旁路开关不再被读取；`render_h3_videos(audio_driven=...)` 参数仅为兼容调用签名保留，默认 `False`。同步操作手册与验证结果文档。
+
 ## [0.2.1]
 
 ### Added

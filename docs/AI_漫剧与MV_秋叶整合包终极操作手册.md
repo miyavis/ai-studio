@@ -70,9 +70,8 @@ D:\AI_Studio\
      "task_timeout_sec": 14400,
      "render_cache": { "force_shots": [] },
      "refine": { "enabled": true, "apply_to": "all", "steps": 6, "denoise": 0.5 },
-     "h3_audio_driven": { "enabled": true },
      "h3_backend": "pika_h3_ref2va",
-     "lint": { "camera_template": "warn", "prompt_lint": "warn" }
+     "lint": { "camera_template": "error", "prompt_lint": "error" }
    }
    ```
 

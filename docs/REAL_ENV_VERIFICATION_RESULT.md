@@ -151,7 +151,7 @@
 | LatentSync 1.5（256/15 步，InsightFace 2.1 + 106 点） | 79 秒/镜、检测 128/129 帧通过（补了阈值/no-face-safe 补丁），但**嘴部糊化、脸部变形，质量不可用** |
 | **MiniMax H3 r2v 音画联合（pi-H3 1.5 2 步）** | **94 秒/镜，口型随台词开合、角色/场景基本保持**；端到端流水线验证通过 |
 
-最终决策：**口型放在 H3 生成阶段完成**，有台词的镜自动切 r2v，首帧作 `<Picture 1>`、TTS 作 `<Audio 1>`；无台词镜继续 i2v。不依赖任何后处理嘴型脚本，LongCat / LatentSync / MuseTalk 均已弃用并从代码中移除。r2v 身份保持接近但非像素级一致，需人工检查跨镜脸/服装；`config.json` 的 `h3_audio_driven.enabled=false` 可退回 i2v。
+最终决策：**口型放在 H3 生成阶段完成**，不依赖任何后处理嘴型脚本——LongCat / LatentSync / MuseTalk 均已弃用并从代码中移除。口型走哪条路径由 `config.json` 的 `h3_backend` 决定（默认 `pika_h3_ref2va`：参考图 + TTS/歌曲音频作口型参考；`pi_h3_fl2va` 回退：H3 原生生成对白与口型）。早期 `h3_audio_driven.enabled` 开关已随后端抽象移除。各方案身份保持均非像素级一致，需人工检查跨镜脸/服装。
 
 ### H3 提示词审计与重写（2026-12-12）
 
