@@ -100,7 +100,7 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
   keyscale = music_cfg.get("keyscale", "")
   norm_lyrics = _clean_lyrics(lyrics.strip())
   full_tags = _merge_and_clean_tags(music_cfg, bool(norm_lyrics), bpm, keyscale)
-  duration = _estimate_song_duration(
+  duration = float(music_cfg["duration"]) if music_cfg.get("fixed_duration") else _estimate_song_duration(
       lyrics,
       float(music_cfg.get("duration", 150)),
       float(music_cfg.get("intro_target", 8.0)),

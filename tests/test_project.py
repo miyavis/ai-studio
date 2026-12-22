@@ -215,6 +215,17 @@ class DeadAirLintTests(unittest.TestCase):
     def test_char_rate_estimate_reports_dead_air(self):
         self.assertIn("空档", self._lint(self._project(8.0)))
 
+    def test_song_timing_only_replaces_estimates_for_matching_lyrics(self):
+        project = self._project(8.0, "醒来吧")
+        project.update(tts_enabled=False, music={"duration": 8, "lyrics": "[chorus]\n醒来吧"})
+        self.assertNotIn("空档", self._lint(project))
+        self.assertIn("实测配音", self._lint(project, voice_durations={1: 2.0}))
+        project["tts_enabled"] = True
+        self.assertIn("空档", self._lint(project))
+        project["tts_enabled"] = False
+        project["shots"][0]["narration"] = "旁白"
+        self.assertIn("空档", self._lint(project))
+
     def test_measured_voice_replaces_the_estimate(self):
         report = self._lint(self._project(4.0), voice_durations={1: 3.2})
         self.assertNotIn("空档", report)

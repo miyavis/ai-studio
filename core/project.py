@@ -25,6 +25,7 @@ from .prompt_lint import (
     _estimate_speech_seconds,
     enforce,
     lint_project,
+    song_timed_lines,
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -125,6 +126,7 @@ def _lint_shots(project: dict, shots: list, source: str,
   anchor = str(project.get("character_anchor") or "")
   onscreen = str(project.get("onscreen_speaker") or "").strip() or infer_onscreen_speaker(anchor)
   measured = voice_durations or {}
+  sung_lines = song_timed_lines(project)
 
   counts: dict[str, list] = {}
   for shot in shots:
@@ -157,7 +159,7 @@ def _lint_shots(project: dict, shots: list, source: str,
           f"H3 Ref2VA 的提示词正文需为英文，请补 emotion_en（英文语气描述）。"
       )
 
-    if narration and "duration" in shot:
+    if narration and "duration" in shot and (measured.get(sid) or narration not in sung_lines):
       duration = float(shot["duration"])
       est_sec, desc = _estimate_speech_seconds(narration)
       voice = measured.get(sid)

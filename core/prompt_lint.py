@@ -196,6 +196,17 @@ def _words(text: str) -> int:
     return len(EN_WORD_RE.findall(text or ""))
 
 
+def song_timed_lines(project: dict) -> set[str]:
+    """Only sung cues use the song timeline instead of estimated speech rates."""
+    music = project.get("music")
+    if project.get("tts_enabled") is not False or not isinstance(music, dict) or not has_song_vocals(project):
+        return set()
+    return {
+        line.strip() for line in str(music["lyrics"]).splitlines()
+        if line.strip() and not line.strip().startswith(("[", "(", "（"))
+    }
+
+
 def _estimate_speech_seconds(text: str, *, slow: bool = False) -> tuple[float, str]:
     """同时支持纯中文、纯英文及中英混排的台词时长估算。"""
     cjk_count = len(CJK_RE.findall(text))
@@ -270,6 +281,7 @@ def lint_project(
     soundscape = str(project.get("h3_soundscape") or DEFAULT_SOUNDSCAPE)
     music_desc = str(project.get("h3_music") or DEFAULT_MUSIC)
     measured = voice_durations or {}
+    sung_lines = song_timed_lines(project)
 
     # 1. 全局拼接字段校验（style_suffix / character_anchor / h3_soundscape）
     conflicts = _negative_conflicts(style, negative)
@@ -597,7 +609,7 @@ def lint_project(
                     f"shots[{sid}].duration",
                     f"请求 {requested} 帧吸附到 {snapped} 帧，差 {requested - snapped} 帧（画内对白 / FL2VA 不可向下吸附）",
                 )
-            if narration:
+            if narration and (narration not in sung_lines or (isinstance(sid, int) and measured.get(sid))):
                 is_slow = bool(SLOW_RATE_RE.search(emotion))
                 est_sec, desc = _estimate_speech_seconds(narration, slow=is_slow)
                 actual_dur = measured.get(sid) if isinstance(sid, int) else None
@@ -618,6 +630,7 @@ def lint_project(
                         f"shots[{sid}].duration",
                         f"台词（{basis_tag} {effective_speech:.1f}s）装不进 {dur:.1f}s 镜长",
                     )
+            if narration:
                 presets = voice_presets or {}
                 preset = str(
                     presets.get(speaker)
