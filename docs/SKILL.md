@@ -151,7 +151,7 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
 #### 0.3 `emotion` 与台词字数（Qwen3-TTS 本地配音）
 
 - 只写**情绪与语气**（`克制着的愤怒，尾音发紧`），**禁止写语速词**（`语速很慢` / `缓慢` / `slowly`）。实测「语速很慢」把秒/字从 0.33 抬到约 0.50，短镜直接爆掉。
-- `language=Chinese` 时，`speaker` 只能用**中文原生**声线：`Vivian`(年轻女·亮) / `Serena`(年轻女·温) / `Uncle_Fu`(男·低沉) / `Dylan`(北京话男) / `Eric`(四川话男)。`Ryan` / `Aiden` 是英文原生，`Ono_Anna` 日语，`Sohee` 韩语——给中文台词用它们会触发 `tts_speaker_language_mismatch`。
+- 使用 CustomVoice 且 `language=Chinese` 时，`speaker` 映射到的预设只能用**中文原生**声线：`Vivian`(年轻女·亮) / `Serena`(年轻女·温) / `Uncle_Fu`(男·低沉) / `Dylan`(北京话男) / `Eric`(四川话男)。`Ryan` / `Aiden` 是英文原生，`Ono_Anna` 日语，`Sohee` 韩语——给中文台词用它们会触发 `tts_speaker_language_mismatch`。
 - 说话标签归一规则：自由标签会先按内置关键词归一到六类（女机械师→女主、地底→旁白），lint 和配音用的是同一次归一结果。
 - **台词字数按镜长反推**：中文按 `0.33s/字`、英文按 `0.42s/词`，加上 `0.5s` 尾音余量：**中文纯字数 ≤ (duration − 0.5) ÷ 0.33**（例如 4.0 秒镜 ≤10 字，5.0 秒镜 ≤13 字；若含英文缩写需额外留出 0.5 秒余量）。
 
@@ -164,6 +164,16 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
 - `language` 由脚本按器乐/人声自动处理：`lyrics` 为 `[Instrumental]` 或空时强制 `unknown`，带词演唱保留模板值（中文歌为 `zh`），不用手填。
 
 ### 1. 漫剧 `project.json` 规范
+
+**可选的锁定模式**适用于已定剪、使用本地后期配音的漫剧。顶层 `locked_comic` 默认关闭。开启时以下规则优先于本节的普通模式默认值，不适用于 MV。
+
+- 每镜显式填写数字 `duration`，范围 4–15 秒。先合计镜长，再写入 `music.duration`，总长上限 180 秒，允许误差 0.01 秒。纯器乐也须对齐。
+- 有台词时设置 `tts_enabled: true`、`tts_engine: "qwen3"`，使用本地 `workflows/tts_qwen3_api.json`。顶层按角色填写非空声线描述，例如 `"voice_design": {"林见": "冷静清晰的青年女声", "周岚": "温和的中年女声"}`。省略 `voice_presets`。
+- 每个非空 `narration` 都要显式填写与 `voice_design` 键完全一致的 `speaker` 和布尔值 `lip_sync: false`。例如 `"speaker": "林见", "narration": "少七秒。", "lip_sync": false`。台词正文不加角色前缀。需要原生口型时使用普通模式。
+- 本地配音缺失时停止，不切换到云端。实测配音时长加 0.35 秒超过镜长时，缩句或重录后复检。若重新分配镜长，同步更新总时长。更改声线或台词后检查同镜号的旧音频缓存，避免误用。
+
+**通用字段与普通模式默认值**
+
 - `title`：`<漫剧名称> · <当前集数>`
 - `compose`：默认一律填 **`true`**（自动合成完整 `成片.mp4`）。
 - `delivery_size`（可选）：`[宽, 高]`，默认取 `config.json` 的 `delivery_size.comic`（768×1376）。**开精修后必须让合成目标等于精修后的物理尺寸**，否则素材会被缩回 H3 基础分辨率。
@@ -181,7 +191,7 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
   | **A 写实 3D（默认，市面 AI 漫剧主流）** | `3D animation style, detailed skin pores and individual hair strands, glossy eyes, shallow depth of field, dramatic rim light, high contrast` | `low quality, blurry, deformed, extra limbs, bad hands, watermark, on-image text, cartoon, flat shading` | 都市爽文、异能、打脸、悬疑、科幻、现代情感 |
   | **B 2D 动画** | `hand-painted Japanese anime style, clean line art, cel shading, dramatic lighting, high contrast` | `photorealistic, 3d render, low quality, extra limbs, watermark, on-image text` | 日漫改编、轻小说、唯美/童话 |
 
-- `music`：`duration` 设为略大于全片分镜总时长（避免片尾断音）；**`lyrics`=`"[Instrumental]"` 负责"纯音乐"这件事**，`tags` 只写曲风与器乐，不要写 `no vocals` / `instrumental`，并加上 `"seed": <整数>` 固定编曲。
+- `music`：锁定模式按分镜总秒数填写。普通模式下 `duration` 设为略大于全片分镜总时长（避免片尾断音）；**`lyrics`=`"[Instrumental]"` 负责"纯音乐"这件事**，`tags` 只写曲风与器乐，不要写 `no vocals` / `instrumental`，并加上 `"seed": <整数>` 固定编曲。
 - `shots`（根据剧情长度动态安排约 20～36 个镜头，**每镜 `duration` 固定 4.0～15.0 秒**）：
   - `duration`：**H3 官方输出时长 4.0～15.0 秒，低于 4.0 秒直接报错**。
   - `keyframe_t2i_prompt`：静态首帧英文提示词，**按 0.1 的八段骨架写成连续散文**；**凡是无人空镜或仅出现配角的镜头，必须加上 `"no_anchor": true`**。
@@ -189,8 +199,8 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
   - `h3_motion_prompt`：**只写动作与运镜，按 0.2 写成一条连续散文**（不写 `[Shot N]` 标签、不写任何时间戳或区间）。写清起始状态、一个连贯主动作、物理过程和可见结果；需要时增加一个直接相关的反应。摄影机运动可省略；只有明确的跟随、揭示或强调目的时才写。呼吸、视线、重心、衣发等微动作只在本镜确实需要时补充，不要当成每镜固定模板。
 - **静机位写法**：需要锁定构图时使用官方词 `Static Shot`。旧式模板句可能触发提示；没有摄影机运动时可直接省略运镜，不必为了通过校验虚构推拉摇移。
   - `is_climax`：普通镜 `false`，全集最燃的 6 镜以内填 `true`。
-  - `speaker`：该镜说话角色标签，严格从 `["旁白", "男主", "女主", "反派", "萝莉", "老者"]` 中选用（或在顶层写 `"voice_presets"` 覆盖映射）。
-  - `lip_sync`（可选布尔）：**只有画内主角真的开口、且嘴在画面里看得见时才填 `true`**（正脸/侧脸开口镜）。旁白、画外音、背影、只出手部的镜一律 `false`。
+  - `speaker`：锁定模式填角色名。普通模式默认从 `["旁白", "男主", "女主", "反派", "萝莉", "老者"]` 中选用（或在顶层写 `"voice_presets"` 覆盖映射）。
+  - `lip_sync`（布尔）：锁定模式有台词时必填 `false`。普通模式下可选，**只有画内主角真的开口、且嘴在画面里看得见时才填 `true`**（正脸/侧脸开口镜）。旁白、画外音、背影、只出手部的镜一律 `false`。
   - `emotion`（可选）：中文情绪语气微调指令（**不写语速**）。
   - `emotion_en`（可选）：同一情绪的**英文**描述（如 `"calmly, with a hint of hatred"`），会用于 H3 对白镜的英文语气提示。
   - `narration`：该镜纯净中文台词/旁白（字数按镜长反推，不要带角色名前缀，**不要写省略号 `……` / `...`**）。
@@ -260,7 +270,7 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
    - 合并 `tags` 与 `tags_extra` 后统一净化并去重，由 ACE-Step 1.5 根据 `[intro]` 一次性原生编曲出完整歌曲 `song.flac`。
    - 借助 `mediakit-cli` 识别真实首句起唱与末句结束时间，自动裁切过长前奏/尾奏并做平滑淡入淡出（输出 `song_clean.flac`）。
 2. **漫剧双引擎多角色配音 + 硬字幕直出（已内置 `run_comic.py`）**：
-   - 优先调用本地 `Qwen3CustomVoice`（按 `QWEN3_VOICE_PRESETS` 锁定中文原生声线与固定角色种子），缺工作流时退回云端 `Edge-TTS`，配音完毕自动释放显存。
+   - 锁定模式使用本地 VoiceDesign 后混，禁止云端回退。普通模式未指定声线设计时优先调用本地 `Qwen3CustomVoice`（按 `QWEN3_VOICE_PRESETS` 锁定中文原生声线与固定角色种子），缺工作流时退回云端 `Edge-TTS`，配音完毕自动释放显存。
    - 默认 Pika 将画内对白 TTS 同时送作 Ref2VA 音频参考，并在成片中混入同一段 TTS；MV 按镜裁切歌曲片段作音频参考，成片仍使用完整歌曲。TTS 镜头静音 H3 生成音轨以避免重复。使用 pi-H3 FL2VA 时则保留 H3 原生对白音轨，跳过该镜 TTS 混音。最终混合 TTS（`+2dB`）、BGM（`-20dB`）和普通 H3 环境音（默认 `-18dB`），再烧录竖屏底部硬字幕。
 3. **H3 后端与采样配置**：
    - 默认 MV 与漫剧使用 Pika H3 Flex Ref2VA：INT8 底模、Pika Ref2VA LoRA、LCM / 6 步 / CFG 1.0；切换 pi-H3 时使用 pi-Flow Scheduler 的 2 步工作流，漫剧启用 FL2VA 首尾帧，MV 使用 I2V。

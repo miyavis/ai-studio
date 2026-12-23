@@ -254,6 +254,32 @@ def _voice_request(shot: dict, custom_design: dict, base_seed: int,
   }
 
 
+def validate_locked_comic(project: dict) -> None:
+  """Opt-in check for fixed edits with named, post-mixed VoiceDesign dialogue."""
+  if not project.get("locked_comic"):
+    return
+  shots = project["shots"]
+  durations = [shot.get("duration") for shot in shots]
+  if any(type(d) not in (int, float) or not 4 <= d <= 15 for d in durations):
+    raise ValueError("locked_comic: 每镜 duration 必须为 4–15 秒")
+  target = (project.get("music") or {}).get("duration")
+  if type(target) not in (int, float) or not (0 < target <= 180 and abs(sum(durations) - target) <= 0.01):
+    raise ValueError("locked_comic: music.duration 必须等于分镜总秒数且不超过 180 秒")
+  design = project.get("voice_design") or {}
+  for shot in shots:
+    if not str(shot.get("narration") or "").strip():
+      continue
+    name = str(shot.get("speaker") or "").strip()
+    if not name or not isinstance(design.get(name), str) or not design[name].strip():
+      raise ValueError(f"镜 {shot['shot_id']} 缺少 speaker 对应的 voice_design：{name}")
+    if shot.get("lip_sync") is not False:
+      raise ValueError(f"镜 {shot['shot_id']} 后期配音须显式设置 lip_sync=false")
+    if (not project.get("tts_enabled", True) or project.get("voice_presets")
+        or str(project.get("tts_engine", "qwen3")).lower() != "qwen3"
+        or not TTS_QWEN3_WF_PATH.is_file()):
+      raise ValueError("locked_comic: 需要本地 Qwen3 VoiceDesign 工作流，禁止混用预设或云端回退")
+
+
 def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=None,
                            native_h3_dialogue: bool = False) -> list:
   base_durs = [float(s.get("duration", 5.0)) for s in shots]
@@ -328,6 +354,8 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
         continue
       print(f"  -> 第 {sid:03d} 镜由 H3 原生生成对白与口型，已有 TTS 仅用于时长参考。")
 
+    if not audio_file and project.get("locked_comic"):
+      raise RuntimeError(f"镜 {sid} 本地配音缺失，已阻止云端回退")
     if not audio_file:
       try:
         import edge_tts  # noqa: F401
@@ -346,6 +374,8 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
 
     if audio_file and audio_file.exists():
       need = max(orig_dur, round(media_dur(audio_file) + 0.35, 2))
+      if project.get("locked_comic") and need > orig_dur:
+        raise ValueError(f"镜 {sid} 配音含尾留需 {need:.2f}s，超出锁定镜长 {orig_dur}s")
       if need > H3_MAX_SECONDS:
         print(
             f"  [提示] 第 {sid:03d} 镜配音需 {need:.2f}s，超过 H3 训练上限 {H3_MAX_SECONDS:.0f}s，"
@@ -580,6 +610,7 @@ def main():
         voice_presets=effective_voice_presets(project),
         video_mode=video_mode,
     )
+    validate_locked_comic(project)
     keyframes_dir, out_dir = work_dir / "keyframes", work_dir / "output"
     keyframes_dir.mkdir(exist_ok=True)
     out_dir.mkdir(exist_ok=True)

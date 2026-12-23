@@ -4,6 +4,14 @@
 > 本文件记录本分支相对 `main` 的全部变更（2026-12-09）；`0.1.0` 段为基线累计记录。  
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.2.3]
+
+### Added
+
+- `run_comic.py` 新增可选的 `locked_comic` 模式，默认关闭。启用后，每镜限 4–15 秒，`music.duration` 不超过 180 秒，须与分镜总时长相差不超过 0.01 秒，纯器乐工程同样校验。
+- 锁定模式下，有台词的镜头须按 `speaker` 精确匹配本地 Qwen3 `voice_design`，并显式设置 `lip_sync: false`。本地配音缺失时停止，不回退到 Edge-TTS。实测配音加 0.35 秒尾留超过镜长时停止，避免自动延长镜头。
+- `tests/test_locked_comic.py` 覆盖声线写入工作流、配置校验、禁止云端回退和配音超时。`docs/SKILL.md` 同步锁定模式的工程生成规则。
+
 ## [0.2.2]
 
 ### Changed
