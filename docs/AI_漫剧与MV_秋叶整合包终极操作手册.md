@@ -40,7 +40,7 @@ D:\AI_Studio\
 ├── docs\                            <-- 文档目录（SKILL.md / 操作手册 / 优化计划）
 │   ├── SKILL.md                     <-- 豆包桌面端技能配置文件（导入豆包即可全自动对话出片）
 │   ├── AI_漫剧与MV_秋叶整合包终极操作手册.md  <-- 本文档
-│   └── OPTIMIZATION_PLAN.md         <-- 代码优化落地计划与进度
+│   └── PRODUCTION_GUIDE.md          <-- 可选视觉导演工作流与实机验收
 ├── config.json                      <-- 全局配置（自动探测 Python 与输出路径）
 ├── run_comic.py                     <-- 竖屏漫剧核心脚本
 ├── run_mv.py                        <-- 横屏 MV 核心脚本

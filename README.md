@@ -2,7 +2,7 @@
 
 本地 ComfyUI（秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
 
-> 当前分支 `optimize/pipeline-reliability` 正在执行可靠性优化，进度见 `docs/OPTIMIZATION_PLAN.md`。
+> 0.7.0 视觉导演工作流为可选功能，旧生产入口不变。详见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
 
 ## 功能一览
 
@@ -71,7 +71,7 @@
 - **连不上 8188**：先启动秋叶 ComfyUI，确认网页能打开再重跑；脚本支持断点续跑。
 - **缺模型**：查看对应 `workflows\*.json` 里的权重名，到整合包 `ComfyUI\models` 下逐项核对。
 - **二采 OOM**：先把 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、降低 `refine.steps` / `refine.denoise`。
-- **运行中断 / 部分失败**：脚本会打印逐镜状态汇总（`success` / `failed` / `skipped` / `fallback`）；任一阶段或镜头失败时以退出码 1 结束，启动器（`.bat` / `.ps1`）会把该退出码传给调用方。成功文案只在零失败时打印。详见 `docs/OPTIMIZATION_PLAN.md` 步骤 8。
+- **运行中断 / 部分失败**：脚本会打印逐镜状态汇总（`success` / `failed` / `skipped` / `fallback`）；任一阶段或镜头失败时以退出码 1 结束，启动器（`.bat` / `.ps1`）会把该退出码传给调用方。成功文案只在零失败时打印。详见 [流程与工作流对照](docs/流程与工作流对照.md)。
 
 ## 测试与文档
 
@@ -84,7 +84,7 @@ python -m unittest discover -s tests
 
 - `docs/SKILL.md`：创作阶段契约、`project.json` 字段规范与素材保留规则
 - `docs/AI_漫剧与MV_秋叶整合包终极操作手册.md`：面向创作者的图文操作手册
-- `docs/OPTIMIZATION_PLAN.md`：可靠性优化计划与进度，含「自动化边界与人工职责」
+- [视觉导演工作流](docs/PRODUCTION_GUIDE.md)：0.5–0.7 资产、路由、审批、质检、后期及实机验收。
 - `CHANGELOG.md`：本分支全部变更记录
 
 ## 流程与工作流核对
