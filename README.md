@@ -2,7 +2,7 @@
 
 本地 ComfyUI（秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
 
-> 0.7.0 视觉导演工作流为可选功能，旧生产入口不变。详见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
+> **0.7.0**：可选视觉导演工作流，新增多视角资产、可验证镜头路由、审批、质检、后期与成本统计。旧生产入口不变。详见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
 
 ## 功能一览
 
@@ -197,3 +197,18 @@ python run_comic.py <项目目录> --confirm-voice 1
 - **MV** 的每镜输入是原曲的对应切片。仅当它与成片该镜的唯一完整音轨窗口一致时标 `fully_copy`；模型帧格吸附、片尾截断/补齐或累计舍入导致窗口不一致时标 `partially_copy`。成片继续独立使用原音轨。有画内演唱者时只让该角色对词；只听原曲、画内人不唱时，把 `lip_sync` 设为 `false`，不另指定画外歌手，歌词仅是时间点，不新建说话人。若确实是一个独立画外歌手，则通过 `speaker` 指明不在画面中的歌手；画内人物不跟唱。无词片段也不会虚构台词。
 - 仅借音色时标 `reference`，不要求复制原台词、信号或音节时序。关闭口型时，也请避免在 `h3_motion_prompt` 中同时指挥画内人物开口说话或唱歌。这些标记仅表达意图，不保证模型逐帧对齐或无损复制音频。离线预检可指定 `python -m core.prompt_lint project.json --video-mode pika_ref2va --production-kind mv`（或 `comic`）。
 - 规范：[Pika 官方 Ref2VA 指南](https://github.com/Pika-Labs/Pika-H3-Flex/blob/main/docs/prompt-guidance.md)、[MiniMax 完整参考指南](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)。
+
+## 0.5–0.7：可选视觉导演流程
+
+配置 `project.production.enabled: true` 及明确的本地视觉工作流后：
+
+```powershell
+python production.py <项目目录> plan
+python production.py <项目目录> review <plan_id>
+python production.py <项目目录> approve <plan_id>
+python production.py <项目目录> render 1 <plan_id>
+python production.py <项目目录> qc --shot 1
+python production.py <项目目录> report
+```
+
+审批与当前项目、素材和模板版本绑定；技术失败不能跳过，候选与原素材不会被覆盖。控制图和遮罩需实际连接受支持的 ComfyUI 图。本仓库单参考 Qwen 样例与 [60 秒纯视觉基准](examples/production-benchmark/project.json) 已通过静态/模拟验收，尚未验证真 GPU 画质和口型。详见 [导演指南](docs/PRODUCTION_GUIDE.md)。
