@@ -212,3 +212,7 @@ python production.py <项目目录> report
 ```
 
 审批与当前项目、素材和模板版本绑定；技术失败不能跳过，候选与原素材不会被覆盖。控制图和遮罩需实际连接受支持的 ComfyUI 图。本仓库单参考 Qwen 样例与 [60 秒纯视觉基准](examples/production-benchmark/project.json) 已通过静态/模拟验收，尚未验证真 GPU 画质和口型。详见 [导演指南](docs/PRODUCTION_GUIDE.md)。
+
+## 版本发布
+
+主分支 `main` 的提交会先运行离线测试。只有 CHANGELOG 最新稳定版本比所有现有版本标签更新，GitHub Actions 才会自动创建同一经过测试提交的版本 Tag 和 Release；版本已存在则跳过，不重复发布、不覆盖旧标签。发布新版本时调整 CHANGELOG 顶部的 `## [x.y.z]` 标题并写清版本说明，普通提交无需改版本号。已有标签若尚无 Release，可使用 Actions 的手动执行指定标签恢复；已发布的 Release 不修改。

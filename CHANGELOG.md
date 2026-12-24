@@ -4,6 +4,10 @@
 > 本文件记录累计版本变更；`0.1.0` 段为基线累计记录。
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+- GitHub Actions 在 main 推送后运行离线测试；只有 CHANGELOG 最新稳定版本未创建且高于现有版本时自动创建 Tag 与 Release。现有标签和 Release 不覆盖；支持手动恢复未完成的已有标签发布。
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

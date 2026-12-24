@@ -1,68 +1,66 @@
-name: Publish release
+name: Test and publish release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - '[0-9]*'
       - 'v[0-9]*'
-    branches:
-      - main
-    paths:
-      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag
+        description: Existing version tag to publish if it has no Release
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+# Keep a single publisher at a time. A stale main run also checks remote HEAD
+# before creating a tag, so ordinary rapid pushes cannot publish old code.
+concurrency:
+  group: ai-studio-version-release
+  cancel-in-progress: false
 
 jobs:
-  release:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
           fetch-depth: 0
-      - name: Select version and extract notes
-        id: notes
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install offline test dependencies
+        run: |
+          python -m pip install Pillow
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          node --version
+      - name: Run offline regression suite
+        run: python -m unittest discover -s tests
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          fetch-depth: 0
+      - name: Select version and publish only if new
         env:
           EVENT: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          python - <<'PY'
-          import os, re, subprocess
-          from pathlib import Path
-          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
-          sections = list(re.finditer(r"^## \[(\d+\.\d+\.\d+)\][^\n]*$", text, re.M))
-          if not sections:
-              raise SystemExit("No version section in CHANGELOG.md")
-          tag = (os.environ["INPUT_TAG"] if os.environ["EVENT"] == "workflow_dispatch"
-                 else os.environ["REF_NAME"] if os.environ["REF_TYPE"] == "tag"
-                 else sections[0].group(1))
-          if not re.fullmatch(r"v?\d+\.\d+\.\d+", tag):
-              raise SystemExit("Invalid version tag")
-          subprocess.run(["git", "rev-parse", "--verify", "refs/tags/" + tag], check=True)
-          tagged = subprocess.check_output(["git", "show", tag + ":CHANGELOG.md"], text=True, encoding="utf-8")
-          version = tag.removeprefix("v")
-          match = re.search(r"^## \[" + re.escape(version) + r"\][^\n]*\n(.*?)(?=^## |\Z)", tagged, re.M | re.S)
-          if not match or not match.group(1).strip():
-              raise SystemExit("Missing release notes for " + tag)
-          Path("release-notes.md").write_text(match.group(1).strip() + "\n", encoding="utf-8")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write("tag=" + tag + "\n")
-          PY
-      - name: Publish or update release
-        env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.notes.outputs.tag }}
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --notes-file release-notes.md
-          else
-            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file release-notes.md
-          fi
+        run: python3 .github/scripts/release.py
