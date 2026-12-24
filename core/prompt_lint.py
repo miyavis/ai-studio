@@ -25,7 +25,7 @@ from .h3_prompt import (
     build_pika_ref2va_prompt,
     build_r2va_prompt,
     first_frame_clause,
-    has_song_vocals,
+    has_song_vocals, pika_preflight_audio, pika_planned_relations,
     normalize_camera_terms,
     resolve_shot_cast,
     resolve_voice_mode,
@@ -273,6 +273,7 @@ def lint_project(
     bgm_seed_source: Any = ...,
     voice_durations: dict[int, float] | None = None,
     video_mode: str | None = None,
+    production_kind: str | None = None,
 ) -> list[Finding]:
     """按 project.json 校验拼装前与拼装后的首帧 / H3 / TTS / ACE-Step 四类提示词与参数。"""
     findings: list[Finding] = []
@@ -282,6 +283,7 @@ def lint_project(
     anchor = str(project.get("character_anchor") or "")
     soundscape = str(project.get("h3_soundscape") or DEFAULT_SOUNDSCAPE)
     music_desc = str(project.get("h3_music") or DEFAULT_MUSIC)
+    plans = pika_planned_relations(project, production_kind, fps) if video_mode == "pika_ref2va" else {}
     measured = voice_durations or {}
     sung_lines = song_timed_lines(project)
 
@@ -481,11 +483,8 @@ def lint_project(
                  "lip_sync=true 要求当前镜头有台词且说话人属于画内 cast")
         fl2va = str(video_mode or "").lower() == "fl2va"
         pika_ref2va = str(video_mode or "").lower() == "pika_ref2va"
-        song_vocals = has_song_vocals(project)
-        is_pika_audio_ref = (
-            pika_ref2va and bool(narration)
-            and (song_vocals or (voice_mode == "r2v" and bool(project.get("tts_enabled", True))))
-        )
+        pika_audio = pika_preflight_audio(project, shot, voice_mode, production_kind, plans) if pika_ref2va else {}
+        is_pika_audio_ref = bool(pika_audio.get("audio_reference"))
         is_r2v = (
             voice_mode == "r2v" and not fl2va and not pika_ref2va
             and str(video_mode or "").lower() != "i2va"
@@ -546,8 +545,7 @@ def lint_project(
                 subject_visible=subject_visible,
                 composition=comp,
                 duration=float(shot.get("duration") or H3_MIN_SEC),
-                audio_reference=is_pika_audio_ref,
-                singing=song_vocals,
+                **pika_audio,
             )
             ref2va_sections = re.findall(
                 r"(?m)^(subject_definitions|summary|retention_analysis|detailed_description|"
@@ -881,12 +879,14 @@ def main(argv: list[str] | None = None) -> int:
         "--video-mode", default="i2va",
         choices=("i2va", "fl2va", "pika_ref2va"),
     )
+    ap.add_argument("--production-kind", choices=("mv", "comic"),
+                    help="指定实际生产入口，以便预检使用相同的 Pika 音轨用途")
     ap.add_argument("--out", default="", help="把完整报告写入文件（Windows 控制台中文会乱码）")
     args = ap.parse_args(argv)
 
     raw = Path(args.project).read_text(encoding="utf-8-sig")
     proj = json.loads(re.sub(r"^\ufeff", "", raw))
-    findings = lint_project(proj, video_mode=args.video_mode)
+    findings = lint_project(proj, video_mode=args.video_mode, production_kind=args.production_kind)
     music = proj.get("music") or {}
     bgm_seed = music.get("seed") if isinstance(music, dict) else None
     for pair in filter(None, args.workflows.split(",")):

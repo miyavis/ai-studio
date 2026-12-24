@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from core.comfy_client import BASE_DIR, CFG, FPS, load_json_tolerant, resolve_target_dir
+from core.h3_prompt import mv_mix_frames, pika_mv_audio_relations
 from core.h3_backend import select_h3_backend
 from core.pipeline import has_failures, print_status_summary, run_pipeline, stage_banner, temporary_work_dir
 from core.project import validate_project
@@ -433,10 +434,7 @@ def step4_compose(project: dict, shots: list, out_dir: Path, durations: list,
 
   print(stage_banner(MV_STAGES, "字幕与成片合成", "逐段重编码 + 合成 MV 成片"))
   total = media_dur(audio)
-  frames_all = [max(1, int(round(float(durations[i]) * FPS))) for i in range(len(shots))]
-  gap = max(1, int(round(total * FPS))) - sum(frames_all)
-  if gap:
-    frames_all[-1] = max(1, frames_all[-1] + gap)
+  frames_all = mv_mix_frames(durations, total, FPS)
 
   with temporary_work_dir(out_dir / "_compose") as tmp:
     target_size = delivery_size(
@@ -475,7 +473,7 @@ def main():
     backend, selected_mode = select_h3_backend(project, CFG)
     video_mode = "pika_ref2va" if selected_mode == "pika_ref2va" else "i2va"
     video_wf_path = H3_PIKA_WF_PATH if video_mode == "pika_ref2va" else H3_WF_PATH
-    validate_project(project, str(project_path), video_mode=video_mode)
+    validate_project(project, str(project_path), video_mode=video_mode, production_kind="mv")
     keyframes_dir, out_dir = work_dir / "keyframes", work_dir / "output"
     keyframes_dir.mkdir(exist_ok=True)
     out_dir.mkdir(exist_ok=True)
@@ -509,6 +507,7 @@ def main():
 
     def videos(validated, state):
       ensure_storyboard_review(validated, work_dir, state["durations"])
+      relations = pika_mv_audio_relations(ordered_shots(validated), state["durations"], FPS) if video_mode == "pika_ref2va" else {}
       if not quality_enabled(validated) and validated.get("review", {}).get("enabled", True):
         from core.mv_review import check_review
         shots = ordered_shots(validated)
@@ -520,7 +519,7 @@ def main():
               label="MV 视频", project=validated, audio_driven=False,
               video_mode=video_mode, reference_audio_path=(
                   state["audio"] if video_mode == "pika_ref2va" else None),
-              reference_audio_offset=offset,
+              reference_audio_offset=offset, reference_audio_relation=relations,
           )
           if result.get(shot["shot_id"]) not in ("success", "skipped"):
             raise RuntimeError(f"第 {shot['shot_id']} 镜渲染失败")
@@ -534,6 +533,7 @@ def main():
           audio_driven=False,
           video_mode=video_mode,
           reference_audio_path=(state["audio"] if video_mode == "pika_ref2va" else None),
+          reference_audio_relation=relations,
       )
       state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
 
@@ -558,7 +558,7 @@ def main():
     run_pipeline(
         project,
         [(name, callbacks[name]) for name in MV_STAGES],
-        str(project_path), state=state, video_mode=video_mode,
+        str(project_path), state=state, video_mode=video_mode, production_kind="mv",
     )
     print_status_summary(state)
     if has_failures(state):

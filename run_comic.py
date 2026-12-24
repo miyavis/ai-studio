@@ -636,7 +636,7 @@ def main():
                          if isinstance(s, dict) and type(s.get("shot_id")) is int
                          and (path := _find_voice(work_dir / "output" / "tts", project, s))},
         voice_presets=effective_voice_presets(project),
-        video_mode=video_mode,
+        video_mode=video_mode, production_kind="comic",
     )
     validate_locked_comic(project)
     if confirm_sid is not None:
@@ -714,7 +714,7 @@ def main():
     run_pipeline(
         project,
         [(name, callbacks[name]) for name in COMIC_STAGES],
-        str(project_path), state=state, video_mode=video_mode,
+        str(project_path), state=state, video_mode=video_mode, production_kind="comic",
     )
     print_status_summary(state)
     if has_failures(state):

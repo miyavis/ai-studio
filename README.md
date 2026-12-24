@@ -189,3 +189,11 @@ python run_comic.py <项目目录> --confirm-voice 1
 
   该命令仅记录已有素材与当前台词的绑定，不会创建、上传或改写音轨；需要该镜恰好存在一个可读、有效时长的 `output/tts/voice_001.flac`（也支持 wav、mp3）。换台词、说话人、声线设置或录音内容后旧绑定会失效，原素材保留；先确认当前正确素材，再继续。
 - ComfyUI 历史记录截断时会按未完成任务 ID 限频补查，不重复提交；允许在仓库外使用项目路径。
+
+
+### Pika Ref2VA：已有音轨与嘴型
+
+- **漫剧画内对白**：相应角色跟随已绑定录音的音节、停顿和收尾，其他人闭嘴聆听。该录音是最终混音里的一层，提示标为 `partially_copy`。**后配旁白**不上传音频，提示只要求画内人物自然反应、保持闭嘴，不虚构 `<Audio 1>`。
+- **MV** 的每镜输入是原曲的对应切片。仅当它与成片该镜的唯一完整音轨窗口一致时标 `fully_copy`；模型帧格吸附、片尾截断/补齐或累计舍入导致窗口不一致时标 `partially_copy`。成片继续独立使用原音轨。有画内演唱者时只让该角色对词；只听原曲、画内人不唱时，把 `lip_sync` 设为 `false`，不另指定画外歌手，歌词仅是时间点，不新建说话人。若确实是一个独立画外歌手，则通过 `speaker` 指明不在画面中的歌手；画内人物不跟唱。无词片段也不会虚构台词。
+- 仅借音色时标 `reference`，不要求复制原台词、信号或音节时序。关闭口型时，也请避免在 `h3_motion_prompt` 中同时指挥画内人物开口说话或唱歌。这些标记仅表达意图，不保证模型逐帧对齐或无损复制音频。离线预检可指定 `python -m core.prompt_lint project.json --video-mode pika_ref2va --production-kind mv`（或 `comic`）。
+- 规范：[Pika 官方 Ref2VA 指南](https://github.com/Pika-Labs/Pika-H3-Flex/blob/main/docs/prompt-guidance.md)、[MiniMax 完整参考指南](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)。

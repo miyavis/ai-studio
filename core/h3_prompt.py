@@ -10,6 +10,8 @@ full-reference mode (Ref2VA)
 from __future__ import annotations
 
 import re
+from math import isclose
+from .h3_grid import h3_frames_for_duration
 from dataclasses import dataclass
 
 ALIGNMENT_LINE = (
@@ -505,6 +507,68 @@ def build_r2va_prompt(
   )
 
 
+def mv_mix_frames(durations: list, total: float, fps: int) -> list[int]:
+  """Single source of truth for how MV composition rounds/corrects shot slots."""
+  frames = [max(1, int(round(float(d) * fps))) for d in durations]
+  if frames:
+    frames[-1] = max(1, frames[-1] + max(1, int(round(total * fps))) - sum(frames))
+  return frames
+
+
+def pika_mv_audio_relations(shots: list, durations: list, fps: int) -> dict:
+  """Compare each *supplied* excerpt against its actual frame-rounded final slot.
+
+  The MV preparation step guarantees sum(durations) is the original track's
+  duration. Before ASR, callers can use the authored durations as an estimate.
+  The slicer writes times to millisecond precision; for everything else default
+  conservatively to partial reuse (including padded tails or a shifted start).
+  """
+  total = sum(durations)
+  if len(shots) != len(durations):
+    raise ValueError("镜头数与时长数不匹配")
+  final_frames = mv_mix_frames(durations, total, fps)
+  src_start, output_start, result = 0.0, 0, {}
+  for shot, dur, slot in zip(shots, durations, final_frames):
+    render_frames = h3_frames_for_duration(dur, fps)
+    begin, length = round(src_start, 3), round(render_frames / fps, 3)
+    exact = (slot == render_frames and
+             isclose(begin, output_start / fps, rel_tol=0, abs_tol=0.00051) and
+             begin + length <= total + 0.00101)
+    result[shot["shot_id"]] = "fully_copy" if exact else "partially_copy"
+    src_start += dur
+    output_start += slot
+  return result
+
+
+def pika_planned_relations(project: dict, production_kind: str | None, fps: int = 24) -> dict:
+  """Preflight estimate only; the render path uses measured post-ASR durations."""
+  mv = production_kind == "mv" if production_kind is not None else has_song_vocals(project)
+  if not mv:
+    return {}
+  rows = [s for s in project.get("shots", []) if isinstance(s, dict) and type(s.get("shot_id")) is int]
+  rows.sort(key=lambda shot: shot["shot_id"])
+  try:
+    return pika_mv_audio_relations(rows, [float(s.get("duration", 4)) for s in rows], fps)
+  except (TypeError, ValueError, OverflowError):
+    return {}  # The structural validator reports invalid durations separately.
+
+
+def pika_preflight_audio(project: dict, shot: dict, voice_mode: str,
+                         production_kind: str | None = None, mv_relations: dict | None = None) -> dict:
+  """Predict the supported pipeline's wiring for validation, not file availability.
+
+  Rendering supplies its actual source. Legacy stand-alone lint callers without
+  a pipeline hint keep the lyrics-based MV heuristic.
+  """
+  mv = production_kind == "mv" if production_kind is not None else has_song_vocals(project)
+  voice = (not mv and voice_mode == "r2v" and bool(shot.get("narration"))
+           and bool(project.get("tts_enabled", True)))
+  relation = (mv_relations or {}).get(shot.get("shot_id"), "partially_copy") if mv else "partially_copy"
+  return dict(audio_reference=mv or voice, audio_relation=relation,
+              singing=mv and has_song_vocals(project), sync_visible=voice_mode == "r2v",
+              soundtrack_only=mv)
+
+
 def build_pika_ref2va_prompt(
     motion_prompt: str,
     project: dict | None = None,
@@ -520,6 +584,8 @@ def build_pika_ref2va_prompt(
     audio_reference: bool = False,
     singing: bool = False,
     identity_reference: bool = False,
+    *, audio_relation: str = "reference", sync_visible: bool | None = None,
+    soundtrack_only: bool = False,
 ) -> str:
   """Pika H3 Flex Ref2VA prompt; the still is a reference, not a fixed first frame."""
   proj = project or {}
@@ -532,10 +598,19 @@ def build_pika_ref2va_prompt(
   onscreen_speaker = str(onscreen_speaker or "").strip()
   has_subject = bool(subject_visible)
   has_identity_reference = bool(identity_reference and has_subject)
-  has_audio = bool(audio_reference and narration)
-  on_screen_dialogue = has_audio and has_subject and (
-      not onscreen_speaker or not speaker or speaker == onscreen_speaker
-  )
+  # A real attached track may contain an instrumental / untranscribed interval.
+  # Audio intent describes the supplied signal; it does not copy or synthesize media.
+  has_audio = bool(audio_reference)
+  if has_audio and audio_relation not in ("fully_copy", "partially_copy", "reference"):
+    raise ValueError(f"未知 Pika 音频用途：{audio_relation}")
+  on_screen = bool(has_audio and narration and has_subject and sync_visible is not False
+                   and (not onscreen_speaker or not speaker or speaker == onscreen_speaker))
+  offscreen_singer = bool(singing and not on_screen and speaker
+                          and (not has_subject or speaker != onscreen_speaker))
+  closed = ("Any visible listeners keep their lips closed, reacting with their eyes and posture."
+            if has_subject else
+            "If anyone is visible, their lips stay closed; do not introduce a performer.")
+  reuse = has_audio and audio_relation in ("fully_copy", "partially_copy")
 
   definitions = []
   if has_subject and has_identity_reference:
@@ -561,28 +636,23 @@ def build_pika_ref2va_prompt(
         "and composition used in [Shot 1], guiding the scene as its action develops."
     )
   if has_audio:
-    if on_screen_dialogue:
-      definitions.append(
-          "<Audio 1> is the voice and timing reference for <Subject 1> (S1); "
-          + (
-              "it guides the sung lyrics, musical phrasing, and synchronized "
-              "mouth movement."
-              if singing else
-              "it guides the spoken line and synchronized mouth movement."
-          )
-      )
+    if not narration:
+      source = "the supplied audio for this shot; no words are specified"
+    elif on_screen:
+      source = "the recorded vocal for <Subject 1> (S1)"
+    elif offscreen_singer:
+      source = "the recorded vocal of the designated off-screen singer (S1)"
+    elif singing:
+      source = "the supplied soundtrack; its words are a timing cue, not an in-scene voice"
     else:
-      definitions.append(
-          (
-              "<Audio 1> is the voice and timing reference for the off-screen singer "
-              "(S1), guiding the sung lyrics, vocal phrasing, and timing."
-              if singing else
-              "<Audio 1> is the voice and timing reference for the off-screen speaker "
-              "(S1), guiding the spoken line and delivery."
-          )
-      )
+      source = "the supplied voiceover recording for the off-screen speaker (S1)"
+    if not reuse:
+      source = "a timbre reference only; its words, signal and timing are not reused"
+    definitions.append(f"<Audio 1> is {source}.")
 
-  task_prefix = "reference generation + audio reference" if has_audio else "reference generation"
+  task_prefix = "reference generation"
+  if has_audio:
+    task_prefix += " + audio reuse" if reuse else " + audio reference"
   summary = (
       f"[{task_prefix}] Generate a {max(0.0, float(duration)):.2f}-second video "
       + (
@@ -619,15 +689,13 @@ def build_pika_ref2va_prompt(
         "recognizable subject design, scene palette, and important composition cues."
     )
   if has_audio:
-    retention.append(
-        (
-            "<Audio 1>: reference - follow its sung lyrics, vocal phrasing, and "
-            "timing; the production mix may use the supplied song separately."
-            if singing else
-            "<Audio 1>: reference - follow its spoken content, voice character, and "
-            "timing; the production mix may use the supplied audio separately."
-        )
-    )
+    relationship = {
+        "fully_copy": "reuse this supplied shot clip as its entire soundtrack; add no other audio",
+        "partially_copy": ("reuse the corresponding time window of the supplied soundtrack without additional layers"
+                           if soundtrack_only else "retain this recording as one layer in the final mix"),
+        "reference": "borrow vocal timbre only, not the source words, signal or timing",
+    }[audio_relation]
+    retention.append(f"<Audio 1>: {audio_relation} - {relationship}.")
 
   body = _timeline_body(normalize_camera_terms(motion_prompt)).strip()
   detail = []
@@ -666,46 +734,50 @@ def build_pika_ref2va_prompt(
             "change as required by the described performance."
         )
     )
-  if has_audio:
-    if on_screen_dialogue:
-      clause = _emotion_clause(emotion)
-      delivery = f" with {clause}" if clause else " with the delivery heard in <Audio 1>"
-      if singing:
-        performance = f"<Subject 1> (S1) sings{delivery}: <d>[Chinese] {narration}</d>. "
-        timing = (
-            "Use <Audio 1> to guide the lyric timing, musical phrasing, and "
-            "natural mouth movement; the visible singer stops at the end of the phrase."
-        )
+  if has_audio and narration:
+    line = f"<d>[Chinese] {narration}</d>"
+    if not reuse:
+      # Target words are supplied by the caller, not transcribed from the guide.
+      if on_screen:
+        verb = "sings" if singing else "speaks"
+        detail.append(f"<Subject 1> (S1) {verb} the target line: {line} "
+                      "The mouth follows that line naturally. The sample provides timbre only.")
+      elif singing:
+        detail.append(f"The sample supplies only vocal character, not the recorded performance. {closed}")
       else:
-        performance = f"<Subject 1> (S1) speaks{delivery}: <d>[Chinese] {narration}</d> "
-        timing = (
-            "Use <Audio 1> to guide the syllable timing and natural mouth movement; "
-            "the visible speaker stops speaking when the line ends."
-        )
-      detail.append(performance + timing)
-    elif not has_subject:
-      label, verb = ("singer", "sings") if singing else ("speaker", "says")
-      detail.append(f"An off-screen {label} (S1) {verb}, <d>[Chinese] {narration}</d> "
-                    "over the scene with the timing of <Audio 1>.")
+        detail.append(f"The narrator (S1) says in an off-screen voiceover: {line} {closed} "
+                      "The voice sample supplies timbre only.")
+    elif on_screen:
+      verb = "sings" if singing else "speaks"
+      tone = _emotion_clause(emotion)
+      delivery = f" with {tone}" if tone else ""
+      detail.append(f"<Subject 1> (S1) {verb}{delivery}: {line} "
+                    "Match this person's mouth movements to the vocal syllables and pauses "
+                    "in <Audio 1>. The lips settle when the line ends. "
+                    "Anyone else in the frame listens with lips closed.")
+    elif singing and not offscreen_singer:
+      detail.append(f"The soundtrack <Audio 1> reaches the cue {line} "
+                    f"The cue belongs to the recording alone. {closed}")
+    elif offscreen_singer:
+      detail.append(f"The designated off-screen singer (S1) sings: {line} {closed} "
+                    "The vocal is heard from <Audio 1>.")
     else:
-      detail.append(
-          (
-              f"An off-screen singer (S1) sings, <d>[Chinese] {narration}</d> "
-              "with the vocal timing and phrasing guided by <Audio 1>; the visible "
-              "characters continue their described actions."
-              if singing else
-              f"An off-screen speaker (S1) says, <d>[Chinese] {narration}</d> "
-              "while the visible characters continue their described actions and reactions."
-          )
-      )
+      detail.append(f"The narrator (S1) says in an off-screen voiceover: {line} {closed} "
+                    "The spoken line is heard from <Audio 1>.")
+  elif has_audio:
+    cue = "Follow the supplied <Audio 1> for this interval." if reuse else "No target words are specified."
+    detail.append(f"{cue} {closed}")
   elif narration:
-    detail.append(
-        "The narration is added in post-production; the visible characters perform "
-        "the scene naturally and respond to what is happening." if has_subject else
-        "The narration is added in post-production over the scene."
-    )
+    # Post-mixed comic VO is intentionally *not* uploaded to the video model.
+    # Describe the visual constraint only: no audio label or instruction to voice new lines.
+    detail.append(f"An off-screen voiceover is added in post-production. {closed}")
   if body:
     detail.append(body)
+
+  if reuse and (audio_relation == "fully_copy" or soundtrack_only):
+    # Do not contradict a complete shot soundtrack with a second score or new ambience.
+    soundscape = "Retain any ambience already present in <Audio 1>; add no other sounds."
+    music = "Keep any music in the supplied <Audio 1>; no additional score."
 
   return (
       "subject_definitions:\n" + "\n".join(definitions)

@@ -137,13 +137,14 @@ class BatchedVideoTests(unittest.TestCase):
                     [{"shot_id": 1, "duration": 4, "no_anchor": True,
                       "narration": "一句歌词", "h3_motion_prompt": "Dust drifts."}],
                     frames, output, project={"music": {"lyrics": "[verse]\n一句歌词"}},
-                    video_mode="pika_ref2va", reference_audio_path=song,
+                    video_mode="pika_ref2va", reference_audio_path=song, reference_audio_relation="fully_copy",
                 )
             slice_audio.assert_called_once()
             director = next(n for n in captured[0][1].values() if n["class_type"] == "MiniMaxH3Director")
             segment = json.loads(director["inputs"]["timeline_data"])["segments"][0]
             self.assertEqual(segment["refAudios"][0]["audioFile"], "audio.wav")
-            self.assertIn("off-screen singer", segment["prompt"])
+            self.assertIn("The cue belongs to the recording alone", segment["prompt"])
+            self.assertNotIn("(S1)", segment["prompt"])
 
     def test_batched_videos_upload_first_and_map_to_shot_file(self):
         with tempfile.TemporaryDirectory() as tmp:

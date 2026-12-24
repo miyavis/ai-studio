@@ -12,7 +12,7 @@ from .h3_prompt import (
     build_pika_ref2va_prompt,
     build_r2va_prompt,
     first_frame_clause,
-    has_song_vocals,
+    pika_preflight_audio, pika_planned_relations,
     resolve_shot_cast,
     locked_off_phrases,
     normalize_camera_terms,
@@ -121,10 +121,11 @@ def measure_voice_durations(tts_dir: Path | str | None) -> dict[int, float]:
 
 def _lint_shots(project: dict, shots: list, source: str,
                 voice_durations: dict[int, float] | None = None,
-                video_mode: str | None = None) -> None:
+                video_mode: str | None = None, production_kind: str | None = None) -> None:
   """Soft checks: repeated boilerplate, off-screen speech, dead air."""
   measured = voice_durations or {}
   sung_lines = song_timed_lines(project)
+  plans = pika_planned_relations(project, production_kind) if video_mode == "pika_ref2va" else {}
 
   counts: dict[str, list] = {}
   for shot in shots:
@@ -196,10 +197,10 @@ def _lint_shots(project: dict, shots: list, source: str,
         )
 
     pika_ref2va = str(video_mode or "").lower() == "pika_ref2va"
-    song_vocals = has_song_vocals(project)
+    pika_audio = pika_preflight_audio(project, shot, voice_mode, production_kind, plans) if pika_ref2va else {}
     if (
         pika_ref2va and lip_sync is True and not project.get("tts_enabled", True)
-        and not song_vocals
+        and not pika_audio["audio_reference"]
     ):
       raise ValueError(
           f"{source}: shots[{sid}].lip_sync=true 但 tts_enabled=false；"
@@ -207,9 +208,6 @@ def _lint_shots(project: dict, shots: list, source: str,
       )
 
     if pika_ref2va:
-      audio_reference = bool(narration) and (
-          song_vocals or (voice_mode == "r2v" and bool(project.get("tts_enabled", True)))
-      )
       prompt = build_pika_ref2va_prompt(
           shot_motion, shot_project,
           narration=narration,
@@ -219,8 +217,7 @@ def _lint_shots(project: dict, shots: list, source: str,
           subject_visible=subject_visible,
           composition=first_frame_clause(str(shot.get("keyframe_t2i_prompt") or "")),
           duration=float(shot.get("duration") or 5.0),
-          audio_reference=audio_reference,
-          singing=song_vocals,
+          **pika_audio,
       )
       words = _detail_words(prompt)
       if words < REF2VA_MIN_WORDS:
@@ -293,7 +290,7 @@ def validate_project(project: Any, source: str = "project.json",
                     voice_durations: dict[int, float] | None = None,
                     prompt_lint: str | None = None,
                     voice_presets: dict[str, str] | None = None,
-                    video_mode: str | None = None) -> dict:
+                    video_mode: str | None = None, production_kind: str | None = None) -> dict:
   """Validate the common project/shot structure and return the original mapping.
 
   Validation is intentionally permissive about optional fields so older project
@@ -385,7 +382,7 @@ def validate_project(project: Any, source: str = "project.json",
   _lint_camera(project, shots, source, mode)
   if str(video_mode or "").lower() == "fl2va":
     _validate_fl2va_shots(project, shots, source)
-  _lint_shots(project, shots, source, voice_durations, video_mode=video_mode)
+  _lint_shots(project, shots, source, voice_durations, video_mode=video_mode, production_kind=production_kind)
 
   pl_mode = (
       str(prompt_lint).lower()
@@ -397,7 +394,7 @@ def validate_project(project: Any, source: str = "project.json",
         project,
         voice_presets=voice_presets,
         voice_durations=voice_durations,
-        video_mode=video_mode,
+        video_mode=video_mode, production_kind=production_kind,
     )
     enforce(findings, mode=pl_mode, source=source)
   return project

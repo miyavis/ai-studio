@@ -765,6 +765,7 @@ def render_h3_videos(
     video_mode: str = "i2va",
     reference_audio_path: Path | None = None,
     reference_audio_offset: float = 0.0,
+    reference_audio_relation: str | dict = "reference",
 ):
   # 默认 False：两条受支持后端都不走 i2v+r2v 旁路（pika_ref2va 用参考
   # 音频驱动口型，fl2va 用 H3 原生对白），该旁路只为兼容旧调用签名保留。
@@ -931,6 +932,11 @@ def render_h3_videos(
             native_dialogue=native_dialogue,
         )
       elif pika_ref2va:
+        relation = ("partially_copy" if reference_audio_path is None else
+                    reference_audio_relation.get(sid, "partially_copy")
+                    if isinstance(reference_audio_relation, dict) else reference_audio_relation)
+        if relation == "fully_copy" and reference_audio_path is not None and target_frames != max(1, requested_frames):
+          relation = "partially_copy"
         prompt = build_pika_ref2va_prompt(
             raw_prompt, shot_proj, soundscape, music,
             narration=narration,
@@ -941,7 +947,12 @@ def render_h3_videos(
             composition=composition,
             duration=effective_duration,
             audio_reference=use_pika_audio_ref,
-            singing=has_song_vocals(proj),
+            # Only an exact final soundtrack window is a full copy. The MV
+            # runner accounts for final-slot rounding, offset drift and EOF.
+            audio_relation=relation,
+            soundtrack_only=reference_audio_path is not None,
+            sync_visible=voice_mode == "r2v",
+            singing=reference_audio_path is not None and has_song_vocals(proj),
             identity_reference=use_identity_reference,
         )
       elif use_r2v:
