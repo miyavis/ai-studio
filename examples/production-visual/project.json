@@ -1,0 +1,371 @@
+{
+  "title": "0.7.1 ordered references and masked repair example",
+  "production": {
+    "enabled": true,
+    "kind": "comic",
+    "fps": 24,
+    "width": 720,
+    "height": 1280,
+    "workflows": {
+      "qwen-ref-2": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_ref_2_api.json",
+        "sha256": "c959bd2f100c77c812caa34092fa47be3bd6ef55b6571fe5a10c65a90d8fdc88",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "10",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-ref-3": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_ref_3_api.json",
+        "sha256": "a072ec960dee7b0d62f5c503b97a9d8571bfbfe2cdbc75a1e1ba962055349df0",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "10",
+            "input": "image"
+          },
+          "ref_3": {
+            "node": "11",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-ref-4": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_ref_4_api.json",
+        "sha256": "89938d3caadcd8107e7f038271d2f36a095fe2dfb51b0be3bf7b70d359dabdf9",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "10",
+            "input": "image"
+          },
+          "ref_3": {
+            "node": "11",
+            "input": "image"
+          },
+          "ref_4": {
+            "node": "12",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-repair": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_masked_repair_api.json",
+        "sha256": "32f1a3b60d6e5440a54587da5c7a5f33a86f09378cf5bf6ff6b0b9643c886061",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "source": {
+            "node": "9",
+            "input": "image"
+          },
+          "mask": {
+            "node": "10",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-native-inpaint": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_fun_inpaint_api.json",
+        "sha256": "d683df3c630e2c21db3c9b7010f9c174a8a0de86fc3be6f5ced49ec050f6f7c6",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "source": {
+            "node": "9",
+            "input": "image"
+          },
+          "mask": {
+            "node": "10",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      }
+    }
+  },
+  "visual_assets": {
+    "characters": {
+      "hero": {
+        "references": [
+          {
+            "path": "refs/hero-front.png",
+            "approved": true,
+            "view": "front"
+          },
+          {
+            "path": "refs/hero-side.png",
+            "approved": true,
+            "view": "side"
+          },
+          {
+            "path": "refs/hero-coat.png",
+            "approved": true,
+            "outfit": "coat"
+          }
+        ]
+      }
+    },
+    "scenes": {
+      "street": {
+        "references": [
+          {
+            "path": "refs/street.png",
+            "approved": true
+          }
+        ]
+      }
+    }
+  },
+  "shots": [
+    {
+      "shot_id": 1,
+      "duration": 4,
+      "cast": [
+        "hero"
+      ],
+      "scene_id": "street",
+      "keyframe_t2i_prompt": "Vertical comic frame of the approved character in the approved street, consistent face, clothing and environment.",
+      "production": {
+        "workflow": "qwen-ref-2",
+        "assets": {
+          "reference_slots": [
+            {
+              "role": "identity",
+              "asset_id": "hero",
+              "view": "front"
+            },
+            {
+              "role": "scene",
+              "asset_id": "street"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "shot_id": 2,
+      "duration": 4,
+      "cast": [
+        "hero"
+      ],
+      "scene_id": "street",
+      "keyframe_t2i_prompt": "Vertical comic frame of the approved character in the approved street, consistent face, clothing and environment.",
+      "production": {
+        "workflow": "qwen-ref-3",
+        "assets": {
+          "reference_slots": [
+            {
+              "role": "identity",
+              "asset_id": "hero",
+              "view": "front"
+            },
+            {
+              "role": "identity",
+              "asset_id": "hero",
+              "view": "side"
+            },
+            {
+              "role": "scene",
+              "asset_id": "street"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "shot_id": 3,
+      "duration": 4,
+      "cast": [
+        "hero"
+      ],
+      "scene_id": "street",
+      "keyframe_t2i_prompt": "Vertical comic frame of the approved character in the approved street, consistent face, clothing and environment.",
+      "production": {
+        "workflow": "qwen-ref-4",
+        "assets": {
+          "reference_slots": [
+            {
+              "role": "identity",
+              "asset_id": "hero",
+              "view": "front"
+            },
+            {
+              "role": "identity",
+              "asset_id": "hero",
+              "view": "side"
+            },
+            {
+              "role": "wardrobe",
+              "asset_id": "hero",
+              "outfit": "coat"
+            },
+            {
+              "role": "scene",
+              "asset_id": "street"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "shot_id": 4,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Preserve the original scene and redraw only the marked region, correcting the visible accessory.",
+      "production": {
+        "workflow": "qwen-repair",
+        "assets": {
+          "reference_slots": [],
+          "repair": {
+            "source": {
+              "path": "refs/source.png",
+              "approved": true
+            },
+            "mask": {
+              "path": "refs/mask.png",
+              "approved": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "shot_id": 5,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Preserve the original scene and redraw only the marked region, correcting the visible accessory.",
+      "production": {
+        "workflow": "qwen-native-inpaint",
+        "assets": {
+          "reference_slots": [],
+          "repair": {
+            "source": {
+              "path": "refs/source.png",
+              "approved": true
+            },
+            "mask": {
+              "path": "refs/mask.png",
+              "approved": true
+            }
+          }
+        }
+      }
+    }
+  ]
+}

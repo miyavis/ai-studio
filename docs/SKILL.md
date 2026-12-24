@@ -9,16 +9,18 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 ---
 
 
-# 零、0.7.0 可选视觉导演工作流
+# 零、0.7 系列可选视觉导演工作流
 
-`project.production.enabled: true` 时新增独立的 `production.py` 导演入口。旧项目默认沿用原有 MV/漫剧生产和 0.4 审核机制；不要将这个入口误当作自动整片音频/视频生成入口。
+`project.production.enabled: true` 时新增独立的 `cli/production.py` 导演入口。旧项目默认沿用原有 MV/漫剧生产和 0.4 审核机制；不要将这个入口误当作自动整片音频/视频生成入口。
 
 - **资产**：先人工批准参考图，再设置角色 cast、场景 scene_id、每镜 `production.assets` 的机位/视角/服饰/表情/版本、已有姿态/深度/边缘图、分镜首帧或局部修复源图和灰度遮罩。任何缺失、不匹配或未批准的素材都不能忽略或自动替代。
-- **路由**：每镜可选 dialogue、action、establishing、climax、mv、standard，或明确指定已登记的本地视觉工作流。工作流必须固定路径、版本、SHA-256，声明真实输入槽/输出槽，不能猜测未知控制节点。只有文生图和单参考 Qwen 示例已做静态/模拟接线验证；复杂结构控制、遮罩编辑、视频图需实际配置并实机验收。
-- **审批**：先执行 `python production.py <工程目录> plan`；使用返回的完整 plan_id 执行 `review <plan_id>`，打开冻结的 HTML 逐镜核对，人工批准后再执行 `approve <plan_id>`。变更任何项目、模板、角色图或控制素材，必须重新规划和批准。视频还须能证明实际首帧和已批准分镜帧匹配，启用 0.4 正式分镜时不可绕过。
+- **路由**：每镜可选 dialogue、action、establishing、climax、mv、standard，或明确指定已登记的本地视觉工作流。工作流必须固定路径、版本、SHA-256，声明真实输入槽/输出槽，不能猜测未知控制节点。文生图、单参考和 2/3/4 图参考、原生/参考遮罩修复以及 Fun ControlNet 三路均已在本机进行合成素材 GPU 小样验证；复杂自定义图和具体商业成片仍需按实际模型及素材验收，MV 首尾帧 H3 仅已通过只读预检。
+- **审批**：先执行 `python -m cli.production <工程目录> plan`；使用返回的完整 plan_id 执行 `review <plan_id>`，打开冻结的 HTML 逐镜核对，人工批准后再执行 `approve <plan_id>`。变更任何项目、模板、角色图或控制素材，必须重新规划和批准。视频还须能证明实际首帧和已批准分镜帧匹配，启用 0.4 正式分镜时不可绕过。
 - **渲染**：`render <shot_id> <plan_id>` 只提交当前一个已批准的本地视觉任务；模型、节点、输入/输出能力不符即阻断。重试留下独立候选和收据，不能覆盖原始素材。
 - **验收**：`qc --shot <shot_id> --attempt <attempt_id>` 检查客观技术指标；身份、美术、演出、口型仍须人工核对。技术失败不能强行批准；人工检查通过后执行 `finish <shot_id> <attempt_id> <新文件路径> --accept-review`，输出前重新校验交付文件，不修改源文件。默认静音，只在已授权且显式选择时复制已有音轨，不创建或重构音频。
 - **复盘**：用 `report` 查看候选、重试、通过及导出情况；确认真实成片长后可用 `report --finished-seconds N`。未知费用或 GPU 耗时不得填零，也不要把部分计量当作全片实际总量。
+
+0.7.1 可选新增：使用显式有序 `reference_slots` 的 2/3/4 图模板；遮罩修复保留黑区像素；Fun ControlNet 使用与 Qwen 2.1 兼容的真实已装模型 patch，并拒绝任何不匹配。新 MV 首尾帧仅在项目明确设置 `mv_frame_mode: "fl2va"`、首尾描述和审核齐备时启用；默认仍不变。先核可验证资产、路径、模型许可，再执行。
 
 详细配置、工作流模板和实机验收见 [视觉导演工作流](PRODUCTION_GUIDE.md)。先用固定的 60 秒纯视觉测试剧本验证，不以离线测试代替真实 GPU 出片。
 
@@ -29,7 +31,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 | 变量 | 解析顺序 |
 |---|---|
-| **`<STUDIO_DIR>`** 工作室根目录 | ① `config.json` 的 `studio_dir` → ② 启动器 `启动MV生产.ps1` / `启动漫剧生产.ps1` **所在目录**（即 `$PSScriptRoot`）→ ③ 都拿不到再问用户 |
+| **`<STUDIO_DIR>`** 工作室根目录 | ① `config.json` 的 `studio_dir` → ② 启动器 `scripts/启动MV生产.ps1` / `scripts/启动漫剧生产.ps1` **所在目录的父级**（即 `Split-Path -Parent $PSScriptRoot`）→ ③ 都拿不到再问用户 |
 | **秋叶 Python** | ① `config.json` 的 `aki_python` → ② 环境变量 `COMFY_PYTHON` → ③ 自动扫描 C~G 盘 `ComfyUI-aki*\python\python.exe`（**由启动器完成，你不要自己拼路径、也不要在对话里硬编码盘符**） |
 | **ComfyUI 服务** | `config.json` 的 `comfy_url`，缺省 `http://127.0.0.1:8188` |
 | **ComfyUI 输出目录** | `config.json` 的 `comfy_output` → 否则由 python.exe 反推（整合包根 `\ComfyUI\output`），脚本已内置 |
@@ -37,9 +39,11 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 > 原则：**SKILL.md 里只出现 `<STUDIO_DIR>` 这类占位符**，真实绝对路径只存在于 `config.json` 和启动器运行时解析结果里。
 
+> 0.7.1 起仓库自带 ComfyUI 模板置于 `workflows/image/`、`workflows/video/`、`workflows/audio/`；独立提示词门禁入口为 `python -m core.prompts.lint`。导演工程自己的模板仍使用工程相对路径，注册时计算复制后文件的 SHA-256，详见视觉导演指南。
+
 ## 1.2 执行前自检（三项，缺一不可）
 
-1. 启动器存在：`Test-Path "<STUDIO_DIR>\启动MV生产.ps1"`
+1. 启动器存在：`Test-Path "<STUDIO_DIR>\scripts\启动MV生产.ps1"`
 2. 服务在线：`Invoke-WebRequest "<COMFY_URL>/system_stats"` 能返回 JSON
 3. 节点齐全：`<COMFY_URL>/object_info` 中存在 `MiniMaxH3Director`、`MiniMaxH3DirectorRefine`、`TextEncodeAceStepAudio1.5`、`TextEncodeQwenImage21`（漫剧配音如需本地 Qwen3-TTS，需存在 `Qwen3CustomVoice` 或 `Qwen3VoiceDesign`）
 
@@ -49,7 +53,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 # 二、标准执行工作流（严格按阶段推进）
 
-MV 制作时遵循 [实机验收与复盘要点](PRODUCTION_GUIDE.md#5-实机验收与复盘要点)。默认先检查全部首帧，再逐镜检查视频，使用 `review_mv.py` 记录当前文件版本的批准状态。对轴后核听重复歌词与尾奏，长镜头检查生成时长是否覆盖剪辑时长。成片合成后检查音画并准备横竖封面。
+MV 制作时遵循 [实机验收与复盘要点](PRODUCTION_GUIDE.md#5-实机验收与复盘要点)。默认先检查全部首帧，再逐镜检查视频，使用 `cli/review_mv.py` 记录当前文件版本的批准状态。对轴后核听重复歌词与尾奏，长镜头检查生成时长是否覆盖剪辑时长。成片合成后检查音画并准备横竖封面。
 
 ## 阶段一：意图识别与缺省信息引导（对话交互）
 
@@ -110,7 +114,7 @@ MV 制作时遵循 [实机验收与复盘要点](PRODUCTION_GUIDE.md#5-实机验
 ### 0. 四模型官方口径骨架（写任何一条提示词前先照这个填）
 
 > 按 Qwen-Image 2.1 / MiniMax H3（含 pi-H3 1.5）/ Qwen3-TTS / ACE-Step 1.5 官方口径核对。
-> 写盘校验已自动跑 `core/prompt_lint`（对拼装前后的完整提示词执行全量门禁，档位取 `config.json` 的 `lint.prompt_lint`），**error 清零才开跑**（零 GPU 成本）。
+> 写盘校验已自动跑 `core/prompts/lint/`（对拼装前后的完整提示词执行全量门禁，档位取 `config.json` 的 `lint.prompt_lint`），**error 清零才开跑**（零 GPU 成本）。
 
 #### 0.1 `keyframe_t2i_prompt`（Qwen-Image 2.1）——八段散文骨架
 
@@ -183,7 +187,7 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
 **可选的锁定模式**适用于已定剪、使用本地后期配音的漫剧。顶层 `locked_comic` 默认关闭。开启时以下规则优先于本节的普通模式默认值，不适用于 MV。
 
 - 每镜显式填写数字 `duration`，范围 4–15 秒。先合计镜长，再写入 `music.duration`，总长上限 180 秒，允许误差 0.01 秒。纯器乐也须对齐。
-- 有台词时设置 `tts_enabled: true`、`tts_engine: "qwen3"`，使用本地 `workflows/tts_qwen3_api.json`。顶层按角色填写非空声线描述，例如 `"voice_design": {"林见": "冷静清晰的青年女声", "周岚": "温和的中年女声"}`。省略 `voice_presets`。
+- 有台词时设置 `tts_enabled: true`、`tts_engine: "qwen3"`，使用本地 `workflows/audio/tts_qwen3_api.json`。顶层按角色填写非空声线描述，例如 `"voice_design": {"林见": "冷静清晰的青年女声", "周岚": "温和的中年女声"}`。省略 `voice_presets`。
 - 每个非空 `narration` 都要显式填写与 `voice_design` 键完全一致的 `speaker` 和布尔值 `lip_sync: false`。例如 `"speaker": "林见", "narration": "少七秒。", "lip_sync": false`。台词正文不加角色前缀。需要原生口型时使用普通模式。
 - 本地配音缺失时停止，不切换到云端。实测配音时长加 0.35 秒超过镜长时，缩句或重录后复检。若重新分配镜长，同步更新总时长。更改声线或台词后检查同镜号的旧音频缓存，避免误用。
 
@@ -259,20 +263,22 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
 - **景别节奏**：连续 3 个以上同景别视为不合格；每 3～5 镜至少插入 1 个特写或大远景。
 - **嘴型方案**：默认 Pika Ref2VA 使用关键帧与画内对白 TTS 音频参考生成口型，并在成片中复用同一段 TTS；MV 有歌词的镜头使用对应歌曲区间作为音频参考，包括画外演唱镜头。旁白、画外音、背影及 `lip_sync: false` 的漫剧镜头只在后期混入 TTS。设置 `h3_backend: "pi_h3_fl2va"` 时，漫剧改用首尾帧 FL2VA 和 H3 原生对白，MV 改用 pi-H3 普通图生视频。
 
-> **GPU 前提示词拦截（`core/prompt_lint.py`）**：
+> **GPU 前提示词拦截（`core/prompts/lint/`）**：
 > - `validate_project()` 写盘校验时自动执行全量拦截（包含拼装后的 `style_suffix`、`character_anchor`、`h3_soundscape`；默认 Pika Ref2VA 校验六段结构与音频参考提示词，pi-H3 FL2VA 则检查首帧、尾帧和过渡动作）。动作节拍/运镜堆叠过多会给出非阻断警告。
 > - 新建工程或完成历史工程整改后，务必确保 `config.json` 的 `lint.prompt_lint` 设为 **`"error"`**（违规即阻断，零 GPU 浪费）；缺省也按 `"error"` 处理。制作前修正违规工程。
-> - 手动复检命令（默认 Pika）：`python -m core.prompt_lint <STUDIO_DIR>\projects\comic\<剧名>\<集数>\project.json --video-mode pika_ref2va --workflows t2i=workflows/t2i_comic_api.json,h3=workflows/h3_pika_ref2va_api.json,tts=workflows/tts_qwen3_api.json,acestep=workflows/acestep_api.json --mode error --out lint.txt`；使用 pi-H3 时把 `video-mode` 和 H3 工作流分别改成 `fl2va` / `h3_api.json`。
+> - 从仓库根目录执行手动复检命令（默认 Pika）：`python -m core.prompts.lint <STUDIO_DIR>\projects\comic\<剧名>\<集数>\project.json --video-mode pika_ref2va --workflows t2i=workflows/image/t2i_comic_api.json,h3=workflows/video/h3_pika_ref2va_api.json,tts=workflows/audio/tts_qwen3_api.json,acestep=workflows/audio/acestep_api.json --mode error --out lint.txt`；使用 pi-H3 时把 `video-mode` 和 H3 工作流分别改成 `fl2va` / `workflows/video/h3_api.json`。
 
 ---
 
 # 四、拉起本地渲染流水线
 
+0.7.1 起 Python 入口迁移至 `cli/`，从仓库根目录执行 `python -m cli.<入口>`。根目录 `.bat` 的双击和拖拽入口保持不变；PowerShell 启动器位于 `scripts/`。
+
 ```powershell
 # MV
-& "<STUDIO_DIR>\启动MV生产.ps1" "<STUDIO_DIR>\projects\mv\<歌曲名称>"
+& "<STUDIO_DIR>\scripts\启动MV生产.ps1" "<STUDIO_DIR>\projects\mv\<歌曲名称>"
 # 漫剧
-& "<STUDIO_DIR>\启动漫剧生产.ps1" "<STUDIO_DIR>\projects\comic\<漫剧名称>\<当前集数>"
+& "<STUDIO_DIR>\scripts\启动漫剧生产.ps1" "<STUDIO_DIR>\projects\comic\<漫剧名称>\<当前集数>"
 ```
 
 - 渲染耗时长，**一律后台运行并把日志重定向到工程目录**，不要占用前台阻塞对话。
@@ -281,10 +287,10 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
 
 # 五、内置自动化能力与交付规则
 
-1. **原曲一次直出 + ASR 智能掐头去尾淡入淡出（已内置 `run_mv.py`）**：
+1. **原曲一次直出 + ASR 智能掐头去尾淡入淡出（已内置 `cli/run_mv.py`）**：
    - 合并 `tags` 与 `tags_extra` 后统一净化并去重，由 ACE-Step 1.5 根据 `[intro]` 一次性原生编曲出完整歌曲 `song.flac`。
    - 借助 `mediakit-cli` 识别真实首句起唱与末句结束时间，自动裁切过长前奏/尾奏并做平滑淡入淡出（输出 `song_clean.flac`）。
-2. **漫剧双引擎多角色配音 + 硬字幕直出（已内置 `run_comic.py`）**：
+2. **漫剧双引擎多角色配音 + 硬字幕直出（已内置 `cli/run_comic.py`）**：
    - 锁定模式使用本地 VoiceDesign 后混，禁止云端回退。普通模式未指定声线设计时优先调用本地 `Qwen3CustomVoice`（按 `QWEN3_VOICE_PRESETS` 锁定中文原生声线与固定角色种子），缺工作流时退回云端 `Edge-TTS`，配音完毕自动释放显存。
    - 默认 Pika 将画内对白 TTS 同时送作 Ref2VA 音频参考，并在成片中混入同一段 TTS；MV 按镜裁切歌曲片段作音频参考，成片仍使用完整歌曲。TTS 镜头静音 H3 生成音轨以避免重复。使用 pi-H3 FL2VA 时则保留 H3 原生对白音轨，跳过该镜 TTS 混音。最终混合 TTS（`+2dB`）、BGM（`-20dB`）和普通 H3 环境音（默认 `-18dB`），再烧录竖屏底部硬字幕。
 3. **H3 后端与采样配置**：

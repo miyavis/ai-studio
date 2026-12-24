@@ -2,20 +2,20 @@
 
 本地 ComfyUI（秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
 
-> **0.7.0**：可选视觉导演工作流，新增多视角资产、可验证镜头路由、审批、质检、后期与成本统计。旧生产入口不变。详见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
+> **0.7.1**：本机兼容修复、按职责重组源码目录、可选 2–4 张有序参考图、局部受限修复与原生 Fun 遮罩、Qwen 图像控制、MV 显式首尾帧路径。默认入口不变。使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
 
 ## 功能一览
 
 | 流水线 | 入口 | 主要阶段 |
 |---|---|---|
-| 横屏音乐 MV | `run_mv.py` | 原生编曲一次直出 → ASR 智能掐头去尾 + 音画对轴 → 首帧 → Pika H3 Ref2VA（按镜裁切歌曲音频作口型参考）→ SRT/LRC/切点表 → 合成 `成片.mp4`；可选 pi-H3 |
-| 竖屏漫剧 | `run_comic.py` | 器乐 BGM → Qwen3-TTS / Edge-TTS 配音 → 参考帧 → Pika H3 Ref2VA（TTS 参考驱动画内口型）→ 台词/字幕 → 混音 + 硬字幕烧录成片；可选 pi-H3 FL2VA |
+| 横屏音乐 MV | `cli/run_mv.py` | 原生编曲一次直出 → ASR 智能掐头去尾 + 音画对轴 → 首帧 → Pika H3 Ref2VA（按镜裁切歌曲音频作口型参考）→ SRT/LRC/切点表 → 合成 `成片.mp4`；可选 pi-H3 |
+| 竖屏漫剧 | `cli/run_comic.py` | 器乐 BGM → Qwen3-TTS / Edge-TTS 配音 → 参考帧 → Pika H3 Ref2VA（TTS 参考驱动画内口型）→ 台词/字幕 → 混音 + 硬字幕烧录成片；可选 pi-H3 FL2VA |
 
 两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4` 会自动跳过；已有漫剧配音只有在台词、说话人、声线配置与文件内容绑定一致时才能复用。关键帧、pi-H3 尾帧与视频按**内容指纹**续跑（提示词、时长、seed、参考图或工作流变化后会自动重做该镜），指纹记录在输出目录的 `.render_fingerprints.json`；删掉单镜素材后重跑只补该镜再重新合成。关键帧、尾帧、视频与本地 Qwen3-TTS 按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。二采精修范围由 `config.json` 的 `refine.apply_to` 控制：`all` 为全部镜头，`climax` 为仅高潮镜。Pika 后端只需关键帧，不生成 pi-H3 FL2VA 尾帧。
 
 ## 前置条件
 
-1. **Windows + 秋叶 ComfyUI 整合包**，且已启动、网页端可访问 `http://127.0.0.1:8188`；`workflows\*.json` 引用的模型需已安装。
+1. **Windows + 秋叶 ComfyUI 整合包**，且已启动、网页端可访问 `http://127.0.0.1:8188`；`workflows/{image,video,audio}/*.json` 引用的模型需已安装。
 2. **Python 3.9+**：优先用整合包自带 `python.exe`。探测顺序：`config.json` 的 `aki_python` → 环境变量 `COMFY_PYTHON` → E/D/C/F/G 盘的 `ComfyUI-aki*\python\python.exe`。
 3. **FFmpeg**：在 PATH 中，或安装 `imageio-ffmpeg`（脚本会自动使用其内置二进制）；`ffprobe` 可选，缺失时回退用 FFmpeg 解析媒体时长。
 4. 可选：`mediakit-cli`（提供 ASR 掐头去尾，缺失时跳过）、`edge-tts`（Qwen3-TTS 失败时的兜底，缺失时脚本会尝试自动安装）。
@@ -40,12 +40,53 @@
    没有参数时，若根目录只有一个 `project.json` 直接使用；有多个则在终端中选择序号（非交互环境必须传入 `project.json` 或目录）。也可把 `project.json` 或其所在目录拖到 `.bat` 上，或传参给 `.ps1`：
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\启动MV生产.ps1 "D:\ai-studio\projects\mv\示例歌曲\project.json"
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\启动MV生产.ps1 "D:\ai-studio\projects\mv\示例歌曲\project.json"
    ```
 
-3. 也可直接用 Python 运行：`python run_mv.py <project.json 或目录>`、`python run_comic.py <project.json 或目录>`。
+3. 在仓库根目录用 Python 模块运行：`python -m cli.run_mv <project.json 或目录>`、`python -m cli.run_comic <project.json 或目录>`。
+
+   0.7.1 起，原来的根目录 Python 脚本移至 `cli/`，请把旧的 `python <入口>.py` 改为 `python -m cli.<入口>`；PowerShell 启动器移至 `scripts/`，根目录两个 `.bat` 文件仍可双击或拖拽绝对工程路径，用户的 `projects/` 及现有素材和配置不迁移。
+
+   0.7.1 起，内置 ComfyUI 模板按图像、视频、音频分类，提示词离线预检改为 `python -m core.prompts.lint`。仓库旧路径不再提供兼容副本。工程自定义工作流仍按工程相对路径注册，已有工程无需搬迁。
+
+   继续旧工程时，如正式分镜审批或视觉计划提示过期，按新入口重新审核即可；Pika 模板指纹变化也可能要求重新选择或生成该镜候选。既有成片和素材不会因代码迁移被删除。
 
 产物在工程的 `output\`：`成片.mp4`、`shot_*.mp4`、`字幕.srt`，MV 另有 `MV同步歌词.lrc` / `分镜切点表.txt`，漫剧另有 `tts\voice_*`。重出成片时旧版自动归档为 `成片_旧版_HHMMSS.mp4`；合成临时目录 `_compose\_run_*` 只在成功时清理、失败时保留供诊断，用户素材与成片永不清理。完整保留与单镜重做规则见 `docs/SKILL.md`「素材保留硬规矩」。
+
+## 仓库目录结构
+
+```text
+AI_Studio/
+├── cli/                      # 漫剧、MV、导演、审核与分镜命令入口
+├── core/
+│   ├── comfy/                # ComfyUI 客户端、模板、H3 后端与帧网格
+│   │   └── runner/           # 工作流执行、节点绑定及批量任务
+│   ├── project/              # 工程 schema 与公共流水线
+│   ├── production/           # 资产、导演流程、路由、质检与交付
+│   ├── prompts/
+│   │   ├── h3/               # H3 提示词构造
+│   │   └── lint/             # 提示词规则与参数门禁
+│   ├── review/               # 质量审批、Storyboard 与 MV 审核
+│   ├── media/                # 媒体工具与标签
+│   └── cache/                # 渲染和声线缓存
+├── workflows/
+│   ├── image/                # Qwen 横屏、竖屏与单参考图
+│   ├── video/                # Pika Ref2VA 与 pi-H3
+│   └── audio/                # ACE-Step 与 Qwen3-TTS
+├── scripts/                  # PowerShell 启动器
+├── tests/
+│   ├── unit/                 # 单元测试
+│   ├── integration/          # 集成与流程回归
+│   └── fixtures/             # 测试样例
+├── docs/                     # 操作、创作规范和导演指南
+├── examples/                 # 纯视觉基准示例
+├── projects/                 # 本地工程、素材及输出（Git 忽略）
+├── config.json               # 全局配置
+├── 启动漫剧生产.bat
+├── 启动MV生产.bat
+├── README.md
+└── CHANGELOG.md
+```
 
 ## 配置 `config.json`
 
@@ -69,15 +110,18 @@
 ## 常见问题
 
 - **连不上 8188**：先启动秋叶 ComfyUI，确认网页能打开再重跑；脚本支持断点续跑。
-- **缺模型**：查看对应 `workflows\*.json` 里的权重名，到整合包 `ComfyUI\models` 下逐项核对。
+- **缺模型**：查看对应 `workflows/{image,video,audio}/*.json` 里的权重名，到整合包 `ComfyUI\models` 下逐项核对。
 - **二采 OOM**：先把 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、降低 `refine.steps` / `refine.denoise`。
 - **运行中断 / 部分失败**：脚本会打印逐镜状态汇总（`success` / `failed` / `skipped` / `fallback`）；任一阶段或镜头失败时以退出码 1 结束，启动器（`.bat` / `.ps1`）会把该退出码传给调用方。成功文案只在零失败时打印。详见 [流程与工作流对照](docs/流程与工作流对照.md)。
 
 ## 测试与文档
 
 ```powershell
-# 离线单元测试（无需 GPU / ComfyUI）
+# 全量离线回归（无需 GPU / ComfyUI）
 python -m unittest discover -s tests
+# 单独运行单元 / 集成测试
+python -m unittest discover -s tests/unit
+python -m unittest discover -s tests/integration
 ```
 
 无 GPU / ComfyUI 的环境会跳过依赖真实服务的用例。
@@ -111,12 +155,12 @@ python -m unittest discover -s tests
 ### 先做图，不必启动完整生产
 
 ```powershell
-python review_shots.py <项目目录> render-images --mode mv
-python review_shots.py <项目目录> gallery
-python review_shots.py <项目目录> status
-python review_shots.py <项目目录> select preview 1 <当前候选ID>
-python review_shots.py <项目目录> render-images --mode mv
-python review_shots.py <项目目录> select image 1 <当前候选ID>
+python -m cli.review_shots <项目目录> render-images --mode mv
+python -m cli.review_shots <项目目录> gallery
+python -m cli.review_shots <项目目录> status
+python -m cli.review_shots <项目目录> select preview 1 <当前候选ID>
+python -m cli.review_shots <项目目录> render-images --mode mv
+python -m cli.review_shots <项目目录> select image 1 <当前候选ID>
 ```
 
 漫剧将 `--mode` 改为 `comic`。打开 `output/review/quality/gallery.html` 对照候选，状态输出含真实候选编号。定妆候选阶段用 `select anchor 0 <ID>`；已有外部指定 `character_ref_image` 或工程内 `character_ref.png` 时先用 `approve-reference` 批准，不会覆盖外部参考图。完整流程需要每个当前阶段的产出明确选择后续跑，等待审核退出码为 2，不是生成失败。正式图片选中后再次运行才晋升；尾帧回退模式同样需要选择。视频支持 `video` 阶段选片，`quality_critical:true`、高潮或口型镜优先。
@@ -124,14 +168,14 @@ python review_shots.py <项目目录> select image 1 <当前候选ID>
 只对需要改善的镜头登记重试，不删除旧图、视频或已选结果：
 
 ```powershell
-python review_shots.py <项目目录> retry image 2 --reason composition --count 2
-python review_shots.py <项目目录> retry video 5 --reason motion --seed 14327
+python -m cli.review_shots <项目目录> retry image 2 --reason composition --count 2
+python -m cli.review_shots <项目目录> retry video 5 --reason motion --seed 14327
 ```
 
 同输入的历史候选也可显式重新选择（无需重新耗费算力）：
 
 ```powershell
-python review_shots.py <项目目录> select image 2 <历史候选ID> --from-history
+python -m cli.review_shots <项目目录> select image 2 <历史候选ID> --from-history
 ```
 
 输入已变化或文件内容校验失败的历史候选不能晋升。支持阶段 `anchor/preview/image/tail/video`、原因 `identity/composition/motion/lip_sync/artifact/other`。原因仅记录，不自动猜测如何改提示词；必要时先人工改 `project.json`。单镜 1–3 个候选，指定 seed 时仅一个；可在镜头设置 `quality_seeds: {"preview": 123, "image": 123, "video": 456}`。候选记录与内容哈希绑定，旧候选保存在独立目录；重试使依赖的下游审核失效，已有正式素材归档而非直接销毁。质量模式下不使用旧的全阶段 `force_shots` 抽卡方式。
@@ -170,10 +214,10 @@ python review_shots.py <项目目录> select image 2 <历史候选ID> --from-his
 已批准图片必须是工程内相对路径；每镜最多三张资产图，正式首帧还加已选构图预览作为主参考。 每张参考图也支持可选的 `sha256`，绑定批准时的内容；文件改变即需要复核。指定 `continuity_reset:true` 表示有意切换。参考图片和模型节点实际兼容性需在真实 ComfyUI 验证。显式 `cast: []` 表示空镜，不注入默认主角；显式角色列表统一用于首尾帧及视频提示词，只有未声明 cast 时才沿用原工程默认角色。
 
 ```powershell
-python storyboard.py <项目目录>
-python storyboard.py <项目目录> --report-only
-python storyboard.py <项目目录> --audio <已授权的已有音频文件>
-python review_shots.py <项目目录> approve-storyboard <正式审批页显示的版本ID>
+python -m cli.storyboard <项目目录>
+python -m cli.storyboard <项目目录> --report-only
+python -m cli.storyboard <项目目录> --audio <已授权的已有音频文件>
+python -m cli.review_shots <项目目录> approve-storyboard <正式审批页显示的版本ID>
 ```
 
 预演输出 `output/storyboard/index.html`（可离线播放、拖动时间轴）、`timeline.json`、`continuity.json`，优先读取实际镜头时长文件；可指定授权已有音频做预演，默认不会合成音频。开启 `storyboard_review` 时，正式视频生成前会把正式审批稿单独保存到 `output/review/storyboards/<64位版本ID>/index.html` 并等待批准。请打开待审提示给出的正式稿，核对画面、镜长及页面上的版本 ID 后按上述命令批准；草稿、空版本或过期版本不能获批。正式审查产物及素材内容有变更时需重新审核，普通预演不会覆盖正式稿。普通 MV 旧项目的歌词校验及音频处理规则保持不变。可先确认所有低成本预览后打开预演，再决定哪些图进入正式生成。
@@ -184,7 +228,7 @@ python review_shots.py <项目目录> approve-storyboard <正式审批页显示�
 - 漫剧旧项目的未绑定配音不会自动混入成片。请先核听该镜的已有授权录音，确认台词和说话人一致后执行：
 
 ```powershell
-python run_comic.py <项目目录> --confirm-voice 1
+python -m cli.run_comic <项目目录> --confirm-voice 1
 ```
 
   该命令仅记录已有素材与当前台词的绑定，不会创建、上传或改写音轨；需要该镜恰好存在一个可读、有效时长的 `output/tts/voice_001.flac`（也支持 wav、mp3）。换台词、说话人、声线设置或录音内容后旧绑定会失效，原素材保留；先确认当前正确素材，再继续。
@@ -195,7 +239,7 @@ python run_comic.py <项目目录> --confirm-voice 1
 
 - **漫剧画内对白**：相应角色跟随已绑定录音的音节、停顿和收尾，其他人闭嘴聆听。该录音是最终混音里的一层，提示标为 `partially_copy`。**后配旁白**不上传音频，提示只要求画内人物自然反应、保持闭嘴，不虚构 `<Audio 1>`。
 - **MV** 的每镜输入是原曲的对应切片。仅当它与成片该镜的唯一完整音轨窗口一致时标 `fully_copy`；模型帧格吸附、片尾截断/补齐或累计舍入导致窗口不一致时标 `partially_copy`。成片继续独立使用原音轨。有画内演唱者时只让该角色对词；只听原曲、画内人不唱时，把 `lip_sync` 设为 `false`，不另指定画外歌手，歌词仅是时间点，不新建说话人。若确实是一个独立画外歌手，则通过 `speaker` 指明不在画面中的歌手；画内人物不跟唱。无词片段也不会虚构台词。
-- 仅借音色时标 `reference`，不要求复制原台词、信号或音节时序。关闭口型时，也请避免在 `h3_motion_prompt` 中同时指挥画内人物开口说话或唱歌。这些标记仅表达意图，不保证模型逐帧对齐或无损复制音频。离线预检可指定 `python -m core.prompt_lint project.json --video-mode pika_ref2va --production-kind mv`（或 `comic`）。
+- 仅借音色时标 `reference`，不要求复制原台词、信号或音节时序。关闭口型时，也请避免在 `h3_motion_prompt` 中同时指挥画内人物开口说话或唱歌。这些标记仅表达意图，不保证模型逐帧对齐或无损复制音频。离线预检可指定 `python -m core.prompts.lint project.json --video-mode pika_ref2va --production-kind mv`（或 `comic`）。
 - 规范：[Pika 官方 Ref2VA 指南](https://github.com/Pika-Labs/Pika-H3-Flex/blob/main/docs/prompt-guidance.md)、[MiniMax 完整参考指南](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)。
 
 ## 0.5–0.7：可选视觉导演流程
@@ -203,15 +247,15 @@ python run_comic.py <项目目录> --confirm-voice 1
 配置 `project.production.enabled: true` 及明确的本地视觉工作流后：
 
 ```powershell
-python production.py <项目目录> plan
-python production.py <项目目录> review <plan_id>
-python production.py <项目目录> approve <plan_id>
-python production.py <项目目录> render 1 <plan_id>
-python production.py <项目目录> qc --shot 1
-python production.py <项目目录> report
+python -m cli.production <项目目录> plan
+python -m cli.production <项目目录> review <plan_id>
+python -m cli.production <项目目录> approve <plan_id>
+python -m cli.production <项目目录> render 1 <plan_id>
+python -m cli.production <项目目录> qc --shot 1
+python -m cli.production <项目目录> report
 ```
 
-审批与当前项目、素材和模板版本绑定；技术失败不能跳过，候选与原素材不会被覆盖。控制图和遮罩需实际连接受支持的 ComfyUI 图。本仓库单参考 Qwen 样例与 [60 秒纯视觉基准](examples/production-benchmark/project.json) 已通过静态/模拟验收，尚未验证真 GPU 画质和口型。详见 [导演指南](docs/PRODUCTION_GUIDE.md)。
+审批与当前项目、素材和模板版本绑定；技术失败不能跳过，候选与原素材不会被覆盖。控制图和遮罩需实际连接受支持的 ComfyUI 图。本机 ComfyUI 0.50.0 已完成常规图、单/双/三/四参考图、两类遮罩修复、姿态/深度/边缘控制小样及静态视频兼容验证；[60 秒纯视觉基准](examples/production-benchmark/project.json) 不代表已生成完整成片，H3 演出与口型未验收。详见 [导演指南](docs/PRODUCTION_GUIDE.md)。
 
 ## 版本发布
 
