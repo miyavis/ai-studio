@@ -13,7 +13,7 @@ from .h3_prompt import (
     build_r2va_prompt,
     first_frame_clause,
     has_song_vocals,
-    infer_onscreen_speaker,
+    resolve_shot_cast,
     locked_off_phrases,
     normalize_camera_terms,
     resolve_voice_mode,
@@ -123,8 +123,6 @@ def _lint_shots(project: dict, shots: list, source: str,
                 voice_durations: dict[int, float] | None = None,
                 video_mode: str | None = None) -> None:
   """Soft checks: repeated boilerplate, off-screen speech, dead air."""
-  anchor = str(project.get("character_anchor") or "")
-  onscreen = str(project.get("onscreen_speaker") or "").strip() or infer_onscreen_speaker(anchor)
   measured = voice_durations or {}
   sung_lines = song_timed_lines(project)
 
@@ -140,7 +138,10 @@ def _lint_shots(project: dict, shots: list, source: str,
 
     speaker = str(shot.get("speaker") or "").strip()
     narration = str(shot.get("narration") or "").strip()
-    voice_mode, _, subject_visible = resolve_voice_mode(project, shot)
+    casting = resolve_shot_cast(project, shot)
+    voice_mode, onscreen, subject_visible = resolve_voice_mode(project, shot, cast=casting)
+    shot_project = casting.prompt_project(project)
+    shot_motion = casting.motion_prompt(motion)
     if speaker and speaker != onscreen and narration and _SPEECH_VERBS.search(motion):
       print(
           f"  [警告] {source}: shots[{sid}] 的说话人是 {speaker}（画外），"
@@ -179,12 +180,16 @@ def _lint_shots(project: dict, shots: list, source: str,
         raise ValueError(
             f"{source}: shots[{sid}].lip_sync=true 但没有 narration，无法做口型。"
         )
+      if lip_sync and casting.members == ():
+        raise ValueError(
+            f"{source}: shots[{sid}].lip_sync=true 但 cast=[]（空镜），无法对口型。"
+        )
       if lip_sync and speaker and speaker != onscreen:
         raise ValueError(
             f"{source}: shots[{sid}].lip_sync=true 但 speaker={speaker} 不是画内角色"
             f"（onscreen_speaker={onscreen}），画外音不能驱动口型。"
         )
-      if lip_sync and shot.get("no_anchor"):
+      if lip_sync and casting.members is None and not subject_visible:
         raise ValueError(
             f"{source}: shots[{sid}].lip_sync=true 但该镜是 no_anchor（画面里没有画内角色），"
             "无法对口型。"
@@ -206,7 +211,7 @@ def _lint_shots(project: dict, shots: list, source: str,
           song_vocals or (voice_mode == "r2v" and bool(project.get("tts_enabled", True)))
       )
       prompt = build_pika_ref2va_prompt(
-          motion, project,
+          shot_motion, shot_project,
           narration=narration,
           emotion=str(shot.get("emotion_en") or emotion),
           speaker=speaker,
@@ -228,7 +233,7 @@ def _lint_shots(project: dict, shots: list, source: str,
         and str(video_mode or "").lower() not in ("fl2va", "i2va")
     ):
       prompt = build_r2va_prompt(
-          motion, project,
+          shot_motion, shot_project,
           narration=narration,
           emotion=str(shot.get("emotion_en") or emotion),
           speaker=speaker,

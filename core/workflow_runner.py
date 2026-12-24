@@ -30,7 +30,7 @@ from .media_utils import run_ffmpeg
 from .h3_prompt import (
     DEFAULT_MUSIC, DEFAULT_SOUNDSCAPE, build_fl2va_prompt, build_i2va_prompt,
     build_pika_ref2va_prompt, build_r2va_prompt, first_frame_clause,
-    has_song_vocals, resolve_voice_mode, tailframe_prompt,
+    has_song_vocals, resolve_shot_cast, resolve_voice_mode, tailframe_prompt,
 )
 from .render_cache import (
     file_signature,
@@ -41,6 +41,7 @@ from .render_cache import (
     workflow_signature,
 )
 from .workflow_template import find_nodes, matches, set_params
+from .voice_cache import matching_voice
 
 TASK_TIMEOUT_SEC = int(CFG.get("task_timeout_sec", 14400) or 14400)
 FORCE_SHOTS = {int(i) for i in ((CFG.get("render_cache") or {}).get("force_shots") or [])}
@@ -170,7 +171,7 @@ def _copy_videos(history: dict, dst: Path) -> bool:
 
 def _is_anchor_shot(shot: dict, anchor: str) -> bool:
   """Determine whether a shot features the main anchor character."""
-  if not anchor or shot.get("no_anchor"):
+  if not anchor or "cast" in shot or shot.get("no_anchor"):
     return False
   low_p = str(shot.get("keyframe_t2i_prompt") or "").lower()
   if any(k in low_p for k in ("nobody", "no people", "empty room", "empty shot")):
@@ -219,6 +220,9 @@ def _build_single_keyframe_task(
     frame_kind: str = "first",
     prompt_override: str | None = None,
     reference_image_path: Path | None = None,
+    reference_image_paths: list[Path] | None = None,
+    seed_override: int | None = None,
+    bypass_cache: bool = False,
 ) -> tuple[str, tuple[int, dict, Path] | None, str | None]:
   """Build a single keyframe workflow task. Returns (status_tag, task_tuple, fingerprint)."""
   sid = shot["shot_id"]
@@ -243,8 +247,10 @@ def _build_single_keyframe_task(
   else:
     t2i_prompt = f"{anchor.rstrip('.')}. {body}" if use_anchor else body
 
-  effective_ref_sig = file_signature(reference_image_path) if reference_image_path else ref_sig
-  shot_ref = bool(reference_image_path or (ref_uploaded and not shot.get("no_anchor")))
+  paths = list(reference_image_paths or ([] if reference_image_path is None else [reference_image_path]))
+  effective_ref_sig = fingerprint(*(file_signature(p) for p in paths)) if reference_image_paths else (
+      file_signature(reference_image_path) if reference_image_path else ref_sig)
+  shot_ref = bool(paths or (ref_uploaded and "cast" not in shot and not shot.get("no_anchor")))
   if shot_ref:
     ref_prefix = (
         "Use <image1> as the opening frame of this shot; preserve its scene, subject identity, "
@@ -252,31 +258,39 @@ def _build_single_keyframe_task(
         if is_tail else
         "Use <image1> as the visual reference. Preserve the referenced subject's face, hair and outfit when present. "
     )
+    if len(paths) > 1:
+      ref_prefix += ("Additional reference images depict the approved people or scene. "
+                     "Match their visual identity and setting, without replacing the primary composition. ")
     t2i_prompt = ref_prefix + t2i_prompt
 
   # 稳定种子仍包含 proj_neg，但断点续跑指纹排除 proj_neg，防止改全局负面词导致全片重渲
   cache_kind = "tailframe" if is_tail else "keyframe"
-  seed = stable_seed(cache_kind, mode, sid, t2i_prompt, anchor, proj_style, proj_neg, effective_ref_sig, wf_sig)
+  seed = seed_override if seed_override is not None else stable_seed(
+      cache_kind, mode, sid, t2i_prompt, anchor, proj_style, proj_neg, effective_ref_sig, wf_sig)
   fp = fingerprint(
       cache_kind, mode, sid, t2i_prompt, anchor, proj_style, effective_ref_sig, wf_sig, seed,
   )
   cache_key = f"tailframe_{sid}" if is_tail else f"keyframe_{sid}"
-  if is_fresh(keyframes_dir, cache_key, fp, dst, force=sid in FORCE_SHOTS):
+  if not bypass_cache and is_fresh(keyframes_dir, cache_key, fp, dst, force=sid in FORCE_SHOTS):
     return "skipped", None, fp
 
   wf = json.loads(json.dumps(base_wf))
   if shot_ref:
-    uploaded_ref = ref_uploaded
-    if reference_image_path is not None:
-      uploaded_ref = upload_image(reference_image_path)
-    ref_node = str(max(int(k) for k in wf if str(k).isdigit()) + 1)
-    wf[ref_node] = {
-        "class_type": "LoadImage",
-        "inputs": {"image": uploaded_ref},
-        "_meta": {"title": "首帧终点参考图" if is_tail else "角色参考图"},
-    }
-    for _key, node in find_nodes(wf, "ref_image_text"):
-      node.setdefault("inputs", {})["images"] = {"image_1": [ref_node, 0]}
+    uploaded = [upload_image(p) for p in paths] if paths else [ref_uploaded]
+    images = {}
+    for index, uploaded_ref in enumerate(uploaded, 1):
+      ref_node = str(max(int(k) for k in wf if str(k).isdigit()) + 1)
+      wf[ref_node] = {
+          "class_type": "LoadImage",
+          "inputs": {"image": uploaded_ref},
+          "_meta": {"title": "首帧终点参考图" if is_tail else "已选参考图"},
+      }
+      images[f"image_{index}"] = [ref_node, 0]
+    encoders = find_nodes(wf, "ref_image_text")
+    if reference_image_paths and not encoders:
+      raise RuntimeError("当前首帧工作流不支持参考图")
+    for _key, node in encoders:
+      node.setdefault("inputs", {})["images"] = images
       node["inputs"]["resolution"] = 1024
   for _key, node in find_nodes(wf, "text_encode"):
     meta_title = str(node.get("_meta", {}).get("title", "")).lower()
@@ -304,6 +318,9 @@ def render_keyframes(
   does not exist yet, automatically renders the best anchor shot first and
   promotes it to `character_ref.png` so subsequent shots stay consistent.
   """
+  from .quality import enabled, render_frames
+  if enabled(project):
+    return render_frames(wf_path, project, shots, keyframes_dir, mode)
   if not wf_path.exists():
     print(f">>> 未检测到 {wf_path.name}，跳过首帧生成。")
     return {}
@@ -367,7 +384,7 @@ def render_keyframes(
             status[boot_sid] = "failed"
             print(f"  [警告] 定妆基准镜 {boot_sid:03d} 生成失败，后续镜头退回纯文本锚点。")
 
-  if ref_path is not None and ref_path.is_file():
+  if ref_path is not None and ref_path.is_file() and any("cast" not in s for s in shots):
     ref_uploaded = upload_image(ref_path)
     ref_sig = file_signature(ref_path)
     print(f"  已加载角色参考图：{ref_path.name}")
@@ -384,18 +401,22 @@ def render_keyframes(
         shot_ref = BASE_DIR / shot_ref
       if shot_ref is not None and not shot_ref.is_file():
         raise FileNotFoundError(f"镜头专用参考图不存在：{shot_ref}")
+      casting = resolve_shot_cast(project, shot)
+      explicit_cast = casting.members is not None
       st, task_item, fp = _build_single_keyframe_task(
           shot,
           base_wf=base_wf,
           wf_sig=wf_sig,
           keyframes_dir=keyframes_dir,
           mode=mode,
-          anchor=anchor,
-          norm_anchor=norm_anchor,
+          anchor="" if explicit_cast else anchor,
+          norm_anchor="" if explicit_cast else norm_anchor,
           proj_style=proj_style,
           proj_neg=str(shot.get("negative_prompt") or proj_neg),
-          ref_uploaded=ref_uploaded,
-          ref_sig=ref_sig,
+          ref_uploaded=None if explicit_cast else ref_uploaded,
+          ref_sig="" if explicit_cast else ref_sig,
+          prompt_override=(str(shot.get("keyframe_t2i_prompt") or "") + ". " +
+                           casting.frame_clause()) if explicit_cast else None,
           reference_image_path=shot_ref,
       )
       if st == "skipped":
@@ -436,6 +457,9 @@ def render_tailframes(
     mode: str = "comic",
 ):
   """Render cached end frames, using each shot's opening image as the reference."""
+  from .quality import enabled, render_frames
+  if enabled(project):
+    return render_frames(wf_path, project, shots, keyframes_dir, mode, tail=True)
   if not wf_path.exists():
     print(f">>> 未检测到 {wf_path.name}，跳过尾帧生成。")
     return {int(s["shot_id"]): "failed" for s in shots}
@@ -455,6 +479,8 @@ def render_tailframes(
       continue
     try:
       prompt = tailframe_prompt(shot, project)
+      casting = resolve_shot_cast(project, shot)
+      explicit_cast = casting.members is not None
       if not prompt:
         raise ValueError("缺少可用的尾帧提示词或动作终点")
       st, task_item, fp = _build_single_keyframe_task(
@@ -463,14 +489,14 @@ def render_tailframes(
           wf_sig=wf_sig,
           keyframes_dir=keyframes_dir,
           mode=mode,
-          anchor=anchor,
-          norm_anchor=_norm_ws(anchor),
+          anchor="" if explicit_cast else anchor,
+          norm_anchor="" if explicit_cast else _norm_ws(anchor),
           proj_style=proj_style,
           proj_neg=proj_neg,
           ref_uploaded=None,
           ref_sig=file_signature(first_frame),
           frame_kind="tail",
-          prompt_override=prompt,
+          prompt_override=prompt + ". " + casting.frame_clause() if explicit_cast else prompt,
           reference_image_path=first_frame,
       )
       if st == "skipped":
@@ -697,14 +723,6 @@ def _apply_pika_ref2va(wf: dict, image_name: str, audio_name: str | None,
   return True
 
 
-def _find_voice_file(tts_dir: Path, sid: int) -> Path | None:
-  for ext in (".flac", ".wav", ".mp3"):
-    candidate = tts_dir / f"voice_{sid:03d}{ext}"
-    if candidate.is_file() and candidate.stat().st_size > 200:
-      return candidate
-  return None
-
-
 def _apply_r2v_audio(wf: dict, audio_name: str, prompt: str, duration: float,
                      task_type: str) -> bool:
   image_nodes = find_nodes(wf, "load_image")
@@ -761,6 +779,11 @@ def render_h3_videos(
   wf_sig = workflow_signature(wf_path)
   refine_sig = fingerprint(json.dumps(REFINE_CFG, sort_keys=True, ensure_ascii=False))
   status, tasks, fingerprints = {}, [], {}
+  from .quality import CandidateStore, enabled as quality_enabled, save_history, wait_message, _valid_seed, context_id
+  quality_store = CandidateStore(Path(keyframes_dir).parent) if quality_enabled(project) else None
+  quality_jobs, quality_pending = {}, set()
+  critical = {s["shot_id"] for s in shots if s.get("quality_critical") or s.get("is_climax")
+              or resolve_voice_mode(project, s)[0] == "r2v"} if quality_store else set()
   audio_offsets, elapsed = [], max(0.0, float(reference_audio_offset))
   for idx, shot in enumerate(shots):
     audio_offsets.append(elapsed)
@@ -779,7 +802,11 @@ def render_h3_videos(
   if character_ref_value:
     character_ref_path = Path(character_ref_value)
     if not character_ref_path.is_absolute():
-      character_ref_path = BASE_DIR / character_ref_path
+      if quality_store:
+        from .quality import _resolve_reference
+        character_ref_path = _resolve_reference(quality_store.root, character_ref_path)
+      else:
+        character_ref_path = BASE_DIR / character_ref_path
   elif character_anchor:
     character_ref_path = keyframes_dir.parent / "character_ref.png"
 
@@ -788,14 +815,22 @@ def render_h3_videos(
   if video_mode == "pika_ref2va" and character_ref_path and character_ref_path.is_file():
     has_anchor_shots = any(
         _is_anchor_shot(shot, character_anchor) if character_anchor
-        else not bool(shot.get("no_anchor"))
+        else ("cast" not in shot and not bool(shot.get("no_anchor")))
         for shot in shots
     )
     if has_anchor_shots:
       identity_image_sig = file_signature(character_ref_path)
 
-  for idx, shot in enumerate(shots):
+  # Keep original indices for durations/audio offsets. Review the critical group
+  # before any ordinary-shot preprocessing, media uploads or queue submissions.
+  ordered = list(enumerate(shots))
+  if quality_store:
+    ordered.sort(key=lambda item: item[1]["shot_id"] not in critical)
+  for idx, shot in ordered:
     sid = shot["shot_id"]
+    if quality_store and sid not in critical and (quality_pending.intersection(critical)
+            or any(status.get(c) == "failed" for c in critical)):
+      continue
     dur = (
         float(durations[idx])
         if durations and idx < len(durations)
@@ -812,11 +847,16 @@ def render_h3_videos(
       proj = project or {}
       narration = str(shot.get("narration") or "").strip()
       voice_file = (
-          _find_voice_file(out_dir / "tts", sid)
+          matching_voice(out_dir / "tts", proj, shot)
           if narration and bool(proj.get("tts_enabled", True)) else None
       )
       speaker = str(shot.get("speaker") or "").strip()
-      voice_mode, onscreen_speaker, subject_visible = resolve_voice_mode(proj, shot)
+      casting = resolve_shot_cast(proj, shot)
+      voice_mode, onscreen_speaker, subject_visible = resolve_voice_mode(proj, shot, cast=casting)
+      # Keep the declared primary identity (speaker if visible) separate from
+      # the rest of the ensemble. Never substitute the project lead for a shot cast.
+      shot_proj = casting.prompt_project(proj)
+      raw_prompt = casting.motion_prompt(raw_prompt)
       fl2va = video_mode == "fl2va"
       pika_ref2va = video_mode == "pika_ref2va"
       shot_audio_offset = audio_offsets[idx] if idx < len(audio_offsets) else 0.0
@@ -854,16 +894,28 @@ def render_h3_videos(
       tail_file = keyframes_dir / f"{sid:03d}_end.png"
       img_sig = file_signature(img_file)
       tail_sig = file_signature(tail_file) if fl2va else ""
+      if quality_store:
+        from .quality import approved_opening, digest
+        approved_opening(quality_store, proj, shot, img_file)
+        if fl2va:
+          chosen = quality_store.selected("tail", sid)
+          if not chosen or not tail_file.is_file() or digest(tail_file) != chosen["sha256"]:
+            raise ValueError(f"第 {sid:03d} 镜尾帧未选择或正式文件已变化")
       main_character_visible = (
           _is_anchor_shot(shot, character_anchor) if character_anchor
-          else not bool(shot.get("no_anchor"))
+          else ("cast" not in shot and not bool(shot.get("no_anchor")))
       )
+      if quality_store:
+        from .quality import _uses_global_reference
+        main_character_visible = _uses_global_reference(proj, shot)
       use_identity_reference = bool(
           pika_ref2va and subject_visible and main_character_visible
           and proj.get("pika_use_identity_reference", False)
           and identity_image_sig
           and identity_image_sig != img_sig
       )
+      if quality_store and use_identity_reference and not quality_store.reference_approved(character_ref_path):
+        raise ValueError("身份参考图尚未明确审核或内容已变化")
       effective_identity_sig = identity_image_sig if use_identity_reference else ""
       requested_frames = int(round(dur * FPS))
       target_frames = h3_frames_for_duration(dur, FPS)
@@ -872,7 +924,7 @@ def render_h3_videos(
         prompt = build_fl2va_prompt(
             raw_prompt, effective_duration, soundscape, music,
             style=str(proj.get("style_suffix") or ""),
-            subject=(str(proj.get("character_anchor") or "") if subject_visible else ""),
+            subject=casting.subject if subject_visible else "",
             narration=narration,
             speaker=speaker,
             emotion=str(shot.get("emotion_en") or shot.get("emotion") or ""),
@@ -880,7 +932,7 @@ def render_h3_videos(
         )
       elif pika_ref2va:
         prompt = build_pika_ref2va_prompt(
-            raw_prompt, proj, soundscape, music,
+            raw_prompt, shot_proj, soundscape, music,
             narration=narration,
             emotion=str(shot.get("emotion_en") or shot.get("emotion") or ""),
             speaker=speaker,
@@ -894,7 +946,7 @@ def render_h3_videos(
         )
       elif use_r2v:
         prompt = build_r2va_prompt(
-            raw_prompt, proj, soundscape, music,
+            raw_prompt, shot_proj, soundscape, music,
             narration=narration,
             emotion=str(shot.get("emotion_en") or shot.get("emotion") or ""),
             speaker=speaker,
@@ -906,9 +958,7 @@ def render_h3_videos(
         prompt = build_i2va_prompt(
             raw_prompt, soundscape, music,
             style=str(proj.get("style_suffix") or ""),
-            subject=(
-                str(proj.get("character_anchor") or "") if subject_visible else ""
-            ),
+            subject=casting.subject if subject_visible else "",
             composition=composition,
         )
       if pika_ref2va and not img_file.is_file():
@@ -944,7 +994,24 @@ def render_h3_videos(
           refine_sig, refine_enabled, seed, voice_sig, use_r2v,
           use_pika_audio_ref, audio_ref_offset, native_dialogue, target_frames,
       )
-      if is_fresh(out_dir, f"video_{sid}", fp, dst, force=sid in FORCE_SHOTS):
+      quality_plans = []
+      quality_params = {"prompt": prompt, "duration": dur, "effective_frames": target_frames,
+                        "workflow": wf_sig, "image": img_sig, "tail": tail_sig,
+                        "identity": effective_identity_sig, "audio": voice_sig, "mode": video_mode,
+                        "refine": refine_sig, "input_fingerprint": fp}
+      if quality_store:
+        raw_seed = (shot.get("quality_seeds") or {}).get("video")
+        base_seed = _valid_seed(raw_seed) if raw_seed is not None else stable_seed("quality-video", sid)
+        row, quality_plans = quality_store.plan("video", sid, context_id(fp, base_seed), base_seed)
+        if row:
+          quality_store.promote(row, dst, out_dir / "review" / "videos" / f"{sid:03d}.ok")
+          status[sid] = "skipped"
+          continue
+        quality_pending.add(sid)
+        if not quality_plans:
+          status[sid] = "pending"
+          continue
+      elif is_fresh(out_dir, f"video_{sid}", fp, dst, force=sid in FORCE_SHOTS):
         print(f"  -> 第 {sid:03d} 镜{label}已存在且输入未变，自动跳过（支持单镜删除重做）。")
         status[sid] = "skipped"
         continue
@@ -1067,9 +1134,20 @@ def render_h3_videos(
           )
       )
       print(f"  已准备第 {sid:03d} 镜{label}工作流 [{tag}]")
-      set_output_prefix(wf, f"video/{sid:03d}_")
-      tasks.append((sid, wf, dst))
-      fingerprints[sid] = fp
+      if quality_store:
+        import time
+        for spec in quality_plans:
+          variant = json.loads(json.dumps(wf))
+          for _k, node in find_nodes(variant, "director"):
+            set_params(node, "seed", spec["seed"])
+          key = f"video-{sid}-{spec['attempt']}-{spec['slot']}"
+          set_output_prefix(variant, f"quality/{key}_{time.time_ns()}_")
+          tasks.append((key, variant, dst))
+          quality_jobs[key] = (sid, spec, quality_params)
+      else:
+        set_output_prefix(wf, f"video/{sid:03d}_")
+        tasks.append((sid, wf, dst))
+        fingerprints[sid] = fp
     except Exception as exc:
       status[sid] = "failed"
       print(f"  [失败] 第 {sid:03d} 镜{label}工作流准备失败：{exc}")
@@ -1080,8 +1158,22 @@ def render_h3_videos(
     for batch in batched(tasks):
       submissions.update(queue_prompts([(sid, wf) for sid, wf, _ in batch]))
     results = wait_for_all(submissions, timeout_sec=TASK_TIMEOUT_SEC)
-    for sid, _wf, dst in tasks:
-      result = results.get(sid) or {}
+    for key, _wf, dst in tasks:
+      result = results.get(key) or {}
+      if quality_store:
+        sid, spec, params = quality_jobs[key]
+        try:
+          rows = save_history(quality_store, "video", sid, spec,
+                              result.get("history") or {}, COMFY_OUTPUT_DIR, params) if result.get("status") == "success" else []
+          if not rows:
+            raise RuntimeError(result.get("error") or "无有效候选视频")
+          if status.get(sid) != "failed":
+            status[sid] = "pending"
+        except Exception as exc:
+          status[sid] = "failed"
+          print(f"  [失败] 第 {sid:03d} 镜视频候选：{exc}")
+        continue
+      sid = key
       if result.get("status") == "success" and _copy_videos(result.get("history") or {}, dst):
         status[sid] = "success"
         record(out_dir, f"video_{sid}", fingerprints[sid])
@@ -1091,4 +1183,6 @@ def render_h3_videos(
         print(
             f"  [失败] 第 {sid:03d} 镜{label}渲染失败：{result.get('error') or '未捕获到视频输出，请检查工作流末尾保存节点'}"
         )
+  if quality_store and quality_pending and "failed" not in status.values():
+    raise wait_message("video", quality_pending.intersection(critical) or quality_pending)
   return status

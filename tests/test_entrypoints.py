@@ -37,7 +37,8 @@ class EntryPointSmokeTests(unittest.TestCase):
             (work / "project.json").write_text(
                 json.dumps(_mv_project(), ensure_ascii=False), encoding="utf-8"
             )
-            with patch.object(run_mv, "resolve_target_dir", return_value=work), \
+            with patch.object(run_mv.sys, "argv", ["run_mv.py", str(work)]), \
+                 patch.object(run_mv, "resolve_target_dir", return_value=work), \
                  patch.object(run_mv, "BASE_DIR", work), \
                  patch("builtins.input", return_value=""), \
                  patch.object(run_mv, "step1_generate_song") as gen, \
@@ -61,7 +62,8 @@ class EntryPointSmokeTests(unittest.TestCase):
             (work / "project.json").write_text(
                 json.dumps(_comic_project(), ensure_ascii=False), encoding="utf-8"
             )
-            with patch.object(run_comic, "resolve_target_dir", return_value=work), \
+            with patch.object(run_comic.sys, "argv", ["run_comic.py"]), \
+                 patch.object(run_comic, "resolve_target_dir", return_value=work), \
                  patch.object(run_comic, "BASE_DIR", work), \
                  patch("builtins.input", return_value=""), \
                  patch.object(run_comic, "step1_generate_bgm") as bgm, \
@@ -82,7 +84,8 @@ class EntryPointSmokeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             (work / "project.json").write_text(json.dumps({"shots": []}), encoding="utf-8")
-            with patch.object(run_mv, "resolve_target_dir", return_value=work), \
+            with patch.object(run_mv.sys, "argv", ["run_mv.py", str(work)]), \
+                 patch.object(run_mv, "resolve_target_dir", return_value=work), \
                  patch.object(run_mv, "BASE_DIR", work), \
                  patch("builtins.input", return_value=""), \
                  patch.object(run_mv, "step1_generate_song") as gen:
@@ -98,7 +101,8 @@ class EntryPointSmokeTests(unittest.TestCase):
             (work / "project.json").write_text(
                 json.dumps(_mv_project(), ensure_ascii=False), encoding="utf-8"
             )
-            with patch.object(run_mv, "resolve_target_dir", return_value=work), \
+            with patch.object(run_mv.sys, "argv", ["run_mv.py", str(work)]), \
+                 patch.object(run_mv, "resolve_target_dir", return_value=work), \
                  patch.object(run_mv, "BASE_DIR", work), \
                  patch("builtins.input", return_value=""), \
                  patch.object(run_mv, "step1_generate_song"), \

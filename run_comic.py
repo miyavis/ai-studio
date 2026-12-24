@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import hashlib
 import json
@@ -23,7 +25,8 @@ from core.comfy_client import (
     wait_for_all,
 )
 from core.pipeline import has_failures, print_status_summary, run_pipeline, stage_banner, temporary_work_dir
-from core.project import measure_voice_durations, validate_project
+from core.project import validate_project
+from core.voice_cache import bind_voice, existing_voices, matching_voice as _find_voice
 from core.media_utils import (
     concat_video_segments,
     delivery_size,
@@ -211,14 +214,6 @@ async def _edge_tts_one(text: str, voice: str, rate: str, pitch: str, dst: Path)
       await asyncio.sleep(1.2 * (attempt + 1))
 
 
-def _find_voice(tts_dir: Path, sid: int) -> Path | None:
-  for ext in (".flac", ".wav", ".mp3"):
-    p = tts_dir / f"voice_{sid:03d}{ext}"
-    if p.exists() and p.stat().st_size > 200:
-      return p
-  return None
-
-
 def _voice_offset(label: str, key: str) -> int:
   base = QWEN3_VOICE_DESIGN[key][1]
   if label == key:
@@ -308,13 +303,18 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
   aligned, used_gpu = [], False
   native_slots = _native_dialogue_slots(project, shots) if native_h3_dialogue else set()
 
-  needs = [
-      _voice_request(shot, custom_design, base_seed, custom_presets)
-      for shot in shots
-      if (shot.get("narration") or "").strip()
-      and shot["shot_id"] not in native_slots
-      and not _find_voice(tts_dir, shot["shot_id"])
-  ]
+  needs = []
+  for shot in shots:
+    sid = shot["shot_id"]
+    if not str(shot.get("narration") or "").strip() or sid in native_slots:
+      continue
+    if _find_voice(tts_dir, project, shot):
+      continue
+    if existing_voices(tts_dir, sid):
+      raise RuntimeError(f"镜 {sid} 的已有音轨未绑定或与当前台词/说话人不符，已保留且不会覆盖。"
+                         f"请先核听，确认是当前版本后运行 run_comic.py <项目> --confirm-voice {sid}；"
+                         "若不是，请移走旧文件。")
+    needs.append(_voice_request(shot, custom_design, base_seed, custom_presets))
   qwen3_results = {}
   if use_qwen3 and qwen3_wf and needs:
     print(f"  -> 批量提交 {len(needs)} 个本地 Qwen3-TTS 任务")
@@ -332,14 +332,14 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
       continue
 
     request = _voice_request(shot, custom_design, base_seed, custom_presets)
-    audio_file = _find_voice(tts_dir, sid)
-    if not audio_file and sid in qwen3_results:
+    audio_file = _find_voice(tts_dir, project, shot)
+    if qwen3_results.get(sid):
       candidate = tts_dir / f"voice_{sid:03d}.flac"
-      if candidate.exists():
+      if candidate.is_file() and candidate.stat().st_size > 0:
+        bind_voice(candidate, project, shot)
         audio_file = candidate
-    if audio_file and sid in qwen3_results and qwen3_results.get(sid):
-      report[f"配音_{sid}"] = "success"
-      print(f"  -> 第 {sid:03d} 镜本地配音已保存/命中 [{request['speaker'] or '旁白'}]")
+        report[f"配音_{sid}"] = "success"
+        print(f"  -> 第 {sid:03d} 镜本地配音已保存 [{request['speaker'] or '旁白'}]")
 
     if sid in native_slots:
       report[f"配音_{sid}"] = "native"
@@ -366,6 +366,7 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
         dst = tts_dir / f"voice_{sid:03d}.mp3"
         print(f"  正在云端合成第 {sid:03d} 镜 [{request['speaker'] or '旁白'}]: {request['clean_text']}")
         asyncio.run(_edge_tts_one(request["clean_text"], voice, rate, pitch, dst))
+        bind_voice(dst, project, shot)
         audio_file = dst
         report[f"配音_{sid}"] = "fallback" if (use_qwen3 and qwen3_wf) else "success"
       except Exception as exc:
@@ -390,7 +391,7 @@ def step1b_generate_voices(project: dict, shots: list, out_dir: Path, status=Non
   return aligned
 
 
-def _write_comic_subtitles(shots: list, durations: list, out_dir: Path):
+def _write_comic_subtitles(shots: list, durations: list, out_dir: Path, project: dict | None = None):
   subtitles, srt_lines, tts_dir = [], [], out_dir / "tts"
   t, idx = 0.0, 1
   for i, shot in enumerate(shots):
@@ -398,7 +399,7 @@ def _write_comic_subtitles(shots: list, durations: list, out_dir: Path):
     text = re.sub(r"^[^\s：:]{1,8}[：:]\s*", "", (shot.get("narration") or "").strip())
     subtitles.append(text)
     if text:
-      vp = _find_voice(tts_dir, shot["shot_id"])
+      vp = _find_voice(tts_dir, project or {}, shot)
       estimate, _desc = _estimate_speech_seconds(text)
       sub_dur = min(dur, media_dur(vp) + 0.15) if vp else min(dur, estimate + 0.15)
       srt_lines += [str(idx), f"{srt_time(t)} --> {srt_time(t + max(0.5, sub_dur))}", text, ""]
@@ -499,17 +500,15 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path,
         if backend == "pi_h3_fl2va" else set()
     )
     tts_overlay = {
-        s["shot_id"] for s in shots
-        if project.get("tts_enabled", True)
-        and _find_voice(tts_dir, s["shot_id"])
-        and s["shot_id"] not in native_dialogue
+        s["shot_id"]: source for s in shots if s["shot_id"] not in native_dialogue
+        and (source := _find_voice(tts_dir, project, s)) is not None
     }
     full_voice = None
     if tts_dir.exists() and tts_overlay:
       vlines = []
       for i, s in enumerate(shots):
         slot = frames_all[i] / FPS
-        va = _find_voice(tts_dir, s["shot_id"]) if s["shot_id"] in tts_overlay else None
+        va = tts_overlay.get(s["shot_id"])
         sw = tmp / f"v{i:03d}.wav"
         if va:
           run_ffmpeg([
@@ -595,29 +594,69 @@ def step4_compose(project: dict, shots: list, durations: list, out_dir: Path,
   print(f"  -> 漫剧成片已合成: {final.name}（{media_dur(final):.2f}s）")
 
 
+def _parse_comic_args(argv: list[str]) -> int | None:
+  """Validate the full command before resolving a project or starting production."""
+  args = argv[1:]
+  usage = "用法：run_comic.py [项目] 或 run_comic.py <项目> --confirm-voice 镜号"
+  if args and args[0].startswith("-"):
+    raise ValueError(usage)
+  if len(args) <= 1:
+    return None
+  if len(args) != 3 or args[1] != "--confirm-voice":
+    raise ValueError(usage)
+  try:
+    sid = int(args[2])
+  except ValueError as exc:
+    raise ValueError(f"{usage}（镜号须为正整数）") from exc
+  if sid <= 0:
+    raise ValueError(f"{usage}（镜号须为正整数）")
+  return sid
+
+
 def main():
+  try:
+    confirm_sid = _parse_comic_args(sys.argv)
+  except ValueError as exc:
+    print(f"[运行中断] {exc}")
+    sys.exit(1)
+
+  from core.quality import QualityPending, enabled as quality_enabled, validate_quality_project, ensure_storyboard_review
   logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
   state, exit_code = {}, 0
   try:
-    work_dir = resolve_target_dir(sys.argv, COMIC_ROOT, r"projects\comic\漫剧名\第1集\project.json")
+    work_dir = resolve_target_dir(sys.argv[:2], COMIC_ROOT, r"projects\comic\漫剧名\第1集\project.json")
     project_path = work_dir / "project.json"
     project = load_json_tolerant(project_path)
+    validate_quality_project(project, work_dir)
     backend, video_mode = select_h3_backend(project, CFG)
     video_wf_path = H3_PIKA_WF_PATH if video_mode == "pika_ref2va" else H3_WF_PATH
     validate_project(
         project, str(project_path),
-        voice_durations=measure_voice_durations(work_dir / "output" / "tts"),
+        voice_durations={s["shot_id"]: media_dur(path) for s in project.get("shots", [])
+                         if isinstance(s, dict) and type(s.get("shot_id")) is int
+                         and (path := _find_voice(work_dir / "output" / "tts", project, s))},
         voice_presets=effective_voice_presets(project),
         video_mode=video_mode,
     )
     validate_locked_comic(project)
+    if confirm_sid is not None:
+      sid = confirm_sid
+      shot = next((s for s in project["shots"] if s["shot_id"] == sid), None)
+      sources = existing_voices(work_dir / "output" / "tts", sid)
+      if not shot or not str(shot.get("narration") or "").strip() or len(sources) != 1:
+        raise ValueError("确认音轨需要当前带台词的镜头，且该镜只保留一个待绑定音频文件")
+      if media_dur(sources[0]) <= 0:
+        raise ValueError(f"无法读取已有音轨：{sources[0].name}")
+      bind_voice(sources[0], project, shot)
+      print(f"已确认 {sources[0].name} 对应当前第 {sid} 镜台词；未修改音频。")
+      return
     keyframes_dir, out_dir = work_dir / "keyframes", work_dir / "output"
     keyframes_dir.mkdir(exist_ok=True)
     out_dir.mkdir(exist_ok=True)
 
     print(
         f">>> 启动【竖屏漫剧全自动生产线】 | 视频后端: {backend} | "
-        f"工程目录: {work_dir.relative_to(BASE_DIR)}"
+        f"工程目录: {work_dir.relative_to(BASE_DIR) if work_dir.is_relative_to(BASE_DIR) else work_dir}"
     )
 
     def ordered_shots(validated):
@@ -633,6 +672,9 @@ def main():
           status=state.setdefault("status", {}),
           native_h3_dialogue=backend == "pi_h3_fl2va",
       )
+      if quality_enabled(validated):
+        (out_dir / "镜头时长.json").write_text(
+            json.dumps(state["durations"], ensure_ascii=False, indent=2), encoding="utf-8")
 
     def frames(validated, state):
       ordered = ordered_shots(validated)
@@ -643,6 +685,7 @@ def main():
         state.setdefault("status", {}).update({f"尾帧_{sid}": v for sid, v in tail.items()})
 
     def videos(validated, state):
+      ensure_storyboard_review(validated, work_dir, state["durations"])
       result = render_h3_videos(
           video_wf_path, ordered_shots(validated), keyframes_dir, out_dir,
           state["durations"], label="漫剧视频", project=validated,
@@ -651,7 +694,7 @@ def main():
       state.setdefault("status", {}).update({f"视频_{sid}": v for sid, v in result.items()})
 
     def subtitles(validated, state):
-      _write_comic_subtitles(ordered_shots(validated), state["durations"], out_dir)
+      _write_comic_subtitles(ordered_shots(validated), state["durations"], out_dir, validated)
 
     def compose(validated, state):
       if validated.get("compose", True):
@@ -679,6 +722,10 @@ def main():
       print("\n[完成但有失败] 请查看上方逐镜状态后重跑失败镜头。")
     else:
       print(f"\n漫剧全自动生产完成！成片位于: {out_dir / '成片.mp4'}")
+  except QualityPending as e:
+    exit_code = 2
+    print(f"\n[待审核] {e}")
+    print_status_summary(state)
   except Exception as e:
     exit_code = 1
     print(f"\n[运行中断] {e}")

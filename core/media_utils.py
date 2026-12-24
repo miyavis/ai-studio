@@ -1,5 +1,6 @@
 import functools
 import json
+import math
 import os
 import re
 import shutil
@@ -127,19 +128,25 @@ def clear_media_cache() -> None:
 
 def tail_silence(p: Path, noise_db: float = -35.0) -> float:
   path = Path(p)
-  if not path.is_file() or not ffmpeg_bin():
-    return 0.0
+  if not path.is_file():
+    raise FileNotFoundError(f"缺少待检查的音轨：{path}")
+  total = media_dur(path)
+  if not math.isfinite(total) or total <= 0:
+    raise RuntimeError(f"无法确认音轨时长：{path.name}")
   result = run_ffmpeg(
-      ["-hide_banner", "-i", str(path), "-af", f"silencedetect=n={noise_db}dB:d=1.0", "-f", "null", "-"],
-      timeout=max(60, int(media_dur(path) * 2)),
-      check=False,
+      ["-hide_banner", "-i", str(path), "-map", "0:a:0", "-af",
+       f"silencedetect=n={noise_db}dB:d=1.0", "-f", "null", "-"],
+      timeout=max(60, int(total * 2)), check=True,
   )
   log = (result.stderr or "") + (result.stdout or "")
-  starts = re.findall(r"silence_start: ([\d.]+)", log)
-  ends = re.findall(r"silence_end: ([\d.]+)", log)
-  total = media_dur(path)
-  if starts and len(starts) > len(ends):
-    return max(0.0, total - float(starts[-1]))
+  events = re.findall(r"\bsilence_(start|end):\s*([-+\d.eE]+)", log)
+  # FFmpeg commonly emits silence_end at EOF, even for a silent tail.
+  # A quiet interval which ended before the track's end is not a silent tail.
+  if events and events[-1][0] == "start":
+    return max(0.0, total - float(events[-1][1]))
+  if (len(events) >= 2 and events[-2][0] == "start"
+      and abs(float(events[-1][1]) - total) <= 0.025):
+    return max(0.0, total - float(events[-2][1]))
   return 0.0
 
 

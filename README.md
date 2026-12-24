@@ -11,7 +11,7 @@
 | 横屏音乐 MV | `run_mv.py` | 原生编曲一次直出 → ASR 智能掐头去尾 + 音画对轴 → 首帧 → Pika H3 Ref2VA（按镜裁切歌曲音频作口型参考）→ SRT/LRC/切点表 → 合成 `成片.mp4`；可选 pi-H3 |
 | 竖屏漫剧 | `run_comic.py` | 器乐 BGM → Qwen3-TTS / Edge-TTS 配音 → 参考帧 → Pika H3 Ref2VA（TTS 参考驱动画内口型）→ 台词/字幕 → 混音 + 硬字幕烧录成片；可选 pi-H3 FL2VA |
 
-两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4`、`output\tts\voice_*` 会自动跳过。关键帧、pi-H3 尾帧与视频按**内容指纹**续跑（提示词、时长、seed、参考图或工作流变化后会自动重做该镜），指纹记录在输出目录的 `.render_fingerprints.json`；删掉单镜素材后重跑只补该镜再重新合成。关键帧、尾帧、视频与本地 Qwen3-TTS 按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。二采精修范围由 `config.json` 的 `refine.apply_to` 控制：`all` 为全部镜头，`climax` 为仅高潮镜。Pika 后端只需关键帧，不生成 pi-H3 FL2VA 尾帧。
+两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4` 会自动跳过；已有漫剧配音只有在台词、说话人、声线配置与文件内容绑定一致时才能复用。关键帧、pi-H3 尾帧与视频按**内容指纹**续跑（提示词、时长、seed、参考图或工作流变化后会自动重做该镜），指纹记录在输出目录的 `.render_fingerprints.json`；删掉单镜素材后重跑只补该镜再重新合成。关键帧、尾帧、视频与本地 Qwen3-TTS 按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。二采精修范围由 `config.json` 的 `refine.apply_to` 控制：`all` 为全部镜头，`climax` 为仅高潮镜。Pika 后端只需关键帧，不生成 pi-H3 FL2VA 尾帧。
 
 ## 前置条件
 
@@ -90,3 +90,102 @@ python -m unittest discover -s tests
 ## 流程与工作流核对
 
 详见 [流程与工作流对照](docs/流程与工作流对照.md)。逐镜失败会在当前批次结束后阻止后续阶段，修复失败镜头后可续跑。
+
+## 0.4.0：低抽卡制作（可选质量模式）
+
+现有工程默认保持原行为。对希望人工控制定妆、候选图和视频质量的工程，在 `project.json` 增加：
+
+```json
+{
+  "quality": {
+    "enabled": true,
+    "preview_scale": 0.5,
+    "preview_steps": 20,
+    "storyboard_review": true
+  }
+}
+```
+
+以上为增量配置，不替换现有工程的 `shots` / 其他字段。预览仅为成本较低的构图探索（模型实机效果仍需确认）；高清重绘仍须复核，不能保证像素级复制。
+
+### 先做图，不必启动完整生产
+
+```powershell
+python review_shots.py <项目目录> render-images --mode mv
+python review_shots.py <项目目录> gallery
+python review_shots.py <项目目录> status
+python review_shots.py <项目目录> select preview 1 <当前候选ID>
+python review_shots.py <项目目录> render-images --mode mv
+python review_shots.py <项目目录> select image 1 <当前候选ID>
+```
+
+漫剧将 `--mode` 改为 `comic`。打开 `output/review/quality/gallery.html` 对照候选，状态输出含真实候选编号。定妆候选阶段用 `select anchor 0 <ID>`；已有外部指定 `character_ref_image` 或工程内 `character_ref.png` 时先用 `approve-reference` 批准，不会覆盖外部参考图。完整流程需要每个当前阶段的产出明确选择后续跑，等待审核退出码为 2，不是生成失败。正式图片选中后再次运行才晋升；尾帧回退模式同样需要选择。视频支持 `video` 阶段选片，`quality_critical:true`、高潮或口型镜优先。
+
+只对需要改善的镜头登记重试，不删除旧图、视频或已选结果：
+
+```powershell
+python review_shots.py <项目目录> retry image 2 --reason composition --count 2
+python review_shots.py <项目目录> retry video 5 --reason motion --seed 14327
+```
+
+同输入的历史候选也可显式重新选择（无需重新耗费算力）：
+
+```powershell
+python review_shots.py <项目目录> select image 2 <历史候选ID> --from-history
+```
+
+输入已变化或文件内容校验失败的历史候选不能晋升。支持阶段 `anchor/preview/image/tail/video`、原因 `identity/composition/motion/lip_sync/artifact/other`。原因仅记录，不自动猜测如何改提示词；必要时先人工改 `project.json`。单镜 1–3 个候选，指定 seed 时仅一个；可在镜头设置 `quality_seeds: {"preview": 123, "image": 123, "video": 456}`。候选记录与内容哈希绑定，旧候选保存在独立目录；重试使依赖的下游审核失效，已有正式素材归档而非直接销毁。质量模式下不使用旧的全阶段 `force_shots` 抽卡方式。
+
+### 角色与场景资产、预演
+
+```json
+{
+  "visual_assets": {
+    "characters": {
+      "hero": {
+        "name": "主角",
+        "references": [{"path":"refs/hero.png", "approved":true, "view":"front"}]
+      }
+    },
+    "scenes": {
+      "room": {
+        "references": [{"path":"refs/room.png", "approved":true}]
+      }
+    }
+  },
+  "shots": [
+    {
+      "shot_id": 1,
+      "cast": ["hero"],
+      "scene_id": "room",
+      "continuity_group": "scene-a",
+      "duration": 4,
+      "keyframe_t2i_prompt": "...",
+      "h3_motion_prompt": "..."
+    }
+  ]
+}
+```
+
+已批准图片必须是工程内相对路径；每镜最多三张资产图，正式首帧还加已选构图预览作为主参考。 每张参考图也支持可选的 `sha256`，绑定批准时的内容；文件改变即需要复核。指定 `continuity_reset:true` 表示有意切换。参考图片和模型节点实际兼容性需在真实 ComfyUI 验证。显式 `cast: []` 表示空镜，不注入默认主角；显式角色列表统一用于首尾帧及视频提示词，只有未声明 cast 时才沿用原工程默认角色。
+
+```powershell
+python storyboard.py <项目目录>
+python storyboard.py <项目目录> --report-only
+python storyboard.py <项目目录> --audio <已授权的已有音频文件>
+python review_shots.py <项目目录> approve-storyboard <正式审批页显示的版本ID>
+```
+
+预演输出 `output/storyboard/index.html`（可离线播放、拖动时间轴）、`timeline.json`、`continuity.json`，优先读取实际镜头时长文件；可指定授权已有音频做预演，默认不会合成音频。开启 `storyboard_review` 时，正式视频生成前会把正式审批稿单独保存到 `output/review/storyboards/<64位版本ID>/index.html` 并等待批准。请打开待审提示给出的正式稿，核对画面、镜长及页面上的版本 ID 后按上述命令批准；草稿、空版本或过期版本不能获批。正式审查产物及素材内容有变更时需重新审核，普通预演不会覆盖正式稿。普通 MV 旧项目的歌词校验及音频处理规则保持不变。可先确认所有低成本预览后打开预演，再决定哪些图进入正式生成。
+
+### 已有素材与故障恢复
+
+- MV 时间轴按实际带词镜头进行匹配，允许无前奏；对齐失败时不输出缺镜或总时长不符的切点。音频质检失败不会删除已有原文件或上次有效音轨。
+- 漫剧旧项目的未绑定配音不会自动混入成片。请先核听该镜的已有授权录音，确认台词和说话人一致后执行：
+
+```powershell
+python run_comic.py <项目目录> --confirm-voice 1
+```
+
+  该命令仅记录已有素材与当前台词的绑定，不会创建、上传或改写音轨；需要该镜恰好存在一个可读、有效时长的 `output/tts/voice_001.flac`（也支持 wav、mp3）。换台词、说话人、声线设置或录音内容后旧绑定会失效，原素材保留；先确认当前正确素材，再继续。
+- ComfyUI 历史记录截断时会按未完成任务 ID 限频补查，不重复提交；允许在仓库外使用项目路径。

@@ -1,6 +1,7 @@
 import difflib
 import json
 import logging
+import math
 import re
 import shutil
 import subprocess
@@ -146,27 +147,17 @@ def step1_generate_song(music_cfg: dict, out_dir: Path):
 
 
 def step1c_qc_song(music_cfg: dict, out_dir: Path, max_retry: int = 2):
-  songs = [p for p in sorted(out_dir.glob("song.*")) if not p.stem.endswith("_clean")]
+  """Inspect, never replace, the source. A failed check stops later stages."""
+  songs = [p for p in sorted(out_dir.glob("song.*")) if p.is_file()]
   if not songs:
-    return
-  song = songs[0]
-  for attempt in range(max_retry + 1):
-    tail = tail_silence(song)
-    if tail <= 3.0:
-      print(f"  -> 歌曲收尾检查通过（尾部静音 {tail:.2f}s）")
-      return
-    if attempt == max_retry:
-      print(f"  [警告] 歌曲尾部静音仍有 {tail:.2f}s，保留当前版本")
-      return
-    print(f"  [提示] 尾部静音 {tail:.2f}s，重新生成（第 {attempt + 1} 次重试）")
-    song.unlink(missing_ok=True)
-    for old in out_dir.glob("song_clean*"):
-      old.unlink(missing_ok=True)
-    step1_generate_song(music_cfg, out_dir)
-    songs = [p for p in sorted(out_dir.glob("song.*")) if not p.stem.endswith("_clean")]
-    if not songs:
-      return
-    song = songs[0]
+    raise RuntimeError("缺少已有歌曲文件，无法检查收尾")
+  tail = tail_silence(songs[0])
+  if not math.isfinite(tail) or tail < 0:
+    raise RuntimeError("歌曲收尾检测结果无效，已停止，原音轨未更改")
+  if tail > 3.0:
+    raise RuntimeError(f"歌曲尾部静音 {tail:.2f}s，已停止；原音轨和已有精修版均保留。"
+                       "请检查源音轨后再继续。")
+  print(f"  -> 歌曲收尾检查通过（尾部静音 {tail:.2f}s）")
 
 
 def _trim_audio_by_asr(
@@ -185,21 +176,29 @@ def _trim_audio_by_asr(
   trim_start = max(0.0, first_start - intro_keep) if first_start > max_intro else 0.0
   trim_end = min(total, last_end + tail_pad) if (last_end > 15.0 and (total - last_end) > 7.5) else total
 
-  clean_dur = max(5.0, trim_end - trim_start)
+  clean_dur = trim_end - trim_start
+  if clean_dur <= 0:
+    raise ValueError("音轨裁剪区间无效，保留上次精修音轨")
   cleaned = out_dir / f"{audio.stem}_clean.flac"
   af = []
   if trim_start > 0.5:
     af.append("afade=t=in:st=0:d=1.5")
   af.append(f"afade=t=out:st={max(0.0, clean_dur - 2.5):.3f}:d=2.5")
 
-  run_ffmpeg(
-      [
-          "-y", "-hide_banner", "-loglevel", "error",
-          "-ss", f"{trim_start:.3f}", "-i", str(audio), "-t", f"{clean_dur:.3f}",
-          "-af", ",".join(af), "-c:a", "flac", str(cleaned),
-      ],
-      check=True,
-  )
+  # Stage first so a short write or FFmpeg failure cannot truncate the last edit.
+  with temporary_work_dir(out_dir / "_audio_edit", preserve_on_error=False) as scratch:
+    candidate = scratch / cleaned.name
+    run_ffmpeg(
+        [
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{trim_start:.3f}", "-i", str(audio), "-t", f"{clean_dur:.3f}",
+            "-af", ",".join(af), "-c:a", "flac", str(candidate),
+        ],
+        check=True,
+    )
+    if not candidate.is_file() or media_dur(candidate) <= 0:
+      raise RuntimeError("精修音轨无效，保留上次有效版本")
+    candidate.replace(cleaned)
   print(
       f"  -> [智能音轨精修] 首句 {first_start:.2f}s / 末句 {last_end:.2f}s | "
       f"裁头 {trim_start:.2f}s，裁尾 {total - trim_end:.2f}s，已加 2.5s 平滑淡出（总长 {clean_dur:.2f}s）"
@@ -337,6 +336,40 @@ def _align_lyrics(lyrics: list, segs: list, total: float) -> list:
   return t_arr
 
 
+def _shot_durations(shots: list, starts: list, total: float) -> list[float]:
+  """Interpolate cuts between timed lyric shots while covering the complete track."""
+  if not shots or not math.isfinite(total) or total <= 0:
+    raise ValueError("音轨总时长或镜头列表无效")
+  weights = [float(shot.get("duration", 4)) for shot in shots]
+  if any(not math.isfinite(w) or w <= 0 for w in weights):
+    raise ValueError("分镜权重必须是有限正数")
+  anchors = [(0, 0.0)]
+  if starts:
+    sung = [i for i, s in enumerate(shots) if str(s.get("narration") or "").strip()]
+    if len(sung) != len(starts):
+      raise ValueError("ASR 对齐行数与有词镜头不匹配")
+    for i, start in zip(sung, starts):
+      if i == 0:  # No authored intro shot: first shot includes the lead-in.
+        continue
+      if not math.isfinite(start) or not anchors[-1][1] < start < total:
+        # Unusable timestamps should not create zero or negative video segments.
+        print("  [警告] 歌词对齐时间不适用，按编排时长比例分配全部镜头")
+        anchors = [(0, 0.0)]
+        break
+      anchors.append((i, start))
+  anchors.append((len(shots), total))
+  durs = []
+  for (left, t0), (right, t1) in zip(anchors, anchors[1:]):
+    group = weights[left:right]
+    norm = sum(group)
+    durs.extend((t1 - t0) * w / norm for w in group)
+  durs[-1] += total - sum(durs)
+  if len(durs) != len(shots) or any(not math.isfinite(d) or d <= 0 for d in durs) or not math.isclose(
+      sum(durs), total, rel_tol=1e-12, abs_tol=1e-9):
+    raise ValueError("音画对轴失败：镜数、时长或总长不一致")
+  return durs
+
+
 def step1b_prepare(project: dict, out_dir: Path):
   music_cfg = project.get("music", {})
   shots = sorted(project.get("shots", []), key=lambda s: s.get("shot_id", 0))
@@ -346,7 +379,7 @@ def step1b_prepare(project: dict, out_dir: Path):
 
   lyrics = [
       l.strip() for l in (music_cfg.get("lyrics") or "").splitlines()
-      if l.strip() and not l.strip().startswith("[") and not l.strip().startswith("(")
+      if l.strip() and not l.strip().startswith(("[", "(", "（"))
   ]
   segs = _asr_lines(songs[0], out_dir) if lyrics else []
   audio = songs[0]
@@ -363,34 +396,12 @@ def step1b_prepare(project: dict, out_dir: Path):
         for s in segs
     ]
 
-  total = media_dur(audio) or float(music_cfg.get("duration") or 150)
+  total = media_dur(audio)
+  if not math.isfinite(total) or total <= 0:
+    raise RuntimeError("无法读取现有音轨时长，已停止对轴")
   starts = _align_lyrics(lyrics, segs, total) if segs else []
-  if not starts:
-    durs = [float(s.get("duration", 4)) for s in shots]
-    scale = total / max(0.1, sum(durs))
-    return audio, [d * scale for d in durs]
-
-  n_intro = 0
-  for s in shots[:-1]:
-    if str(s.get("narration") or "").strip():
-      break
-    n_intro += 1
-  n_intro = max(1, min(n_intro, len(shots) - 1))
-
-  w = [max(0.5, float(shots[i].get("duration") or 1.0)) for i in range(n_intro)]
-  durs = [starts[0] * x / sum(w) for x in w]
-  durs += [max(0.3, starts[i] - starts[i - 1]) for i in range(1, len(starts))]
-  tail_n = 0
-  for s in reversed(shots):
-    if str(s.get("narration") or "").strip():
-      break
-    tail_n += 1
-  tail_n = min(len(shots), tail_n + 1)
-  tw = [max(0.5, float(shots[len(shots) - tail_n + k].get("duration") or 1.0)) for k in range(tail_n)]
-  durs.extend(max(0.8, total - sum(durs)) * x / sum(tw) for x in tw)
-  durs[-1] = round(durs[-1] + (total - sum(durs)), 3)
-  durs = (durs + [total / max(1, len(shots))] * len(shots))[:len(shots)]
-  print(f"  -> 音画对轴完成：原生前奏 {starts[0]:.2f}s，共 {len(shots)} 镜，总长 {sum(durs):.2f}s")
+  durs = _shot_durations(shots, starts, total)
+  print(f"  -> 音画对轴完成：共 {len(shots)} 镜，总长 {sum(durs):.2f}s")
   return audio, durs
 
 
@@ -447,12 +458,20 @@ def step4_compose(project: dict, shots: list, out_dir: Path, durations: list,
 
 
 def main():
+  # MV accepts only an optional project path. Never silently ignore a typo or
+  # a command intended for the comic tool and launch production instead.
+  if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1].startswith("-")):
+    print("[运行中断] 用法：run_mv.py [项目]")
+    sys.exit(1)
+
+  from core.quality import QualityPending, enabled as quality_enabled, validate_quality_project, ensure_storyboard_review
   logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
   state, exit_code = {}, 0
   try:
     work_dir = resolve_target_dir(sys.argv, MV_ROOT, r"projects\mv\歌曲名\project.json")
     project_path = work_dir / "project.json"
     project = load_json_tolerant(project_path)
+    validate_quality_project(project, work_dir)
     backend, selected_mode = select_h3_backend(project, CFG)
     video_mode = "pika_ref2va" if selected_mode == "pika_ref2va" else "i2va"
     video_wf_path = H3_PIKA_WF_PATH if video_mode == "pika_ref2va" else H3_WF_PATH
@@ -463,7 +482,7 @@ def main():
 
     print(
         f">>> 启动【横屏音乐 MV 生产线】 | 视频后端: {backend} | "
-        f"工程目录: {work_dir.relative_to(BASE_DIR)}"
+        f"工程目录: {work_dir.relative_to(BASE_DIR) if work_dir.is_relative_to(BASE_DIR) else work_dir}"
     )
 
     def ordered_shots(validated):
@@ -489,7 +508,8 @@ def main():
       state.setdefault("status", {}).update({f"首帧_{sid}": v for sid, v in result.items()})
 
     def videos(validated, state):
-      if validated.get("review", {}).get("enabled", True):
+      ensure_storyboard_review(validated, work_dir, state["durations"])
+      if not quality_enabled(validated) and validated.get("review", {}).get("enabled", True):
         from core.mv_review import check_review
         shots = ordered_shots(validated)
         check_review(shots, keyframes_dir, out_dir / "review", "images")
@@ -546,6 +566,10 @@ def main():
       print("\n[完成但有失败] 请查看上方逐镜状态后重跑失败镜头。")
     else:
       print(f"\n音乐 MV 全自动生产完成！输出位于: {out_dir}")
+  except QualityPending as e:
+    exit_code = 2
+    print(f"\n[待审核] {e}")
+    print_status_summary(state)
   except Exception as e:
     exit_code = 1
     print(f"\n[运行中断] {e}")

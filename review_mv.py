@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 from core.mv_review import approve, review_items, video_preview
-from core.project import load_json_tolerant
+from core.comfy_client import load_json_tolerant
 
 
 def main():

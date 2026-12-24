@@ -27,6 +27,7 @@ from .h3_prompt import (
     first_frame_clause,
     has_song_vocals,
     normalize_camera_terms,
+    resolve_shot_cast,
     resolve_voice_mode,
     tailframe_prompt,
     _timeline_body,
@@ -139,6 +140,7 @@ RULES: dict[str, tuple[str, str]] = {
     "fl2va_transition_missing": (ERROR, "FL2VA：提示词必须描述首帧到尾帧的过渡"),
     "h3_ref_limit_exceeded": (ERROR, "MiniMax H3 Ref2VA：≤9 图 / ≤3 视频 / ≤3 音频 / 总文件 ≤12"),
     "h3_scheduler_off_official": (WARN, "pi-H3 1.5：2 步与 4 步都用 max_raw_t 1.0、final_step_size_scale 0.5"),
+    "h3_lip_sync_cast_conflict": (ERROR, "画内口型必须由当前镜头 cast 中可见的角色驱动"),
     "h3_frame_snap": (WARN, "H3 帧数吸附 17k+5 后与请求镜长差 >1 帧，音画对轴会漂"),
     "h3_thin_prompt": (WARN, "MiniMax H3：按模式补足具体视觉/动作细节；Ref2VA 的 detailed_description 通常为 350-500 英文词"),
     "h3_overlong_prompt": (WARN, "MiniMax H3 Ref2VA 的 detailed_description 通常为 350-500 英文词；删掉重复模板和无关动作"),
@@ -307,7 +309,7 @@ def lint_project(
             "style_suffix",
             f"全局后缀命中画质堆叠词 {sorted(set(b.lower() for b in style_boost))}",
         )
-    if anchor:
+    if anchor and (not shots or any("cast" not in shot for shot in shots)):
         neg_anchor = NEGATIVE_RE.findall(anchor)
         if neg_anchor:
             _add(
@@ -343,7 +345,9 @@ def lint_project(
         narration = str(shot.get("narration") or "").strip()
         emotion = str(shot.get("emotion") or "") or str(shot.get("instruct") or "")
         speaker = str(shot.get("speaker") or "").strip()
-        no_anchor = bool(shot.get("no_anchor"))
+        casting = resolve_shot_cast(project, shot)
+        shot_project = casting.prompt_project(project)
+        shot_motion = casting.motion_prompt(motion)
 
         motion_beats = len(re.findall(r"\bthen\b", motion, re.I)) + 1
         camera_moves = len(CAMERA_MOVE_RE.findall(motion))
@@ -446,7 +450,16 @@ def lint_project(
 
         # 评估拼接 style + anchor 后的 T2I 完整厚度
         t2i_parts = [keyframe]
-        if anchor and not no_anchor:
+        if casting.members is not None:
+            t2i_parts.append(casting.frame_clause())
+            for description in casting.members:
+                if NUMERIC_AGE_RE.search(description):
+                    _add(findings, "t2i_numeric_age", f"shots[{sid}].cast",
+                         "角色资产描述中出现数字年龄，改用人生阶段")
+                if NEGATIVE_RE.search(description):
+                    _add(findings, "h3_negative_directive", f"shots[{sid}].cast",
+                         "角色资产描述包含否定词，拼入 H3 会反向引入")
+        elif anchor and casting.visible:
             t2i_parts.append(anchor)
         if style:
             t2i_parts.append(style)
@@ -460,7 +473,12 @@ def lint_project(
             )
 
         # 模拟实际送入 H3 的完整提示词并检查厚度
-        voice_mode, onscreen_spk, subject_visible = resolve_voice_mode(project, shot)
+        voice_mode, onscreen_spk, subject_visible = resolve_voice_mode(project, shot, cast=casting)
+        if casting.members is not None and shot.get("lip_sync") is True and (
+            not narration or voice_mode != "r2v"
+        ):
+            _add(findings, "h3_lip_sync_cast_conflict", f"shots[{sid}].lip_sync",
+                 "lip_sync=true 要求当前镜头有台词且说话人属于画内 cast")
         fl2va = str(video_mode or "").lower() == "fl2va"
         pika_ref2va = str(video_mode or "").lower() == "pika_ref2va"
         song_vocals = has_song_vocals(project)
@@ -477,12 +495,12 @@ def lint_project(
             clip_duration = float(shot.get("duration") or H3_MIN_SEC)
             prompt_frames = snap_h3_frames(round(clip_duration * fps))
             assembled_h3 = build_fl2va_prompt(
-                motion,
+                shot_motion,
                 prompt_frames / fps,
                 soundscape,
                 music_desc,
                 style=style,
-                subject=anchor if subject_visible else "",
+                subject=casting.subject if subject_visible else "",
                 narration=narration,
                 speaker=speaker,
                 emotion=str(shot.get("emotion_en") or emotion),
@@ -517,8 +535,8 @@ def lint_project(
                 )
         elif pika_ref2va:
             assembled_h3 = build_pika_ref2va_prompt(
-                motion,
-                project,
+                shot_motion,
+                shot_project,
                 soundscape,
                 music_desc,
                 narration=narration,
@@ -549,8 +567,8 @@ def lint_project(
                 )
         elif is_r2v:
             assembled_h3 = build_r2va_prompt(
-                motion,
-                project,
+                shot_motion,
+                shot_project,
                 soundscape,
                 music_desc,
                 narration=narration,
@@ -562,11 +580,11 @@ def lint_project(
             )
         else:
             assembled_h3 = build_i2va_prompt(
-                motion,
+                shot_motion,
                 soundscape,
                 music_desc,
                 style=style,
-                subject=anchor if subject_visible else "",
+                subject=casting.subject if subject_visible else "",
                 composition=comp,
             )
         floor = H3_REF2VA_MIN_WORDS if is_r2v or pika_ref2va else H3_I2V_MIN_WORDS

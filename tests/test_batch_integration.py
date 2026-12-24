@@ -229,10 +229,10 @@ class BatchedTtsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tts_dir = Path(tmp) / "tts"
             tts_dir.mkdir()
-            (tts_dir / "voice_001.flac").write_bytes(b"flac")
             captured = {}
 
             def fake_batch(base_wf, tasks, out_dir):
+                (out_dir / "voice_001.flac").write_bytes(b"flac")
                 captured["tasks"] = list(tasks)
                 return {task[0]: True for task in tasks}
 
@@ -249,10 +249,10 @@ class BatchedTtsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tts_dir = Path(tmp) / "tts"
             tts_dir.mkdir()
-            (tts_dir / "voice_001.flac").write_bytes(b"flac")
             captured = {}
 
             def fake_batch(base_wf, tasks, out_dir):
+                (out_dir / "voice_001.flac").write_bytes(b"flac")
                 captured["tasks"] = list(tasks)
                 return {task[0]: True for task in tasks}
 

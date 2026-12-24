@@ -10,6 +10,7 @@ full-reference mode (Ref2VA)
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 ALIGNMENT_LINE = (
     "For the target video, at 0.00 seconds into the target video, "
@@ -181,20 +182,83 @@ def has_song_vocals(project: dict | None) -> bool:
   return bool(lyrics and lyrics.lower() not in ("[instrumental]", "instrumental"))
 
 
-def resolve_voice_mode(project: dict | None, shot: dict | None) -> tuple[str, str, bool]:
+@dataclass(frozen=True)
+class ShotCast:
+  # None means the legacy project identity; () is a deliberate empty frame.
+  members: tuple[str, ...] | None
+  subject: str
+  onscreen_speaker: str
+  visible: bool
+
+  def frame_clause(self) -> str:
+    if self.members is None:
+      return ""
+    if not self.members:
+      return "The frame is unoccupied."
+    return "Visible cast: " + ". ".join(self.members) + "."
+
+  def prompt_project(self, project: dict) -> dict:
+    """Give the prompt builder the selected identity, not the global lead."""
+    return project if self.members is None else {**project, "character_anchor": self.subject}
+
+  def motion_prompt(self, motion: str) -> str:
+    """Add the empty-frame or ensemble clause used by rendering and lint."""
+    if self.members is not None and len(self.members) != 1:
+      return motion.rstrip() + " " + self.frame_clause()
+    return motion
+
+
+def resolve_shot_cast(project: dict | None, shot: dict | None) -> ShotCast:
+  """Resolve visual identity for image/video and choose the actual visible speaker."""
+  proj, item = project or {}, shot or {}
+  if "cast" not in item:
+    anchor = str(proj.get("character_anchor") or "").strip()
+    speaker = str(proj.get("onscreen_speaker") or "").strip() or infer_onscreen_speaker(anchor)
+    return ShotCast(None, anchor, speaker, not bool(item.get("no_anchor")))
+  ids = item["cast"]
+  if not isinstance(ids, list) or any(not isinstance(i, str) or not i.strip() for i in ids):
+    raise ValueError("shot.cast 必须是角色 ID 字符串列表")
+  if not ids:
+    return ShotCast((), "", "", False)
+  if len(set(ids)) != len(ids):
+    raise ValueError("shot.cast 含重复角色 ID")
+  visual_assets = proj.get("visual_assets") or {}
+  if not isinstance(visual_assets, dict):
+    raise ValueError("visual_assets 必须为对象")
+  assets = visual_assets.get("characters") or {}
+  if not isinstance(assets, dict):
+    raise ValueError("visual_assets.characters 必须为对象")
+  members = []
+  names = []
+  primary = 0
+  speaker = str(item.get("speaker") or "").strip()
+  for idx, asset_id in enumerate(ids):
+    asset = assets.get(asset_id, {})
+    if not isinstance(asset, dict):
+      raise ValueError(f"visual_assets.characters.{asset_id} 必须为对象")
+    name = str(asset.get("name") or "").strip() or asset_id
+    details = [str(asset.get(k) or "").strip() for k in ("description", "outfit")]
+    members.append("; ".join(x for x in [name, *details] if x))
+    names.append(name)
+    if speaker and speaker.casefold() in (name.casefold(), asset_id.casefold()):
+      primary = idx
+      names[idx] = speaker  # retain the spelling used in the shot dialogue
+  return ShotCast(tuple(members), members[primary], names[primary], True)
+
+
+def resolve_voice_mode(project: dict | None, shot: dict | None, *, cast: ShotCast | None = None) -> tuple[str, str, bool]:
   """Decide how a shot is voiced: `r2v` (lips on screen) or `i2v` (post-mixed)."""
-  proj = project or {}
   item = shot or {}
-  onscreen = (
-      str(proj.get("onscreen_speaker") or "").strip()
-      or infer_onscreen_speaker(str(proj.get("character_anchor", "") or ""))
-  )
+  cast = cast or resolve_shot_cast(project, shot)
+  onscreen = cast.onscreen_speaker
   speaker = str(item.get("speaker") or "").strip()
   narration = str(item.get("narration") or "").strip()
-  subject_visible = not bool(item.get("no_anchor"))
+  subject_visible = cast.visible
   lip_sync = item.get("lip_sync")
   if isinstance(lip_sync, bool):
-    wants_lip_sync = lip_sync and subject_visible
+    wants_lip_sync = lip_sync and subject_visible and (
+        cast.members is None or not speaker or speaker == onscreen
+    )
   else:
     wants_lip_sync = (
         subject_visible
@@ -619,6 +683,10 @@ def build_pika_ref2va_prompt(
             "the visible speaker stops speaking when the line ends."
         )
       detail.append(performance + timing)
+    elif not has_subject:
+      label, verb = ("singer", "sings") if singing else ("speaker", "says")
+      detail.append(f"An off-screen {label} (S1) {verb}, <d>[Chinese] {narration}</d> "
+                    "over the scene with the timing of <Audio 1>.")
     else:
       detail.append(
           (
@@ -633,7 +701,8 @@ def build_pika_ref2va_prompt(
   elif narration:
     detail.append(
         "The narration is added in post-production; the visible characters perform "
-        "the scene naturally and respond to what is happening."
+        "the scene naturally and respond to what is happening." if has_subject else
+        "The narration is added in post-production over the scene."
     )
   if body:
     detail.append(body)

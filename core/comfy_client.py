@@ -389,8 +389,8 @@ def wait_for_all(
   Results are ``{key: {"status", "prompt_id", "error", "history"}}`` where
   status is ``success`` / ``failed``. The caller owns the ``prompt_id -> key``
   mapping and can map history outputs to per-shot destination files. When
-  /history is purged or limited to an empty response, fall back to one
-  /history/{prompt_id} query per still-pending id.
+  /history is truncated, use rate-limited /history/{prompt_id} lookups for
+  missing IDs. Waiting never submits another workflow.
   """
   results = {}
   pending = {}
@@ -411,6 +411,7 @@ def wait_for_all(
   url = f"{COMFY_URL}/history"
   if POLL_HISTORY_LIMIT:
     url += f"?max_last_history_items={POLL_HISTORY_LIMIT}"
+  next_probe = {}
 
   while pending:
     remaining = deadline - time.monotonic()
@@ -447,22 +448,39 @@ def wait_for_all(
 
     if not isinstance(history, dict):
       history = {}
-    if not history:
-      # History purged / limited away: fall back to per-id queries.
-      for prompt_id in set(pending.values()):
+    # Keep the one-request fast path while batch history makes progress.
+    # A busy server can return *other* jobs even if a pending job is already
+    # complete. Probe missing IDs when stalled, explicitly limited, or on
+    # the last poll. Throttle each distinct ID (aliases share a probe).
+    pending_ids = dict.fromkeys(pending.values())
+    last_poll = deadline - time.monotonic() <= interval
+    if POLL_HISTORY_LIMIT or last_poll or not any(pid in history for pid in pending_ids):
+      for prompt_id in pending_ids:
+        now = time.monotonic()
+        if now >= deadline:
+          break
+        if prompt_id in history or (not last_poll and now < next_probe.get(prompt_id, now)):
+          continue
+        next_probe[prompt_id] = now + POLL_INTERVAL_MAX
         try:
           single = _get_json(
               f"{COMFY_URL}/history/{prompt_id}",
-              timeout=max(0.001, min(15, deadline - time.monotonic())),
+              timeout=max(0.001, min(15, deadline - now)),
               operation=f"补查 ComfyUI 任务 {prompt_id}",
+              retries=0,  # Opportunistic reads must not hold up other pending IDs.
               deadline=deadline,
           )
-        except (ComfyRequestError, ComfyDeadlineError):
+        except ComfyDeadlineError:
+          break
+        except ComfyRequestError:
+          # Some builds don't expose single-ID history: bulk polling remains
+          # authoritative for those servers, up to the same overall deadline.
           continue
         if isinstance(single, dict) and prompt_id in single:
           history[prompt_id] = single[prompt_id]
 
-    for prompt_id, keys in owners.items():
+    for prompt_id in pending_ids:
+      keys = owners[prompt_id]
       item = history.get(prompt_id)
       if item is None:
         continue

@@ -72,6 +72,10 @@ def run_pipeline(
     try:
       callback(validated, shared)
     except Exception as exc:
+      from .quality import QualityPending
+      if isinstance(exc, QualityPending):
+        shared["status"][name] = "waiting_review"
+        raise
       shared["status"][name] = "failed"
       shared["errors"].append(f"{name}: {exc}")
       raise
