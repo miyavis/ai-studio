@@ -266,3 +266,18 @@ def build_pika_ref2va_prompt(
       + f"\n\noverall_soundscape: {_sanitize_h3_soundscape(soundscape)}"
       + f"\n\nnon_diegetic_music: {music}"
   )
+
+
+def authored_dialogue_direction(mode, speaker, listeners):
+  """Advisory Pika brief fragment, never submitted or used to bind audio."""
+  if mode == "none":
+    return "No synchronized speech or singing in this shot; keep natural silent acting."
+  if mode == "voiceover":
+    delivery = "The approved <Audio 1> is an off-screen voiceover; faces in frame do not mouth its words."
+  else:
+    action = "singing" if mode == "singing" else "spoken syllables"
+    delivery = (f"Only the designated <Subject 1> ({speaker}) follows the recorded {action} and pauses in "
+                "<Audio 1>; relax the mouth between vocal passages. Keep the active mouth visible.")
+  if listeners and mode != "voiceover":
+    delivery += f" Visible listeners ({', '.join(listeners)}) react without mouthing the line."
+  return delivery

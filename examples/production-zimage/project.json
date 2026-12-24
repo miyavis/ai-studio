@@ -1,0 +1,706 @@
+{
+  "title": "Three-model visual pilot: Z-Image primary, Krea art, Qwen research",
+  "production": {
+    "enabled": true,
+    "kind": "comic",
+    "fps": 24,
+    "width": 720,
+    "height": 1280,
+    "workflows": {
+      "zimage-still": {
+        "version": "zimage-primary-development",
+        "path": "workflows/production_zimage_t2i_api.json",
+        "sha256": "7dbec5b25e78e0c81bbe94946c1a8bbe1001c7e9a470940f372061a663c51e67",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "text"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "zimage-fun-pose": {
+        "version": "zimage-primary-development",
+        "path": "workflows/production_control_zimage_fun_api.json",
+        "sha256": "7fd1aa96cdc3b0f3cdd44f81b5fd3a847947016dd6c159c2c39aaa47529048a9",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "text"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "pose": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "zimage-fun-depth": {
+        "version": "zimage-primary-development",
+        "path": "workflows/production_control_zimage_fun_api.json",
+        "sha256": "7fd1aa96cdc3b0f3cdd44f81b5fd3a847947016dd6c159c2c39aaa47529048a9",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "text"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "depth": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "zimage-fun-canny": {
+        "version": "zimage-primary-development",
+        "path": "workflows/production_control_zimage_fun_api.json",
+        "sha256": "7fd1aa96cdc3b0f3cdd44f81b5fd3a847947016dd6c159c2c39aaa47529048a9",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "text"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "canny": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "zimage-fun-repair": {
+        "version": "zimage-primary-development",
+        "path": "workflows/production_zimage_fun_inpaint_api.json",
+        "sha256": "6af7700bc0b63520531c8679081bd94627eae7c343f59dbb7f5a378ec6aea332",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "text"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "source": {
+            "node": "9",
+            "input": "image"
+          },
+          "mask": {
+            "node": "10",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "13",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "13",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "13",
+            "input": "end_percent"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-fun-pose-research": {
+        "version": "0.7.1",
+        "path": "workflows/production_control_qwen_fun_api.json",
+        "sha256": "8fdb2e01a2a940eb73f1e132608f61522f52c3a1fce6d57bb32b189c971976ce",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "pose": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          },
+          "negative_prompt": {
+            "node": "4",
+            "input": "negative_prompt"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-fun-depth-research": {
+        "version": "0.7.1",
+        "path": "workflows/production_control_qwen_fun_api.json",
+        "sha256": "8fdb2e01a2a940eb73f1e132608f61522f52c3a1fce6d57bb32b189c971976ce",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "depth": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-fun-canny-research": {
+        "version": "0.7.1",
+        "path": "workflows/production_control_qwen_fun_api.json",
+        "sha256": "8fdb2e01a2a940eb73f1e132608f61522f52c3a1fce6d57bb32b189c971976ce",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "canny": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-ref-2-research": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_ref_2_api.json",
+        "sha256": "c959bd2f100c77c812caa34092fa47be3bd6ef55b6571fe5a10c65a90d8fdc88",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "10",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-ref-3-research": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_ref_3_api.json",
+        "sha256": "a072ec960dee7b0d62f5c503b97a9d8571bfbfe2cdbc75a1e1ba962055349df0",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "10",
+            "input": "image"
+          },
+          "ref_3": {
+            "node": "11",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-ref-4-research": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_ref_4_api.json",
+        "sha256": "89938d3caadcd8107e7f038271d2f36a095fe2dfb51b0be3bf7b70d359dabdf9",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "10",
+            "input": "image"
+          },
+          "ref_3": {
+            "node": "11",
+            "input": "image"
+          },
+          "ref_4": {
+            "node": "12",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-repair-research": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_masked_repair_api.json",
+        "sha256": "32f1a3b60d6e5440a54587da5c7a5f33a86f09378cf5bf6ff6b0b9643c886061",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "source": {
+            "node": "9",
+            "input": "image"
+          },
+          "mask": {
+            "node": "10",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-native-inpaint-research": {
+        "version": "0.7.1",
+        "path": "workflows/production_qwen_fun_inpaint_api.json",
+        "sha256": "d683df3c630e2c21db3c9b7010f9c174a8a0de86fc3be6f5ced49ec050f6f7c6",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "source": {
+            "node": "9",
+            "input": "image"
+          },
+          "mask": {
+            "node": "10",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-ref-1-research": {
+        "version": "asset-development",
+        "path": "workflows/production_qwen_ref_api.json",
+        "sha256": "6138b50a9e2f5e74201d5f13a218d617e9b7ff5b27683ac644d6f930aadefea0",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-still-research": {
+        "version": "0.7.1",
+        "path": "workflows/t2i_comic_api.json",
+        "sha256": "b9c0d570cac775816af80ce42df436c0e672c8c0111129b4e972b9e948a0df5b",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "krea-art": {
+        "version": "krea2-art-development",
+        "path": "workflows/production_krea2_turbo_api.json",
+        "sha256": "530f51106b0ee964c3c5e7645d2b2a34b6ea4cd6e6a2b1f5790d13c9fd01b32c",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "text"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      }
+    },
+    "routes": {
+      "default": "zimage-still"
+    }
+  },
+  "shots": [
+    {
+      "shot_id": 1,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Full-body comic illustration of a fully clothed courier wearing an ochre jacket, trousers and shoes, clear face and hands; match the prepared pose.",
+      "production": {
+        "workflow": "zimage-fun-pose",
+        "assets": {
+          "controls": {
+            "pose": {
+              "path": "controls/pose.png",
+              "approved": true
+            }
+          }
+        },
+        "control_start_percent": 0.0
+      }
+    },
+    {
+      "shot_id": 2,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Foggy city street and poster-lined shop windows, follow the depth layout.",
+      "production": {
+        "workflow": "zimage-fun-depth",
+        "assets": {
+          "controls": {
+            "depth": {
+              "path": "controls/depth.png",
+              "approved": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "shot_id": 3,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Detailed dark blue lantern against muted stone, follow the approved edge map.",
+      "production": {
+        "workflow": "zimage-fun-canny",
+        "assets": {
+          "controls": {
+            "canny": {
+              "path": "controls/canny.png",
+              "approved": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "shot_id": 4,
+      "duration": 4,
+      "keyframe_t2i_prompt": "A cinematic still of a rain-washed city street at night, detailed realistic stylized lighting."
+    },
+    {
+      "shot_id": 5,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Painterly editorial concept of a rain-washed neon city at night, intense atmospheric color and cinematic depth.",
+      "production": {
+        "workflow": "krea-art",
+        "camera": {
+          "shot_size": "wide"
+        }
+      }
+    }
+  ]
+}

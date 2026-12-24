@@ -537,6 +537,8 @@ def _frame_jobs(wf_path, project, shots, keyframes_dir, mode, stage, anchor_ref=
 
 
 def render_frames(wf_path, project, shots, keyframes_dir, mode, *, tail=False):
+    from core.asset_tasks.gate import require_legacy_asset_tasks_safe
+    require_legacy_asset_tasks_safe(project)
     from core.comfy.runner import image_plan
     root = Path(keyframes_dir).parent
     store = CandidateStore(root)

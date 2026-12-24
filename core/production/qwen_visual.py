@@ -3,20 +3,20 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, ImageChops
-
 # Share the reviewed model names and direct-link validation with Fun ControlNet.
 from .control_compat import _BASES, _ENCODERS, _VAES, _node, _safe_basename
 
 
-def ordered_requests(settings, cast, scene_id):
+def ordered_requests(settings, cast, scene_id, *, continuity=False):
     """Return (kind, id, selectors, role) in shot-approved image-slot order."""
     slots = settings["reference_slots"]
     if "characters" in settings or "scene" in settings:
         raise ValueError("reference_slots cannot be mixed with implicit character/scene selectors")
     if isinstance(slots, list) and not slots and "repair" in settings:
         return []  # Explicit source-only repair without losing narrative cast metadata.
-    if not isinstance(slots, list) or not 2 <= len(slots) <= 16:
+    if continuity and not slots:
+        raise ValueError("continuity requires at least one active approved reference")
+    if not isinstance(slots, list) or not (1 if continuity else 2) <= len(slots) <= 16:
         raise ValueError("reference_slots needs 2–16 approved inputs (or [] for source-only repair)")
     found = []
     for slot in slots:
@@ -67,9 +67,10 @@ def _check_model_path(graph, encoder, sampler, decoder):
              "Qwen Image 2.1 encoder and output decoder must share the supported Qwen VAE")
 
 
-def configure(graph, binds, assets, out):
+def configure(graph, binds, assets, out, *, continuity=False, require_all_refs=False):
     """Bind reference roles to the actual positive encoder, not just any reachable loader."""
-    refs = [r for r in assets.values() if "reference_role" in r]
+    refs = [r for key,r in assets.items() if "reference_role" in r
+            or (require_all_refs and key.startswith("ref_"))]
     repair = is_qwen_repair(graph, assets)
     if not refs and not repair:
         return
@@ -99,7 +100,17 @@ def configure(graph, binds, assets, out):
         for i in range(1, len(refs)+1):
             ref = assets[f"ref_{i}"]
             meta = ", ".join(f"{k}={ref[k]}" for k in ("view","outfit","expression","version") if k in ref)
-            roles.append(f"Image {i}: {ref['reference_role']} for {ref['asset_id']}" + (f" ({meta})" if meta else ""))
+            role = ref.get("reference_role")
+            if role is None and require_all_refs:
+                role = {"character_identity":"identity", "scene_reference":"scene"}.get(ref.get("role"))
+            _require(isinstance(role,str) and bool(role), "approved asset reference role is not proven")
+            use = f"Image {i}: {role} for {ref['asset_id']}" + (f" ({meta})" if meta else "")
+            if continuity:
+                scope = {"identity": "character identity only, not outfit, pose or framing",
+                         "wardrobe": "clothing and accessories only, not framing, face or pose",
+                         "scene": "location design and set details only, not viewpoint or framing"}
+                use += "; use for " + scope[role]
+            roles.append(use)
         enc["prompt"] = "Reference roles (in input order):\n" + "\n".join(roles) + "\nShot: " + enc["prompt"]
     _require(enc["images"] == expected, "Qwen image indices must match approved bindings in order")
     decoder = upstream(sink, "VAEDecode")
@@ -125,12 +136,16 @@ def _unambiguous(image, label):
 
 
 def check_repair_input(data, label):
+    from PIL import Image
+
     with Image.open(io.BytesIO(data)) as image:
         _unambiguous(image, label)
 
 
 def verify_repair_pixels(data, source, mask):
     """Black pixels must remain RGB-identical in the final source-sized PNG."""
+    from PIL import Image, ImageChops
+
     with Image.open(io.BytesIO(data)) as result, Image.open(source) as original, Image.open(mask) as stencil:
         _unambiguous(result,"candidate")
         _require(result.format == "PNG", "masked repair output must be lossless PNG")

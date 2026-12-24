@@ -53,7 +53,7 @@ def _resolve(root, raw):
   return normalized
 
 
-def _read_image(root, spec, binding, *, mask=False, require_upright=False):
+def _read_image(root, spec, binding, *, mask=False, require_upright=False, previs_context=None):
   if isinstance(spec, str):
     spec = {"path": spec}
   spec = _object(spec, binding)
@@ -61,6 +61,10 @@ def _read_image(root, spec, binding, *, mask=False, require_upright=False):
     raise ValueError("素材未获明确批准")
   raw = _text(spec.get("path"), f"{binding}.path")
   path = _resolve(root, raw)
+  previs = None
+  if previs_context is not None:
+    from core.director.previs.binding import verify_previs_binding
+    previs = verify_previs_binding(root, raw, path, spec, binding, *previs_context)
   expected_format = _FORMATS.get(path.suffix.lower())
   if expected_format is None or not path.is_file():
     raise ValueError("素材不存在或不是受支持的静态 PNG/JPEG/WebP")
@@ -105,6 +109,10 @@ def _read_image(root, spec, binding, *, mask=False, require_upright=False):
 
   record = {"binding": binding, "path": path.relative_to(root).as_posix(),
             "sha256": digest, "width": width, "height": height, "format": fmt}
+  if previs is not None:
+    if (record['path'], record['sha256'], width, height) != (previs['path'], previs['sha256'], previs['width'], previs['height']):
+      raise ValueError('previs control differs from the approved manifest or canvas; export and approve again')
+    record.update(previs_intent_sha256=previs['intent_sha256'], previs_manifest_sha256=previs['manifest_sha256'])
   if mask:
     record["mask_channel"] = "red"
   return record
@@ -116,7 +124,7 @@ def _selection(spec, selector_keys, field):
   return {key: _text(value, f"{field}.{key}") for key, value in spec.items()}
 
 
-def _select_ref(root, library, kind, asset_id, selectors, camera_angle, binding, *, strict=False):
+def _select_ref(root, library, kind, asset_id, selectors, camera_angle, binding, *, strict=False, require_pin=False):
   collection = "characters" if kind == "character" else "scenes"
   cards = _object(library.get(collection, {}), f"visual_assets.{collection}")
   if asset_id not in cards:
@@ -158,6 +166,8 @@ def _select_ref(root, library, kind, asset_id, selectors, camera_angle, binding,
       warning = (f"{collection}.{asset_id} 没有视角 {camera_angle} 的已批准参考；"
                  "暂列首个已批准参考，选择明确视角或补图后重新规划")
   ref, meta = candidates[0]  # The asset list is the explicit priority order.
+  if require_pin and "sha256" not in ref:
+    raise ValueError("continuity reference requires a SHA-256 pin in the approved visual asset")
   record = _read_image(root, ref, binding, require_upright=strict)
   record.update({"kind": kind, "asset_id": asset_id,
                  "role": "character_identity" if kind == "character" else "scene_reference",
@@ -229,7 +239,12 @@ def plan_assets(project, shot, project_dir):
       raise ValueError("指定 assets.scene 视角或版本前须设置 shot.scene_id")
     raw_assets = project.get("visual_assets")
     assets = _object({} if raw_assets is None else raw_assets, "visual_assets")
-    if "reference_slots" in settings:
+    from core.director.continuity import resolve_continuity
+    continuity, locked_requests = resolve_continuity(project, shot)
+    if continuity is not None:
+      plan["continuity"] = continuity
+      requested = locked_requests
+    elif "reference_slots" in settings:
       requested = ordered_requests(settings, cast, scene_id)
     else:
       requested = [("character", name, char_specs.get(name, {}), None) for name in cast]
@@ -241,7 +256,8 @@ def plan_assets(project, shot, project_dir):
         keys = _CHARACTER_SELECTORS if kind == "character" else _SCENE_SELECTORS
         selectors = _selection(spec, keys, f"assets.{asset_id}")
         record, warning = _select_ref(root, assets, kind, asset_id, selectors,
-                                      None if role else angle, f"ref_{i}", strict=bool(role))
+                                      None if role else angle, f"ref_{i}", strict=bool(role),
+                                      require_pin=continuity is not None)
         if role:
           if record["sha256"] in seen:
             raise ValueError("reference slots must use distinct approved image content")
@@ -260,7 +276,9 @@ def plan_assets(project, shot, project_dir):
     for name in _CONTROL_KEYS:
       if name in controls:
         try:
-          plan["controls"][name] = _read_image(root, controls[name], name, require_upright=True)
+          record = _read_image(root, controls[name], name, require_upright=True,
+                               previs_context=(project, shot))
+          plan["controls"][name] = record
           plan["binding_requirements"].append(name)
         except (ValueError, OSError, RuntimeError) as exc:
           plan["blocked_reasons"].append(f"{name}: {exc}")

@@ -1,6 +1,35 @@
-# ai-studio 0.5–0.7：视觉导演工作流
+# ai-studio 0.8.0：视觉导演工作流
 
 可选的本地 ComfyUI 视觉生产入口。已有工程的 `cli/run_mv.py`、`cli/run_comic.py` 和 0.4 审核方式保持不变；不要在没有实机验证的情况下把新图当作已通过的生产工作流。新入口不生成音频，默认视觉收尾静音。
+
+## 0. 主力模型：Z-Image-Turbo + Fun 2602（0.8.0）
+
+- 新项目从 [Z-Image 主力示例](../examples/production-zimage/project.json) 复制；将其中实际登记的图从仓库 `workflows/image/` 复制到项目 `workflows/`，重新核验 SHA-256；默认 `production.routes.default: "zimage-still"`，姿态、深度、边缘按镜指定 `zimage-fun-pose/depth/canny`。局部修复选择 `zimage-fun-repair`，绑定同尺寸批准原图与灰度遮罩，坚持遮罩黑区保留原始像素；需要审批，不能以模板代替真实素材审核。
+- 本地图：`production_zimage_t2i_api.json`、`production_control_zimage_fun_api.json`、`production_zimage_fun_inpaint_api.json`。UNET `z_image_turbo_bf16.safetensors`，编码器 `qwen_3_4b.safetensors` / Lumina2，VAE `ae.safetensors`，8 steps / CFG 1 / res_multistep / simple / AuraFlow shift 3。单张画布为 16 的倍数且每边不超过 2048；超大画幅明确阻断。CFG 1 不使用负面词，正向描述具体需要的内容；不要注册 negative_prompt 绑定；项目或单镜提供非空负面词时，Z-Image 路由会明确阻断而不是假装生效。
+- 本机 RTX 5070 12GB 先用 `Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors`（2.02 GB）放入 ComfyUI `models/model_patches/`；[官方 Fun 权重](https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1)；SHA256 `3ea098db9bd145be525c7e2366920b6d76c5ffd46b3d7aa8169bbc943fdaee35`。全尺寸 2602 也有对应模型族校验，但未实机安装/验证。禁止混用 Qwen Fun、VAE 或编码器。
+- 本机已下载并核对 Lite 权重官方 SHA，真实节点预检及 432×768 实机对照、控制和遮罩重绘已验证（详见下方实测）。并不宣称模型已实现角色一致性或任意高分辨率可用。
+- Z-Image-Turbo 与 Fun 2602 官方模型卡为 Apache-2.0；Qwen Image 2.1 + Fun 为研究备用，多参考图/依赖资产的路径只在明确选择且非商业研究时使用，商用须另行取得许可。不存在隐式失败回退。已有项目、旧 Qwen 图及其审核摘要不变。主力示例已登记 `*-research` 的 Qwen 备用图，按镜显式选择后重新规划审批。以下第 1 节起的 Qwen 例子均为原有研究备用示例，而非新项目主力。正式商业项目中缺少等效参考约束时停止并人工选择可商用的经过验证的替代路线。
+
+### Krea 2 Turbo 美术分支
+
+新工程同一注册表内的 `krea-art` 是独立本地文生图选择：例 5 镜使用 `"production": {"workflow": "krea-art"}`。基础美术资产在 MV/动画的素材任务要求中显式指定 `"workflow": "asset-art"`，先规划、候选审查及批准后才登记，不能将未审批概念图直接作为正式镜头。默认仍是 Z-Image；不支持在 Krea 路线上直接绑定身份图、姿态、深度、边缘图、遮罩或依赖参考，必要时阻断并选明确的支持路线。
+
+- API 模板：`workflows/image/production_krea2_turbo_api.json`；按常规复制到项目内并核验 SHA。
+- 本地官方 Comfy-Org [Krea 2 FP8](https://huggingface.co/Comfy-Org/Krea-2) 配方：`krea2_turbo_fp8_scaled.safetensors`（13.1 GB）、`qwen3vl_4b_fp8_scaled.safetensors`（5.24 GB，CLIPLoader type=krea2）、`qwen_image_vae.safetensors`。8 步 / CFG 1 / euler / simple / EmptyLatentImage、单张画布 16 倍数且不超过 2048；非空负面词明确阻断。三份本机文件的 SHA256 均与官方一致。
+- 12GB 显存本地 432×768 单图真实输出成功，文生图 8.04s，独立素材账本候选 8.1s；模型权重 FP8 并不代表全管线可驻留显存，未验证高分辨率或批量生产。
+- [Krea 2 社区许可 §2.3、§4](https://www.krea.ai/krea-2-licensing)：适用范围内个人/机构连同关联方最近 12 个月全部营收需低于 100 万美元方可在满足条款后商用，达到门槛需另行企业许可；内容审核、使用政策和合法标注同样适用。不要将网页付费方案许可或网页参考图功能视作本地权重许可或能力。未接入未核验 LoRA 或第三方模型。
+
+### 三模型本机小样验收（2026-12-24）
+
+RTX 5070 12GB、432×768、相同文生图提示词和数值 seed 314159（不同网络噪声/调度不可视作严格相同），共 14 次真实静帧候选输出成功，包括一次 Krea 独立素材任务渲染。时间为本机实际调用端到端，模型加载状态与缓存不同，显存为每秒整卡抽样峰值、包含其他进程；非峰值模型专用显存或通用排名。
+
+| 研究文生图 | 步数 | 秒 | 采样峰值 MiB | 单样本观察 |
+|---|---:|---:|---:|---|
+| Z-Image-Turbo | 8 | 11.97 | 11086 | 较明显的 3D 动画画风，左右钟杯及围巾齐全，伤疤不在目标眉部 |
+| Krea 2 Turbo FP8 | 8 | 8.04 | 11182 | 偏电影写实、材质和光影强，伤疤不明确 |
+| Qwen Image 2.1 | 40 | 38.58 | 11151 | 偏写实，钟杯及围巾齐全，人物眉部细节仍须核对 |
+
+Fun 相同双人深度代理图：Z-Image 0.9 约 12.03s，Qwen 0.9 约 54.59s；前者角度更近代理但男脸发黑，后者保留人物和斜侧结构较好。Z 深度 0.7 仍黑脸、0.55 五官恢复但透视转正；姿态强度 1.0 黑脸、0.55 和 0.7 五官恢复；建议从低/中等强度开始，不将高强度默认模板当作交付参数。Canny 0.8（8.03s）保留原片构图和服装轮廓；粗遮罩重绘未完全替换围巾，精准颜色区域遮罩 + 0.65（8.05s）把黄色变成暗红，12,374 个遮罩白区像素变化，黑区 RGB 变化为 0。Krea 真实 asset-art 独立风格任务 8.1s，候选已落账但未批准、未晋升。整体本次抽样峰值 11,490 MiB，全部保持静帧独立测试；视角、面部、身份/服装一致性仍需按镜人工质检，未测 1080p 或真实动画视频。
 
 ## 1. 起步：使用已有 Qwen 工作流
 
@@ -125,9 +154,166 @@ python -m cli.production <项目目录> finish 1 <attempt_id> deliver/shot01.png
 
 使用 [ControlNet 示例](../examples/production-control/project.json) 中三路注册表，共用 `production_control_qwen_fun_api.json`。分别准备与输出尺寸完全一致的 RGB 姿态图、深度图或 Canny 边缘图。每镜显式选择一个控制图；不是用文字猜测姿态。图节点通过批准素材 → Fun patch → 实际 sampler → SaveImage 的完整信号链检查。不支持 SD1.5 权重加载到 Qwen，缺节点/模型/编码器、尺寸不匹配或非法参数均阻断。
 
-- 必需 patch：`qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors`（3.78 GB），[发布文件页](https://huggingface.co/Kijai/QwenImage_experimental/blob/main/model_patches/qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors)，放 ComfyUI 的 models/model_patches；现有 Qwen Image 2.1 UNET、VAE、Qwen3VL 8B INT8 encoder 仍需安装。[ComfyUI 支持记录](https://github.com/Comfy-Org/ComfyUI/pull/16519)。原作者 [Qwen Research License](https://huggingface.co/alibaba-pai/Qwen-Image-2.1-Fun-Controlnet-Union)，[许可原文](https://github.com/QwenLM/Qwen-Image-2.1/blob/main/LICENSE)，模型用于研究/评估；正式商用需另核授权。不要重新分发权重。
+- 必需 patch：`qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors`（3.78 GB），[发布文件页](https://huggingface.co/Kijai/QwenImage_experimental/blob/main/model_patches/qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors)，放 ComfyUI 的 models/model_patches；现有 Qwen Image 2.1 UNET、VAE、Qwen3VL 8B INT8 encoder 仍需安装。[ComfyUI 支持记录](https://github.com/Comfy-Org/ComfyUI/pull/16519)。[Fun Union 原作者许可](https://huggingface.co/alibaba-pai/Qwen-Image-2.1-Fun-Controlnet-Union) 和 [Qwen-Image-2.1 基座许可 §2](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) 均要求单独核验商业用途的许可；关闭或替换 Fun patch 不改变基座限制。本机小样仅为研究验证。不要重新分发权重。
 - `control_strength`、`control_start_percent`、`control_end_percent` 可在已登记的绑定中调节，必须满足强度大于 0，0 ≤ start < end ≤ 1。姿态示例采用 40 步、0.65 强度、0–0.85 区间，避免过强时生成骨架本身。深度/边缘可保留模板默认或按画面复核调整。控制预处理器节点存在不证明检测器权重已就绪；本版接受准备好的控制图，不自动下载检测器。
 
 ### MV 显式首尾帧选项
 
 仅想使用新视觉首尾帧路径时，在 MV 项目顶层设置 `"mv_frame_mode": "fl2va"`，每镜显式填写 `keyframe_t2i_prompt`、`keyframe_end_t2i_prompt`、`h3_motion_prompt`。已有默认 Pika Ref2VA 和 pi-H3 I2V 不变。分别核对首帧、尾帧候选；可用 `python -m cli.review_mv <项目> tails --approve <镜号>` 审核尾帧。需要合成时只指定已有且获用户授权的项目内源音轨（`music.source_file`），或设 `compose:false` 不合成。新图保持独立首尾输入与静音视觉输出；不声称该路线实现口型同步。其 H3 推理结果、实际时长和演出仍需另做实机验收。
+
+
+## 7. 镜头导演与三维构图预演（0.8.0）
+
+从 [导演预演示例](../examples/director-previs/project.json) 开始：将仓库 image 目录内的 t2i_comic_api.json 与 production_control_qwen_fun_api.json 复制到示例工程的 workflows 目录，按工程内实际文件重新计算 SHA-256 并更新注册表。示例仅包含两个虚构静帧，不需要音频。
+
+### 镜头导演参数
+
+每镜 shot.production.camera 可以配置如下（完整 JSON 见示例工程）：
+
+    {
+      "shot_size": "medium",
+      "angle": "low",
+      "view": "three_quarter",
+      "focal_length_mm": 45,
+      "sensor_width_mm": 36,
+      "position": [2.6, -4.2, 0.95],
+      "target": [0, 0.2, 1.45],
+      "roll_deg": 0,
+      "subject_position": "center",
+      "depth_of_field": "medium",
+      "movement": "locked",
+      "axis_group": "shop-dialogue",
+      "dialogue_axis": [[-0.85, 0, 0], [0.85, 0, 0]]
+    }
+
+- shot_size: establishing/wide/full/medium/medium_close/close/extreme_close/insert。
+- angle: eye_level/low/high/overhead/ground_level/dutch；view: front/three_quarter/side/back/over_shoulder/pov。
+- subject_position: center/left/right/rule_of_thirds_left/rule_of_thirds_right；depth_of_field: deep/medium/shallow；movement: locked/pan/tilt/dolly_in/dolly_out/track/arc/handheld。focus 可另填关注主体。运动只供审核，不自动更换视频图或生成运镜。
+- 世界坐标 +Z 向上，单位米；相机 position 与 target 必须成对出现并不同。焦距 12–150 mm，传感器水平宽 1–100 mm；默认 50/36 mm 和 0° roll。无三维坐标时仅是文字构图意图。明确几何可计算水平视场角、目标面宽，并为同一轴组的相邻对白镜提示 180° 跨轴；允许在后一镜设置 allow_axis_cross 为 true 记录有意跨轴。这不是成片自动审美判断。
+- 明确 camera 的视觉导演静帧将扩展已批准的正向提示词；旧工程无 camera 字段时保持原默认图、提示词和计划哈希。元数据修改后须重新规划和批准。
+
+### 轻量 CPU 构图预演
+
+在同一镜头的 shot.production.previs 中声明画幅、近远裁切、演员和道具等代理几何，例如：
+
+    {
+      "canvas": {"width": 720, "height": 1280},
+      "near": 0.1,
+      "far": 20,
+      "actors": [
+        {"id": "courier", "position": [-0.85, 0, 0], "height": 1.7, "facing_deg": 180, "pose": "standing"},
+        {"id": "shopkeeper", "position": [0.85, 0, 0], "height": 1.65, "facing_deg": 180, "pose": "standing"}
+      ],
+      "objects": [
+        {"id": "facade", "center": [0, 1.5, 1.4], "size": [4.8, 0.25, 2.8]}
+      ]
+    }
+
+演员可用 standing/seated/walking 的标准骨架或显式世界坐标 COCO-18 关节。面向 +Y 为 0°。改变相机 position、target、焦距、roll 时，可按同一代理场景重新投影，而非让模型随机猜视角。无需 Blender 或新增模型；这里是简化透视和遮挡预演，并非实际布景扫描或逼真的角色网格。
+
+    python -m cli.director <项目目录> previs 1 --plan-only
+    python -m cli.director <项目目录> previs 1
+
+输出工程内 output/director/previs/<镜号>/<版本标识>/layout.png、pose.png、depth.png 和 manifest.json，记录相机/场景意图、图像 SHA256、可见主体和遮挡警告。完全空构图阻断；空姿态图不能推荐为控制图。不覆盖文件、不修改 project.json、不自动批准任何素材。
+
+**接入视觉导演**：人工查看布局、姿态、深度图，选择一种控制图，将 manifest 的对应 suggested_controls 条目复制到 shot.production.assets.controls.pose 或 depth，保留真实 path 与 SHA256；用户明确批准后才改 approved 为 true，并指定已注册 qwen-fun-pose 或 qwen-fun-depth 工作流。然后运行 python -m cli.production <项目> plan、review、approve、render、qc。相机、场景、画幅变更或 manifest/图像 hash 不匹配时阻断，须重新预演和审批；普通自备控制图方式保持不变。
+
+**验证边界**：同一虚构双人场景正面和斜侧机位，384×640、24 步的 Qwen 深度控制两镜均完成实际 GPU 推理（62.9 与 54.8 秒），透视、相对站位和比例可见不同。服装身份仍可能跨镜漂移；下节说明如何固定输入证据和规划针对性修复，不能把预演当作实际商业成片或角色锁脸保证。
+
+## 8. 跨镜连续性与参考+结构控制（0.8.0）
+
+同一场景中的连续镜头尽量共用一个命名 baseline，不复制参考文件或随机换衣。先让人批准项目 `visual_assets.characters.shopkeeper.references` 中的文件，例如 `{ "path": "refs/shopkeeper-outfit.png", "approved": true, "sha256": "实际64位摘要", "outfit": "dark-jacket" }`。在项目 `production` 对象增加：
+
+```json
+{
+  "continuity": {
+    "groups": {
+      "shop-dialogue": {
+        "reference_slots": [
+          {"role": "wardrobe", "asset_id": "shopkeeper", "outfit": "dark-jacket"}
+        ],
+        "props": {"door": "blue, closed"},
+        "lighting": "soft daylight from camera left"
+      }
+    }
+  }
+}
+```
+
+在两镜的 `cast` 明确写入涉及的角色（如 `shopkeeper`）；在各镜的 `production` 中设置 `"continuity": {"group": "shop-dialogue", "start_pose": "standing", "end_pose": "standing"}`，保留既有 `camera` 与 `previs`。同组相邻镜的上一 `end_pose` 如已提供，则下一 `start_pose` 必须匹配；切到不同组或未启用镜头重置检查。有意改变使用 `change: {"approved":true,"reason":"剧情要求，道具门打开","props":{"door":"blue, open"}}`（仅当用户真正确认）；可替换 `reference_slots`、`props`、`lighting` 或明确 `allow_pose_jump:true`，仅影响本镜。持续变化另建组。参考选择需与镜头角色、场景匹配，一槽只能匹配唯一批准且摘要固定的图，服装角色需要 outfit；不能同时在 `assets` 中另写冲突的参考、source、repair。锁定服装参考不等于锁脸，未提供身份/场景参考的元素仍需人检查。
+
+`workflows/image/production_qwen_fun_ref_1_api.json` 与 `production_qwen_fun_ref_2_api.json` 在实际 Fun 模型链同时加入 1/2 张显式参考的 Qwen 编码输入。复制到工程，参考 [示例登记](../examples/director-previs/project.json) 的 `qwen-fun-depth-ref1/ref2`，更新实际文件 SHA；`ref_1` → `12.image`、`ref_2` → `13.image`，深度图 → `9.image`。按照上一节准备并人工批准 pose/depth/Canny 图，以对应一种控制绑定注册，不把一张图冒充不同类型。参考用途会进入正向提示词，控制仍进入采样模型；预检必须证明所有声明信号接入，任何过期参考、素材、审批或缺失节点均阻断。运行 `plan` / `review` / `approve` / `render`，冻结的 HTML 与 `report` 列出参考覆盖范围、哈希、作者意图与变化记录。角色、道具、光线/姿态实际是否一致仍需人工验收。
+
+**实机研究小样**（本机 RTX 5070 12 GB、ComfyUI 0.50.0，同一合成店铺场景、384×640、24 步）：单服装参考+深度两镜分别约 46.8/38.8 秒，技术通过，但双人构图被参考裁图压成单人，服装虽有相似处也串色，未通过人工构图。双参考+深度按两个角色分别指定服装参考，明确双人/服装/取景提示，强度 1.0、窗口 0–0.95，两镜约 62.9/62.9 秒；双人数量、深色外套/浅围巾、赭色外套和蓝背包均保留，但斜侧镜的透视仍较弱且面部不保证一致。这是同素材的调优对照（参考数量、提示词和控制强度均有变化），不是严格单变量质量或速度基准。复杂多人镜头应在 cast 中声明所有角色，先用匹配角色的审核参考与清晰预演，逐镜审构图；不要假定增加参考数量一定改善机位，也不要以技术通过代替视觉批准。
+
+## 9. 按分镜缺陷定向修复（0.8.0）
+
+先对当前已审批并成功出图的候选执行 `qc --shot <镜号> --attempt <attempt_id>`；`manual_review` 按景别、对白、动作、交代镜头、道具插入镜和视频意图给出人工检查项，技术指标单独列出。观察到具体缺陷后运行（以下为示意 PowerShell 命令，路径和摘要必须是实际批准的工程内素材）：
+
+```powershell
+python -m cli.production <项目目录> repair-plan 1 <attempt_id> hand --workflow qwen-repair --repair-assets '{"mask":{"path":"refs/hand-mask.png","sha256":"实际64位摘要","approved":true}}'
+```
+
+- `face/hand/prop`：候选原图和准确同尺寸灰度 PNG 遮罩，白区编辑，黑区保持；建议范围至多 50%。当前遮罩路线若不消费连续性锁所需的参考，则阻止而不暗中移除锁。
+- `pose/depth/canny`：指定匹配的批准控制图 `{"controls":{"depth":{"path":"...","sha256":"...","approved":true}}}`；只能使用有实际连接并符合画幅的登记图，保留其余约束。
+- `identity/wardrobe`：使用显式批准参考图 `{"reference_slots":[...]}` 或原连续性锁的匹配角色；不要用冲突的临时选择绕过组锁。可提供 `prompt` 修正意图，选择兼容登记图。
+- `motion/timing`：需要视频候选；前者仅建议验证过的运动条件路线，后者需人工调整时间线。非视频局部问题不应整段重抽。
+
+`--workflow` 可指定登记图；`--max-attempts` 默认 3，表示当前计划已观察尝试数与本次建议阶段的预算，不是跨新计划的持久自动限额。`ready` 仅代表静态可行建议，`automatic:false`；若条件不足则 `blocked` 或 `needs_review`。输出固定候选 attempt、plan、route 和 SHA，包含 `full_quality.shot_production` 更新建议，只有确实证明宽高进入保存图的采样器、无固定控制/遮罩坐标并且预算允许，才给可选 `preview`。先人工看选中的低成本预览，再按需要应用高质量配置。应用任何建议都要人工修改项目，重新 `plan`、`review`、`approve`；新尝试不覆盖原候选。此命令不修改文件、不提交 GPU、不自动评分、没有自动重试。
+
+## 10. 对白与口型导演（0.8.0，独立预检）
+
+导演时间轴必须先于视频任务。对于已有且获授权的对白录音或演唱片段，在对应镜头 `production.dialogue` 显式写入（摘要为示意，须换成真实 SHA-256）：
+
+```json
+{
+  "mode":"dialogue",
+  "speaker":"courier",
+  "mouth_visible":true,
+  "audio":{
+    "path":"audio/dialogue_take.wav",
+    "sha256":"实际64位摘要",
+    "approved":true,
+    "offset_seconds":12.2,
+    "duration_seconds":3.0
+  },
+  "windows":[{"start_seconds":0.2,"end_seconds":1.6},{"start_seconds":1.9,"end_seconds":2.8}]
+}
+```
+
+- 四种模式 `dialogue`（画内对白）、`singing`（画内演唱）、`voiceover`（画外音）、`none`（不说话）。画内说话者须在 cast，镜头应看得清嘴部；其他演员为反应镜头建议，明确谁在说话。变化说话者用独立镜头，不把多位角色同时冒充同一条音轨。`none` 不含音轨或窗口，画外音嘴部不可见；不让画外旁白驱动画内听众。
+- 每个窗口是镜头内相对于批准片段起点的秒数，升序、不重叠、不越界；音频 `offset_seconds` 是相对于原始文件的读入偏移。既有片段短于镜头时必须留出未绑定部分，不补造或拉伸声音。支持已有 WAV/FLAC/MP3/M4A/AAC/OGG/Opus，核对原文件真实摘要、单音轨和时长；未批准、不符或越界阻断。
+- `python -m cli.director <项目> dialogue <镜号>` 独立只读计划，给出口部可见性提醒、正反打/听众反应建议。`cli.production plan/review` 冻结作者意图与批准的源文件，但 `binding_status: advisory_only` 表示视觉渲染路线没有绑定或生成该音轨。已有 Pika/pi-H3 旧渲染器若不能证明精确批准输入和区间，不可携带新 opt-in 直接执行；无新字段的老项目默认路径不变。
+- 原生 MiniMax H3 FL2VA 与 Ref2VA 是联合音画模型，参考音频不是逐采样复制的保证；需要同步已有录音或歌曲时，应先固定原始授权音轨，再按 [MiniMax 官方音频参考说明](https://code.minimax.io/tools/minimax-h3-video) 实际比较时间轴。新预检不提交 H3、MuseTalk 或其他音频/视频模型，不代表 H3 真实口型已通过。
+
+## 11. 口型专项质检与局部修复（0.8.0）
+
+针对当前已审批视频尝试（`render` receipt 的 `attempt_id`）：
+
+```powershell
+python -m cli.production <项目> lip-qc 1 <attempt_id> --roi '{"x":0.30,"y":0.55,"width":0.24,"height":0.15,"approved":true,"locked_framing":true}'
+```
+
+ROI 为经人工核对的镜头全程固定嘴部矩形，归一化坐标仅作活动代理，不能自动识别说话人或定位动漫脸。也支持 `--observations '{"video_sha256":"实际候选摘要","approved":true,"samples":[[0.0,0.1,0.9],...]}'`，每项为相对于窗口起点的秒数、0–1 口部活动、0–1 置信度；两者只能选一种。报告依据已批准片段、真实候选 SHA、采样覆盖、音频能量与口部活动；对齐偏移搜索 ±0.5 s、50 ms 步长，不能解释为音素级准确率。单人对白 1–30 秒、固定框视频帧率至少 20 fps、有效配对覆盖至少 80% 才有可解释代理；静音、混合音乐/演唱、画外音、多说话人及明显位移需人工审核。`needs_review` 为正常人工审核状态，即便代理没有发现异常；没有可信观测不输出分数。
+
+如果人工检查确认嘴部仍有缺陷，且**已有合法、已批准的全长对齐静音修复视频**与全画布灰度 PNG 口部遮罩，可做显式无损合成：
+
+```powershell
+python -m cli.production <项目> mouth-repair-plan 1 <attempt_id> --patch '{"path":"review/mouth-patch.mkv","sha256":"实际摘要","approved":true}' --mask '{"path":"review/mouth-mask.png","sha256":"实际摘要","approved":true}' --start-frame 8 --end-frame 36
+python -m cli.production <项目> mouth-repair-apply 1 <attempt_id> <repair_id> --patch '{"path":"review/mouth-patch.mkv","sha256":"实际摘要","approved":true}' --mask '{"path":"review/mouth-mask.png","sha256":"实际摘要","approved":true}' --start-frame 8 --end-frame 36
+```
+
+只在记录的半开帧区间 `[8,36)` 内按遮罩合成；黑区和区间外的解码 RGB 完全不变，白区允许替换，灰区混合。要求原视频与修复视频同画幅/帧数/帧率、口部固定内侧小区域（非零 bbox 至多画面 12.5%），最多 20 秒、480 帧、768 MiB RGB；移动脸没有可靠跟踪则不可用固定遮罩。先查看 plan 的原片、补片、遮罩、帧范围及 repair_id，明确批准后才 apply。输出独立 `output/production/mouth_repairs/.../candidate.mkv`（FFV1 无损、无音轨），校验全部解码像素和时间规格后发布，旧候选永不覆盖；不会自动晋升到正式交付，也不会擅自复制/重建配音。需要配回原声时只使用已批准的已有素材并另外确认对轴。
+
+本机 ComfyUI 可见 MuseTalk-KJ 节点，但未确认匹配的 UNet 与 Whisper 权重齐备，且加载器可能隐式下载。当前仅支持已存在的修复视觉素材合成，没有安装新权重或执行口型推理。优先验证已有 H3 路线，另有明确模型与许可时再考虑增加推理适配器。
+
+## 12. 视频连续性与剪辑质检（0.8.0）
+
+```powershell
+python -m cli.production <项目> video-qc 1 <attempt_id>
+# 人工确认前后镜是有意切镜时：增加 --expected-cut
+```
+
+本地 FFmpeg 有界抽取真实 PTS 帧（最多 73 个），报告采样间隔/覆盖、疑似亮度闪烁、冻结或突发画面变化；若本机 OpenCV 可用，则按局部/整体位移代理提示固定机位偏移。只在当前计划相邻同连续性组且有可验证候选时对照上一镜的末尾与当前首帧；不同组不比较，有意切镜只调整衔接告警解释。采样不能覆盖全部帧，也不能证明人物身份、动作合格或高质量运镜。此命令只读，不会发 GPU 或自动重抽；缺陷仍由人工决定是否 `repair-plan`、修改导演计划或局部修复。
+
+**第5–8项验证边界**：本机最终 607/607 完整测试及独立复审通过。实际只使用无音轨的合成视觉小样验证 FFmpeg 解码、口部无损合成和视频时序/位移；对白时序、活动偏移、低置信度及批准竞态通过数值/模拟回归。未做真实授权台词或演唱片段的原生 H3 对口型、MuseTalk 推理、动画成片人工验收，也不据此报告口型准确率。下一阶段素材任务管理及 MV/动画双编排已经独立实现，见 [素材任务开发版指南](ASSET_TASKS_PLAN.md)。

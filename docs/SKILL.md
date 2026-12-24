@@ -13,6 +13,8 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 `project.production.enabled: true` 时新增独立的 `cli/production.py` 导演入口。旧项目默认沿用原有 MV/漫剧生产和 0.4 审核机制；不要将这个入口误当作自动整片音频/视频生成入口。
 
+- **新项目主力（0.8.0）**：默认采用 Z-Image-Turbo + Fun 2602 Lite（8 步、CFG 1、Lumina2、AE），使用 `examples/production-zimage/project.json` 注册文生图、pose/depth/canny、遮罩修复；不自动切换模型或丢弃身份参考。Qwen Image 2.1 + Fun 仅研究后备，多参考图/角色锁定必须显式选择且核验许可，未经商业许可不得用于商业生产。当前 432×768 GPU 实测已通过技术输出；高强度深度/姿态可能出现黑脸，参考实测先试 Pose 0.55–0.70、Depth 0.55、Canny 0.8、精准遮罩修复 0.65，按镜人工核对视角/身份及像素；旧项目及审批图保持不变。参见 PRODUCTION_GUIDE 第 0 节。
+- **Krea 2 Turbo 美术分支**：使用 `krea-art` 明确指定无控制/参考素材的概念、封面或镜头，独立素材任务可选 `asset-art`。8 步 / CFG 1 / euler / simple，不能静默忽略参考、遮罩或负面词；Krea 社区许可及实际使用条件独立核验，必须经过既有审批。432×768 本机实测文生图及素材任务候选都通过（8.0/8.1s），尚非高分辨率或连续角色质量保证。Z-Image 仍为主力，Qwen 研究备用。
 - **资产**：先人工批准参考图，再设置角色 cast、场景 scene_id、每镜 `production.assets` 的机位/视角/服饰/表情/版本、已有姿态/深度/边缘图、分镜首帧或局部修复源图和灰度遮罩。任何缺失、不匹配或未批准的素材都不能忽略或自动替代。
 - **路由**：每镜可选 dialogue、action、establishing、climax、mv、standard，或明确指定已登记的本地视觉工作流。工作流必须固定路径、版本、SHA-256，声明真实输入槽/输出槽，不能猜测未知控制节点。文生图、单参考和 2/3/4 图参考、原生/参考遮罩修复以及 Fun ControlNet 三路均已在本机进行合成素材 GPU 小样验证；复杂自定义图和具体商业成片仍需按实际模型及素材验收，MV 首尾帧 H3 仅已通过只读预检。
 - **审批**：先执行 `python -m cli.production <工程目录> plan`；使用返回的完整 plan_id 执行 `review <plan_id>`，打开冻结的 HTML 逐镜核对，人工批准后再执行 `approve <plan_id>`。变更任何项目、模板、角色图或控制素材，必须重新规划和批准。视频还须能证明实际首帧和已批准分镜帧匹配，启用 0.4 正式分镜时不可绕过。
@@ -21,6 +23,14 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 - **复盘**：用 `report` 查看候选、重试、通过及导出情况；确认真实成片长后可用 `report --finished-seconds N`。未知费用或 GPU 耗时不得填零，也不要把部分计量当作全片实际总量。
 
 0.7.1 可选新增：使用显式有序 `reference_slots` 的 2/3/4 图模板；遮罩修复保留黑区像素；Fun ControlNet 使用与 Qwen 2.1 兼容的真实已装模型 patch，并拒绝任何不匹配。新 MV 首尾帧仅在项目明确设置 `mv_frame_mode: "fl2va"`、首尾描述和审核齐备时启用；默认仍不变。先核可验证资产、路径、模型许可，再执行。
+
+0.8.0 可选镜头导演：明确 camera 景别、角度、视角、焦距及轴线，先规划再审核。有三维机位和场景时先执行 python -m cli.director <项目目录> previs <镜号> 导出代理构图、姿态和深度图；只有人确认后才引用清单对应的 SHA256 控制图，选择匹配的 Qwen Fun 路由。修改相机或场景时重新导出并批准。文字机位意图、代理几何与生成结果须区分，不能据此宣称精确视角或角色稳定性。
+
+0.8.0 连续性与定向修复：在 `production.continuity.groups` 建基线，显式选择已批准且哈希固定的参考；每镜选择 group 并记录首尾姿态、需要变化时说明理由。需要透视与身份/服装同时约束时，仅使用确实连接两类信号的 1/2-reference + Fun 工作流，不能把参考图或控制图悄悄丢掉。每镜 `qc` 的 `manual_review` 是人类检查清单，不是 AI 自动审美评分。对当前经审批、成功产出的候选运行 `repair-plan <shot_id> <attempt_id> <defect>`；根据 `full_quality` / `preview` 的建议及明确审核过的输入调整项目，再重新 plan、review、approve。不得自动批准、重复抽卡、移除锁或覆盖源文件。Qwen Image 2.1 基座与 Fun 模型均为研究许可，正式商业用途须分别核许可；工作流可执行不等于获得授权。
+
+0.8.0 对白与视频质量：在已授权、已有音轨存在时，用 `production.dialogue` 明确模式、说话人、时间窗、批准 SHA，并用 `cli.director <项目> dialogue <镜号>` 预检。规划状态不等于音频已绑定；现行旧渲染器不能兑现新意图时不得绕过，纯视觉路线也不能冒充同步视频。`lip-qc` 需当前批准视频候选、已批准录音及可信固定 ROI 或绑定候选的观测，活动/能量只是时序代理；演唱、画外音、多声部、无法确认脸部时交人工。`video-qc` 检查时间戳采样、冻结、亮度闪烁、画面突变及相邻同组衔接。只有在已有修复视觉片段、遮罩、明确帧范围获准后，先 `mouth-repair-plan`，核对修复 ID 再显式 `mouth-repair-apply`，输出独立无损静音 FFV1 MKV；不会自动修复嘴型、生成/复制音轨、晋升候选或覆盖素材。原生 H3 参考音频是指导信号，需真实片段验收后才谈对轴，禁止宣称自动逐音素/原声一致。
+
+0.8.0 素材任务：优先从结构化剧本/企划、角色/场景/连续性引用提取任务，角色、服装、道具、场景、风格使用同一 visual_assets 注册库。运行 `cli.asset_tasks ... plan/status/flow` 查 DAG、缺项、预算和阶段；按明确 `render-plan` 逐任务生成视觉静帧，review/approve/promote 分离；`promote --apply` 要求操作者明确选择，备份项目，禁止静默覆盖已批准参考。生成证明和派生素材上游哈希必须真实；批准图确实进入采样器，文本道具/风格意图不能当作图像已绑定。MV 先批准已有音乐时间轴，动画先场次与明确对白，不强制为一次性道具预生成全套视角。旧流程不能忽略 opt-in 闸门。详见 [素材任务](ASSET_TASKS_PLAN.md)。
 
 详细配置、工作流模板和实机验收见 [视觉导演工作流](PRODUCTION_GUIDE.md)。先用固定的 60 秒纯视觉测试剧本验证，不以离线测试代替真实 GPU 出片。
 
@@ -294,11 +304,11 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
    - 锁定模式使用本地 VoiceDesign 后混，禁止云端回退。普通模式未指定声线设计时优先调用本地 `Qwen3CustomVoice`（按 `QWEN3_VOICE_PRESETS` 锁定中文原生声线与固定角色种子），缺工作流时退回云端 `Edge-TTS`，配音完毕自动释放显存。
    - 默认 Pika 将画内对白 TTS 同时送作 Ref2VA 音频参考，并在成片中混入同一段 TTS；MV 按镜裁切歌曲片段作音频参考，成片仍使用完整歌曲。TTS 镜头静音 H3 生成音轨以避免重复。使用 pi-H3 FL2VA 时则保留 H3 原生对白音轨，跳过该镜 TTS 混音。最终混合 TTS（`+2dB`）、BGM（`-20dB`）和普通 H3 环境音（默认 `-18dB`），再烧录竖屏底部硬字幕。
 3. **H3 后端与采样配置**：
-   - 默认 MV 与漫剧使用 Pika H3 Flex Ref2VA：INT8 底模、Pika Ref2VA LoRA、LCM / 6 步 / CFG 1.0；切换 pi-H3 时使用 pi-Flow Scheduler 的 2 步工作流，漫剧启用 FL2VA 首尾帧，MV 使用 I2V。
+   - 默认 MV 与漫剧使用 Pika H3 Flex Ref2VA：INT8 底模、Pika Ref2VA LoRA、LCM / 6 步 / CFG 1.0；切换 pi-H3 时使用 pi-Flow Scheduler 的 2 步工作流，漫剧启用 FL2VA 首尾帧，MV 默认使用 I2V；只有工程明确 `mv_frame_mode: "fl2va"` 时使用独立静音 MV 首尾帧路径。
    - 帧数按官方 17k+5 网格请求，超出目标的尾帧由合成端定格补齐。
 4. **Pika Ref2VA 默认音频参考 / pi-H3 回退**：
    - 默认每镜生成并缓存一张参考帧；漫剧画内对白 TTS 作为 Ref2VA 音频参考并复用于最终混音，MV 按镜裁切歌曲音频作为参考，最终成片仍使用完整歌曲。Pika 模式无需生成尾帧。
-   - 将 `config.json` 的 `h3_backend` 设为 `pi_h3_fl2va` 时，漫剧生成首尾帧并由 FL2VA 约束起止画面；MV 使用 pi-H3 普通图生视频。漫剧画内对白由 H3 原生生成，音色与 Qwen3-TTS 不保证一致。
+   - 将 `config.json` 的 `h3_backend` 设为 `pi_h3_fl2va` 时，漫剧生成首尾帧并由 FL2VA 约束起止画面；MV 默认使用 pi-H3 普通图生视频；显式 MV FL2VA 需每镜有首尾帧描述、冻结审批和静音视觉候选。需要合成时只使用已有授权 `music.source_file`，或 `compose:false`。漫剧画内对白由 H3 原生生成，音色与 Qwen3-TTS 不保证一致。
 5. **素材保留硬规矩**：
    - **永不清理**：`keyframes\*.png`（含 `*_end.png` 尾帧）、`output\shot_*.mp4`、`output\tts\voice_*.*`、`song*.flac`、`字幕.srt`、`MV同步歌词.lrc`、`分镜切点表.txt`、`project.json`。
    - **重做不覆盖**：重出成片时旧版自动归档为 `成片_旧版_HHMMSS.mp4`。

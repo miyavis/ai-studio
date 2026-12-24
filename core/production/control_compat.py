@@ -1,4 +1,4 @@
-"""Narrow, fail-closed Qwen Image 2.1 Fun ControlNet contract.
+"""Fail-closed native Qwen Image 2.1 and Z-Image-Turbo Fun contracts.
 
 The local server's advertised entries prove node and named-file availability,
 not the contents of a model file. Only published, reviewed filenames are used
@@ -19,6 +19,11 @@ _MODULE = "comfy_extras.nodes_model_patch"
 _PATCHES = {
     "qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors",
     "qwen_image_2.1_fun_controlnet_union_bf16.safetensors",
+}
+_Z_BASES = {"z_image_turbo_bf16.safetensors"}
+_Z_PATCHES = {
+    "Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors",
+    "Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors",
 }
 _BASES = {"qwen_image_2.1_bf16.safetensors"}
 _VAES = {"qwen_image_2.1_vae_bf16.safetensors"}
@@ -108,6 +113,40 @@ def _sampling_path(graph, out, *, repair=False):
     return sampler, decode
 
 
+def is_z_image_graph(graph):
+    return any(_safe_basename(fields.get("unet_name")) in _Z_BASES
+               for _, fields in _typed(graph, "UNETLoader"))
+
+
+def is_z_image_repair(graph, assets):
+    return set(assets) == {"source", "mask"} and is_z_image_graph(graph) and any(
+        "inpaint_image" in fields for _, fields in _typed(graph, _FUN))
+
+
+def _z_sampling(graph, sampler, decode, shifted_link, bindings):
+    shift = _node(graph, shifted_link, {"ModelSamplingAuraFlow"}) or {}
+    base = _node(graph, shift.get("model"), {"UNETLoader"}) or {}
+    _need(_safe_basename(base.get("unet_name")) in _Z_BASES and shift.get("shift") == 3,
+          "Z-Image-Turbo requires its base model and AuraFlow shift 3")
+    vae = _node(graph, decode.get("vae"), {"VAELoader"}) or {}
+    _need(_safe_basename(vae.get("vae_name")) == "ae.safetensors", "Z-Image requires AE VAE")
+    pos, neg = sampler.get("positive"), sampler.get("negative")
+    enc = _node(graph, pos, {"CLIPTextEncode"}) or {}
+    negative = _node(graph, neg, {"CLIPTextEncode"}) or {}
+    clip = _node(graph, enc.get("clip"), {"CLIPLoader"}) or {}
+    _need(clip.get("type") == "lumina2" and _safe_basename(clip.get("clip_name")) == "qwen_3_4b.safetensors"
+          and pos != neg and negative.get("clip") == enc.get("clip") and negative.get("text") == "",
+          "Z-Image requires Lumina2 Qwen3 4B positive and separate empty negative")
+    _need(bindings.get("prompt") == {"node": pos[0], "input": "text"},
+          "Z-Image prompt must drive positive sampling")
+    _need("negative_prompt" not in bindings, "Z-Image Turbo CFG 1 does not use negative prompts")
+    _need(type(sampler.get("steps")) is int and sampler["steps"] == 8 and sampler.get("cfg") == 1
+          and sampler.get("denoise") == 1 and sampler.get("sampler_name") == "res_multistep"
+          and sampler.get("scheduler") == "simple", "Z-Image Turbo uses 8 steps, CFG 1 and res_multistep/simple")
+    _need(_node(graph, sampler.get("latent_image"), {"EmptySD3LatentImage"}) is not None,
+          "Z-Image requires EmptySD3LatentImage")
+
+
 def validate_control_graph(graph, out, bindings, assets):
     """Return the controls proven active by the built-in Fun Union route.
 
@@ -116,10 +155,16 @@ def validate_control_graph(graph, out, bindings, assets):
     """
     funs, patches = _typed(graph, _FUN), _typed(graph, _LOAD_PATCH)
     if not funs and not patches:
-        _without_fun(graph)
+        if is_z_image_graph(graph):
+            _need(not assets and out.get("media_type") == "image",
+                  "Z-Image plain still does not support reference assets; choose an explicit supported workflow")
+            sampler, decode = _sampling_path(graph, out)
+            _z_sampling(graph, sampler, decode, sampler.get("model"), bindings)
+        else:
+            _without_fun(graph)
         return set()
     _need(len(funs) == len(patches) == 1,
-          "Qwen Fun ControlNet requires exactly one built-in patch loader and apply node")
+          "Fun ControlNet requires exactly one built-in patch loader and apply node")
     control = _KINDS & assets.keys()
     fun_id, fun = funs[0]
     repair = "inpaint_image" in fun
@@ -127,19 +172,24 @@ def validate_control_graph(graph, out, bindings, assets):
         _need(set(assets) == {"source", "mask"} and "image" not in fun,
               "native Fun repair needs exactly the approved source and mask, no extra references or controls")
     else:
-        _need(len(control) == 1, "Qwen Fun ControlNet expects exactly one pose, depth or canny control map")
+        _need(len(control) == 1, "Fun ControlNet expects exactly one pose, depth or canny control map")
         _need(not {"source", "mask"} & assets.keys(), "use a separate repair workflow for masking/inpainting")
     patch_id, patch = patches[0]
-    _need(out.get("media_type") == "image", "Qwen Fun ControlNet is an image workflow")
+    _need(out.get("media_type") == "image", "Fun ControlNet is an image workflow")
+    z = is_z_image_graph(graph) or _safe_basename(patch.get("name")) in _Z_PATCHES
+    family = "Z-Image-Turbo" if z else "Qwen Image 2.1"
     _need(set(patch) == {"name"} and fun.get("model_patch") == [patch_id, 0]
-          and _safe_basename(patch.get("name")) in _PATCHES,
-          "choose a supported Qwen Image 2.1 Fun Union model patch from models/model_patches")
-    base = _node(graph, fun.get("model"), {"UNETLoader"}) or {}
-    _need(_safe_basename(base.get("unet_name")) in _BASES,
-          "Qwen Image 2.1 base diffusion model is required for the Fun Union patch")
-    vae = _node(graph, fun.get("vae"), {"VAELoader"}) or {}
-    _need(_safe_basename(vae.get("vae_name")) in _VAES,
-          "Qwen Image 2.1 VAE is required for the Fun Union patch")
+          and _safe_basename(patch.get("name")) in (_Z_PATCHES if z else _PATCHES),
+          f"choose a supported {family} Fun Union model patch from models/model_patches")
+    if z:
+        _need(repair or set(assets) == control, "Z-Image Fun control cannot silently drop approved references")
+    else:
+        base = _node(graph, fun.get("model"), {"UNETLoader"}) or {}
+        _need(_safe_basename(base.get("unet_name")) in _BASES,
+              "Qwen Image 2.1 base diffusion model is required for the Fun Union patch")
+        vae = _node(graph, fun.get("vae"), {"VAELoader"}) or {}
+        _need(_safe_basename(vae.get("vae_name")) in _VAES,
+              "Qwen Image 2.1 VAE is required for the Fun Union patch")
     if not repair:
         _need(not {"mask", "inpaint_image"} & fun.keys(),
               "use a separate repair workflow for masking/inpainting")
@@ -174,7 +224,14 @@ def validate_control_graph(graph, out, bindings, assets):
               f"{kind} must connect its approved {kind} control map directly to the Fun patch")
     sampler, decode = _sampling_path(graph, out, repair=repair)
     _need(sampler.get("model") == [fun_id, 0] and decode.get("vae") == fun.get("vae"),
-          "Fun ControlNet sampler and decode must use the patched model and Qwen Image 2.1 VAE")
+          "Fun ControlNet sampler and decode must use the patched model and same VAE")
+    if z:
+        _z_sampling(graph, sampler, decode, fun.get("model"), bindings)
+        if repair:
+            latent_id = sampler["latent_image"][0]
+            _need(all(bindings.get(k) == {"node": latent_id, "input": k} for k in ("width", "height")),
+                  "native Fun repair requires explicit width and height canvas bindings")
+        return {"mask"} if repair else control
     positive, negative = sampler.get("positive"), sampler.get("negative")
     encoder = _node(graph, positive, {"TextEncodeQwenImage21"})
     _need(encoder is not None and isinstance(negative, list) and len(negative) == 2
@@ -198,19 +255,22 @@ def validate_control_graph(graph, out, bindings, assets):
 
 def validate_control_canvas(graph, assets, out=None):
     """Call after scalar bindings are applied; prevent unintended map resizing."""
-    if not _typed(graph, _FUN):
+    if not _typed(graph, _FUN) and not is_z_image_graph(graph):
         return
     if out is None:
         images = _typed(graph, "SaveImage")
-        _need(len(images) == 1, "Qwen Fun ControlNet requires exactly one SaveImage node")
+        _need(len(images) == 1, "Still model requires exactly one SaveImage node")
         out = {"node": images[0][0]}
     repair = any("inpaint_image" in fields for _, fields in _typed(graph, _FUN))
     sampler, _ = _sampling_path(graph, out, repair=repair)
-    canvas = _node(graph, sampler.get("latent_image"), {"EmptyLatentImage"}) or {}
+    canvas = _node(graph, sampler.get("latent_image"), {"EmptyLatentImage", "EmptySD3LatentImage"}) or {}
     width, height = canvas.get("width"), canvas.get("height")
     _need(all(type(side) is int and side > 0 and side % 16 == 0 for side in (width, height)),
-          "Qwen Fun ControlNet canvas dimensions must be positive multiples of 16")
-    _need(canvas.get("batch_size") == 1, "Qwen Fun ControlNet requires batch size 1")
+          "Still canvas dimensions must be positive multiples of 16")
+    if is_z_image_graph(graph):
+        _need(width <= 2048 and height <= 2048, "Z-Image still canvas must not exceed 2048 per side")
+        _need(type(canvas.get("batch_size")) is int, "Still route requires batch size 1")
+    _need(canvas.get("batch_size") == 1, "Still route requires batch size 1")
     names = ("source", "mask") if repair else sorted(_KINDS & assets.keys())
     for name in names:
         asset = assets.get(name, {})
@@ -228,9 +288,12 @@ def validate_control_capabilities(caps, graph):
           "ComfyUI lacks the built-in Apply Fun ControlNet node")
     description = re.sub(r"[-_\s]+", " ", str(fun.get("description", "")).lower())
     aliases = fun.get("search_aliases", ())
-    _need("qwen image 2.1" in description
-          or isinstance(aliases, (list, tuple)) and any("qwen image 2.1" in str(alias).lower() for alias in aliases),
-          "ComfyUI Apply Fun ControlNet does not advertise Qwen Image 2.1 support")
+    z = is_z_image_graph(graph)
+    family = "Z-Image-Turbo" if z else "Qwen Image 2.1"
+    capability = "z image" if z else "qwen image 2.1"
+    _need(capability in description
+          or isinstance(aliases, (list, tuple)) and any(capability in re.sub(r"[-_\s]+", " ", str(alias).lower()) for alias in aliases),
+          f"ComfyUI Apply Fun ControlNet does not advertise {family} support")
     _need(isinstance(loader, dict) and loader.get("python_module") == _MODULE,
           "ComfyUI lacks the built-in Load Model Patch node")
     if any("inpaint_image" in fields for _, fields in _typed(graph, _FUN)):
@@ -249,5 +312,5 @@ def validate_control_capabilities(caps, graph):
     for _, patch in patches:
         filename = patch.get("name")
         _need(isinstance(options, (list, tuple)) and filename in options,
-              f"Missing Qwen Image 2.1 Fun Union patch: {filename}; "
+              f"Missing {family} Fun Union patch: {filename}; "
               "install it in ComfyUI/models/model_patches and refresh model listings")

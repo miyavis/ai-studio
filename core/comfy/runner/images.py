@@ -22,6 +22,8 @@ def render_keyframes(
   does not exist yet, automatically renders the best anchor shot first and
   promotes it to `character_ref.png` so subsequent shots stay consistent.
   """
+  from core.asset_tasks.gate import require_legacy_asset_tasks_safe
+  require_legacy_asset_tasks_safe(project)
   from core.review.quality import enabled, render_frames
   if enabled(project):
     return render_frames(wf_path, project, shots, keyframes_dir, mode)
@@ -161,6 +163,8 @@ def render_tailframes(
     mode: str = "comic",
 ):
   """Render cached end frames, using each shot's opening image as the reference."""
+  from core.asset_tasks.gate import require_legacy_asset_tasks_safe
+  require_legacy_asset_tasks_safe(project)
   from core.review.quality import enabled, render_frames
   if enabled(project):
     return render_frames(wf_path, project, shots, keyframes_dir, mode, tail=True)

@@ -1,0 +1,328 @@
+{
+  "title": "Synthetic shared asset DAG: asset-flow-animation",
+  "production": {
+    "enabled": true,
+    "kind": "comic",
+    "width": 720,
+    "height": 1280,
+    "fps": 24,
+    "routes": {
+      "default": "asset-still"
+    },
+    "workflows": {
+      "asset-still": {
+        "version": "zimage-primary-development",
+        "path": "workflows/production_zimage_t2i_api.json",
+        "sha256": "7dbec5b25e78e0c81bbe94946c1a8bbe1001c7e9a470940f372061a663c51e67",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "text"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "asset-ref": {
+        "version": "asset-development",
+        "path": "workflows/production_qwen_ref_api.json",
+        "sha256": "6138b50a9e2f5e74201d5f13a218d617e9b7ff5b27683ac644d6f930aadefea0",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "shot-ref2": {
+        "version": "asset-development",
+        "path": "workflows/production_qwen_ref_2_api.json",
+        "sha256": "c959bd2f100c77c812caa34092fa47be3bd6ef55b6571fe5a10c65a90d8fdc88",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "10",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "asset-art": {
+        "version": "krea2-art-development",
+        "path": "workflows/production_krea2_turbo_api.json",
+        "sha256": "530f51106b0ee964c3c5e7645d2b2a34b6ea4cd6e6a2b1f5790d13c9fd01b32c",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "text"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      }
+    },
+    "asset_tasks": {
+      "enabled": true,
+      "max_attempts": 3,
+      "requirements": [
+        {
+          "kind": "style",
+          "asset_id": "palette",
+          "variant": {
+            "version": "v1"
+          },
+          "required_by": [
+            1,
+            2,
+            3
+          ],
+          "prompt": "Warm hand-painted anime palette and clean character design reference sheet, no text",
+          "workflow": "asset-still"
+        },
+        {
+          "kind": "character",
+          "asset_id": "courier",
+          "variant": {
+            "view": "front"
+          },
+          "prompt": "Full-body character reference front view of a fictional courier in ochre jacket, consistent proportions, white background",
+          "workflow": "asset-ref",
+          "depends_on": [
+            {
+              "kind": "style",
+              "asset_id": "palette",
+              "variant": {
+                "version": "v1"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "scene",
+          "asset_id": "station",
+          "variant": {
+            "view": "wide"
+          },
+          "prompt": "Wide location design of a quiet blue station shop facade, warm daylight, clean geometry",
+          "workflow": "asset-ref",
+          "depends_on": [
+            {
+              "kind": "style",
+              "asset_id": "palette",
+              "variant": {
+                "version": "v1"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "prop",
+          "asset_id": "notebook",
+          "variant": {
+            "state": "closed"
+          },
+          "prompt": "Single small burgundy closed notebook prop reference, front view, consistent palette",
+          "workflow": "asset-ref",
+          "depends_on": [
+            {
+              "kind": "character",
+              "asset_id": "courier",
+              "variant": {
+                "view": "front"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "flow": {
+      "enabled": true,
+      "mode": "animation",
+      "scenes": [
+        {
+          "id": "station-arrival",
+          "label": "Arrival and notebook",
+          "shot_ids": [
+            1,
+            2,
+            3
+          ]
+        }
+      ]
+    }
+  },
+  "visual_assets": {
+    "characters": {},
+    "scenes": {},
+    "props": {},
+    "styles": {}
+  },
+  "shots": [
+    {
+      "shot_id": 1,
+      "duration": 4,
+      "cast": [
+        "courier"
+      ],
+      "scene_id": "station",
+      "keyframe_t2i_prompt": "Courier arrives by the quiet station facade, medium wide shot",
+      "h3_motion_prompt": "The courier walks toward the doorway.",
+      "production": {
+        "workflow": "shot-ref2",
+        "assets": {
+          "characters": {
+            "courier": {
+              "view": "front"
+            }
+          },
+          "scene": {
+            "view": "wide"
+          }
+        },
+        "camera": {
+          "shot_size": "wide",
+          "view": "front"
+        },
+        "dialogue": {
+          "mode": "none"
+        }
+      }
+    },
+    {
+      "shot_id": 2,
+      "duration": 4,
+      "cast": [
+        "courier"
+      ],
+      "scene_id": "station",
+      "keyframe_t2i_prompt": "Courier holds a closed red notebook near the station",
+      "h3_motion_prompt": "The courier takes out a notebook.",
+      "production": {
+        "workflow": "shot-ref2",
+        "assets": {
+          "characters": {
+            "courier": {
+              "view": "front"
+            }
+          },
+          "scene": {
+            "view": "wide"
+          }
+        },
+        "asset_tasks": {
+          "props": [
+            {
+              "asset_id": "notebook",
+              "variant": {
+                "state": "closed"
+              }
+            }
+          ]
+        },
+        "camera": {
+          "shot_size": "medium",
+          "view": "three_quarter"
+        },
+        "dialogue": {
+          "mode": "none"
+        }
+      }
+    },
+    {
+      "shot_id": 3,
+      "duration": 4,
+      "scene_id": "station",
+      "keyframe_t2i_prompt": "The quiet station facade in warm evening light",
+      "h3_motion_prompt": "A gentle camera movement reveals the sign.",
+      "production": {
+        "workflow": "asset-ref",
+        "assets": {
+          "scene": {
+            "view": "wide"
+          }
+        },
+        "camera": {
+          "shot_size": "establishing",
+          "view": "front"
+        },
+        "dialogue": {
+          "mode": "none"
+        }
+      }
+    }
+  ]
+}

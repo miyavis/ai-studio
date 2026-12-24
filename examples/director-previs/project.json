@@ -1,0 +1,470 @@
+{
+  "title": "Camera director and geometric previs demonstration",
+  "production": {
+    "enabled": true,
+    "kind": "comic",
+    "fps": 24,
+    "width": 720,
+    "height": 1280,
+    "routes": {
+      "default": "qwen-still"
+    },
+    "workflows": {
+      "qwen-fun-pose": {
+        "version": "0.7.1",
+        "path": "workflows/production_control_qwen_fun_api.json",
+        "sha256": "8fdb2e01a2a940eb73f1e132608f61522f52c3a1fce6d57bb32b189c971976ce",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "pose": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          },
+          "negative_prompt": {
+            "node": "4",
+            "input": "negative_prompt"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-fun-depth": {
+        "version": "0.7.1",
+        "path": "workflows/production_control_qwen_fun_api.json",
+        "sha256": "8fdb2e01a2a940eb73f1e132608f61522f52c3a1fce6d57bb32b189c971976ce",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "depth": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-still": {
+        "version": "0.7.1",
+        "path": "workflows/t2i_comic_api.json",
+        "sha256": "b9c0d570cac775816af80ce42df436c0e672c8c0111129b4e972b9e948a0df5b",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-fun-depth-ref1": {
+        "version": "director-development",
+        "path": "workflows/production_qwen_fun_ref_1_api.json",
+        "sha256": "f6423f9d80ff22917531e4fc9371722572bd20fc36fbb6a7c6d50e8d29f740a1",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "depth": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          },
+          "ref_1": {
+            "node": "12",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-fun-depth-ref2": {
+        "version": "director-development",
+        "path": "workflows/production_qwen_fun_ref_2_api.json",
+        "sha256": "b37efcb7dd96cc62c30dab2f349d89cf0329ae097c48175a3d6c64dc867fc823",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "depth": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          },
+          "ref_1": {
+            "node": "12",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "13",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      }
+    }
+  },
+  "shots": [
+    {
+      "shot_id": 1,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Bright illustrated comic scene of a courier in an ochre jacket and a shopkeeper with short silver hair beside a blue shop door, two characters, sunlight, dialogue staging.",
+      "h3_motion_prompt": "The two characters face one another, subtle natural movement, camera stays fixed.",
+      "production": {
+        "shot_type": "dialogue",
+        "camera": {
+          "shot_size": "wide",
+          "angle": "eye_level",
+          "view": "front",
+          "focal_length_mm": 35,
+          "sensor_width_mm": 36,
+          "position": [
+            0,
+            -5.5,
+            1.5
+          ],
+          "target": [
+            0,
+            0.4,
+            1.5
+          ],
+          "roll_deg": 0,
+          "subject_position": "center",
+          "depth_of_field": "deep",
+          "movement": "locked",
+          "axis_group": "shop-dialogue",
+          "dialogue_axis": [
+            [
+              -0.85,
+              0,
+              0
+            ],
+            [
+              0.85,
+              0,
+              0
+            ]
+          ]
+        },
+        "previs": {
+          "canvas": {
+            "width": 720,
+            "height": 1280
+          },
+          "near": 0.1,
+          "far": 20.0,
+          "actors": [
+            {
+              "id": "courier",
+              "position": [
+                -0.85,
+                0,
+                0
+              ],
+              "height": 1.7,
+              "facing_deg": 180,
+              "pose": "standing"
+            },
+            {
+              "id": "shopkeeper",
+              "position": [
+                0.85,
+                0,
+                0
+              ],
+              "height": 1.65,
+              "facing_deg": 180,
+              "pose": "standing"
+            }
+          ],
+          "objects": [
+            {
+              "id": "facade",
+              "center": [
+                0,
+                1.5,
+                1.4
+              ],
+              "size": [
+                4.8,
+                0.25,
+                2.8
+              ]
+            },
+            {
+              "id": "door",
+              "center": [
+                0,
+                1.25,
+                1.1
+              ],
+              "size": [
+                1.15,
+                0.12,
+                2.2
+              ]
+            },
+            {
+              "id": "counter",
+              "center": [
+                2.0,
+                0.65,
+                0.5
+              ],
+              "size": [
+                0.7,
+                0.8,
+                1.0
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "shot_id": 2,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Bright illustrated comic scene of a courier in an ochre jacket and a shopkeeper with short silver hair beside a blue shop door, two characters, sunlight, dialogue staging.",
+      "h3_motion_prompt": "The two characters face one another, subtle natural movement, camera stays fixed.",
+      "production": {
+        "shot_type": "dialogue",
+        "camera": {
+          "shot_size": "medium",
+          "angle": "low",
+          "view": "three_quarter",
+          "focal_length_mm": 45,
+          "sensor_width_mm": 36,
+          "position": [
+            2.6,
+            -4.2,
+            0.95
+          ],
+          "target": [
+            0,
+            0.2,
+            1.45
+          ],
+          "roll_deg": 0,
+          "subject_position": "center",
+          "depth_of_field": "medium",
+          "movement": "locked",
+          "focus": "courier",
+          "axis_group": "shop-dialogue",
+          "dialogue_axis": [
+            [
+              -0.85,
+              0,
+              0
+            ],
+            [
+              0.85,
+              0,
+              0
+            ]
+          ]
+        },
+        "previs": {
+          "canvas": {
+            "width": 720,
+            "height": 1280
+          },
+          "near": 0.1,
+          "far": 20.0,
+          "actors": [
+            {
+              "id": "courier",
+              "position": [
+                -0.85,
+                0,
+                0
+              ],
+              "height": 1.7,
+              "facing_deg": 180,
+              "pose": "standing"
+            },
+            {
+              "id": "shopkeeper",
+              "position": [
+                0.85,
+                0,
+                0
+              ],
+              "height": 1.65,
+              "facing_deg": 180,
+              "pose": "standing"
+            }
+          ],
+          "objects": [
+            {
+              "id": "facade",
+              "center": [
+                0,
+                1.5,
+                1.4
+              ],
+              "size": [
+                4.8,
+                0.25,
+                2.8
+              ]
+            },
+            {
+              "id": "door",
+              "center": [
+                0,
+                1.25,
+                1.1
+              ],
+              "size": [
+                1.15,
+                0.12,
+                2.2
+              ]
+            },
+            {
+              "id": "counter",
+              "center": [
+                2.0,
+                0.65,
+                0.5
+              ],
+              "size": [
+                0.7,
+                0.8,
+                1.0
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

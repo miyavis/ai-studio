@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from core.comfy import client as comfy
+from core.director.dialogue import require_legacy_dialogue_safe
 from . import common
 from . import video_graph
 from .video_plan import plan_shot
@@ -34,6 +35,9 @@ def render_h3_videos(
     mv_soundtrack_signature: str = "",
     mv_frame_proofs: dict[int,MVFrameProof] | None = None,
 ):
+  require_legacy_dialogue_safe(shots)
+  from core.asset_tasks.gate import require_legacy_asset_tasks_safe
+  require_legacy_asset_tasks_safe(project)
   video_mode = str(video_mode).lower()
   if video_mode not in ("i2va", "fl2va", "pika_ref2va"):
     raise ValueError(f"不支持的 H3 视频模式：{video_mode}")

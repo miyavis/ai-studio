@@ -124,11 +124,16 @@ def _context(project_dir):
     ids = [_shot_id(s.get('shot_id')) for s in shots]
     if len(ids) != len(set(ids)):
         raise Blocked('镜号重复')
+    flow_review = None
+    if 'flow' in project['production']:
+        from core.asset_tasks.flows import flow_intent
+        flow_review = flow_intent(project,root)
     records = []
     formal_rows, formal_error = None, None
     for shot in sorted(shots, key=lambda s: s['shot_id']):
         assets = plan_assets(project, shot, root)
-        route = plan_route(project, shot, root, assets)
+        route = (plan_route(project,shot,root,assets,_flow_snapshot=flow_review)
+                 if flow_review is not None else plan_route(project,shot,root,assets))
         reasons = [*assets.get('blocked_reasons', []), *assets.get('warnings', []),
                    *route.get('blocked_reasons', [])]
         if assets.get('status') != 'ready' or route.get('status') != 'ready':
@@ -151,12 +156,48 @@ def _context(project_dir):
                     _align_formal(formal, assets.get('source'), route['timing'])
                 except Blocked as exc:
                     reasons.append(str(exc))
+        dialogue = None
+        settings = shot.get('production')
+        if isinstance(settings, dict) and 'dialogue' in settings:
+            from core.director.dialogue import plan_dialogue
+            try:
+                dialogue = plan_dialogue(project, shot, root)
+            except (ValueError, TypeError, OSError, RuntimeError, KeyError) as exc:
+                dialogue = {'status':'blocked','binding_status':'advisory_only','findings':[
+                    {'severity':'blocked','code':'dialogue_invalid','message':str(exc)}]}
+            if not isinstance(dialogue, dict) or dialogue.get('status') == 'blocked':
+                reasons.append('对白导演计划无效或已批准输入未就绪')
         records.append({'shot_id': shot['shot_id'], 'formal_storyboard': formal, 'shot_sha256': _sha(_bytes(shot)), 'shot': shot,
                         'assets': assets, 'route': route,
                         'status': 'blocked' if reasons else 'ready', 'blocked_reasons': reasons})
+        if dialogue is not None:
+            records[-1]['dialogue'] = dialogue
     plan = {'schema_version': 1, 'scope': 'local-visual-only', 'project_sha256': _sha(raw),
             'status': 'ready' if all(r['status'] == 'ready' for r in records) else 'blocked',
             'shots': records}
+    if any('director_camera' in r['route'] for r in records):
+        from core.director.sequence import review_sequence
+        plan['camera_sequence_review'] = review_sequence(
+            (r['shot_id'], r['route'].get('director_camera', {}).get('camera')) for r in records)
+    if any(isinstance(r['shot'].get('production'), dict)
+           and 'continuity' in r['shot']['production'] for r in records):
+        from core.director.continuity import review_continuity
+        continuity = review_continuity(records)
+        if continuity is not None:
+            plan['continuity_review'] = continuity
+    if any('dialogue' in row for row in records):
+        plan['dialogue_review'] = {'basis':'authored-timing-and-approved-source-not-rendered-lips',
+            'shots':[{'shot_id':row['shot_id'], **row['dialogue']} for row in records if 'dialogue' in row]}
+    if 'asset_tasks' in project['production']:
+        from core.asset_tasks.gate import asset_status
+        task_plan = asset_status(project,root)
+        if task_plan['status'] != 'disabled':
+            plan['asset_task_review'] = task_plan
+            if task_plan['status'] == 'blocked':
+                plan['status'] = 'blocked'
+    if flow_review is not None:
+        plan['production_flow'] = flow_review
+        if flow_review.get('formal_ready') is not True: plan['status'] = 'blocked'
     plan['plan_id'] = _sha(_bytes(plan))
     return root, project, plan
 
@@ -198,10 +239,41 @@ def _page(root, plan):
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:">',
             '<h1>视觉生产计划审核</h1><p>计划 ID：<code>' + esc(plan['plan_id']) + '</code></p>',
             '<p>逐镜核对真实源帧、角色、场景、控制图、遮罩、帧范围和配置。批准仅针对本页及这些输入的确切版本。</p>']
+    if 'camera_sequence_review' in plan:
+        checks = plan['camera_sequence_review']
+        page.append('<h2>镜头导演连续性复核</h2><p>仅检查声明的机位与镜头意图，不检测实际画面。</p>')
+        for finding in checks['findings']:
+            ids = '、'.join(map(str, finding['shot_ids']))
+            page.append('<p>镜 ' + esc(ids) + ' [' + esc(finding['code']) + ']：' + esc(finding['message']) + '</p>')
+        if not checks['findings']:
+            page.append('<p>没有触发提示，不代表已验证成片。</p>')
+        for g in checks['geometry']:
+            page.append('<p>镜 ' + esc(g['shot_id']) + '：水平视场 ' + esc(g['horizontal_fov_deg'])
+                        + '°，目标距离 ' + esc(g['target_distance_m']) + ' m，目标平面宽 '
+                        + esc(g['frame_width_at_target_m']) + ' m。</p>')
+    if 'production_flow' in plan:
+        page.append('<h2>双生产流程时间轴审核</h2><p>按所选 MV/动画模式检查已有素材、作者时间轴及正式镜头就绪状态；不生成或改写音频。</p><pre>'
+                    + esc(json.dumps(plan['production_flow'],ensure_ascii=False,sort_keys=True,indent=2)) + '</pre>')
+    if 'asset_task_review' in plan:
+        page.append('<h2>素材任务依赖审核</h2><p>基于实际注册且已批准的素材和文件摘要；道具/风格任务未绑定到图像时仅属作者依赖。</p><pre>'
+                    + esc(json.dumps(plan['asset_task_review'],ensure_ascii=False,sort_keys=True,indent=2)) + '</pre>')
+    if 'dialogue_review' in plan:
+        page.append('<h2>对白与口型导演（作者时间轴）</h2><p>审核批准输入和说话人意图。此视觉路线不绑定、复制或生成音频，也不能保证真实口型对齐。</p><pre>'
+                    + esc(json.dumps(plan['dialogue_review'],ensure_ascii=False,sort_keys=True,indent=2)) + '</pre>')
+    if 'continuity_review' in plan:
+        page.append('<h2>跨镜连续性审核</h2><p>锁定已审参考输入和作者记录的镜头状态，不代表自动识别成片角色或服装。</p><pre>'
+                    + esc(json.dumps(plan['continuity_review'], ensure_ascii=False, sort_keys=True, indent=2)) + '</pre>')
     cache = {}
     for record in plan['shots']:
         assets = record['assets']
         page.append('<h2>镜头 ' + esc(record['shot_id']) + '</h2>')
+        director = record['route'].get('director_camera')
+        if director:
+            movement = director['camera'].get('movement')
+            if movement:
+                page.append('<p>运镜意图（仅复核，不改变视频）：' + esc(movement) + '</p>')
+            if director['approved_prompt'] is not None:
+                page.append('<h3>已绑定的静帧正向提示词</h3><pre>' + esc(director['approved_prompt']) + '</pre>')
         for asset in [assets.get('source'), *assets.get('refs', []), *assets.get('controls', {}).values(), assets.get('mask')]:
             if asset:
                 key = (asset['path'], asset['sha256'])
@@ -452,6 +524,22 @@ def inspect_project(project_dir, sid=None, *, report=False, aid=None, finished_s
         states = {r['status'] for r in results}
         out['status'] = next((state for state in ('blocked', 'failed', 'needs_review') if state in states), 'pass')
     if report:
+        if 'camera_sequence_review' in plan:
+            review = plan['camera_sequence_review']
+            out['camera_sequence_review'] = dict(review,
+                findings=[f for f in review['findings'] if sid is None or sid in f['shot_ids']],
+                geometry=[g for g in review['geometry'] if sid is None or sid == g['shot_id']])
+        if 'continuity_review' in plan:
+            review = plan['continuity_review']
+            out['continuity_review'] = dict(review,
+                findings=[f for f in review['findings'] if sid is None or f['shot_id'] == sid],
+                shots=[r for r in review['shots'] if sid is None or r['shot_id'] == sid])
+        if 'dialogue_review' in plan:
+            review = plan['dialogue_review']
+            out['dialogue_review'] = dict(review, shots=[r for r in review['shots'] if sid is None or r['shot_id']==sid])
+        if 'asset_task_review' in plan:
+            out['asset_task_review'] = plan['asset_task_review']
+        if 'production_flow' in plan: out['production_flow'] = plan['production_flow']
         out['summary'] = summarize_qc(results, finished_seconds=finished_seconds)
         out['summary']['finished_seconds_basis'] = 'user-supplied actual final runtime' if finished_seconds else None
         exported = _finished(root, plan['plan_id'])
@@ -470,6 +558,25 @@ def inspect_project(project_dir, sid=None, *, report=False, aid=None, finished_s
         out['observed_attempts'] = {'total': len(all_attempts), 'wall_seconds': _known_total(all_attempts,'wall_seconds'),
                                     'gpu_seconds': _known_total(all_attempts,'gpu_seconds')}
     return out
+
+
+def plan_repair(project_dir, sid, aid, defect, *, target_workflow=None, repair_assets=None, max_attempts=3):
+    """Advisory only: authenticate the exact candidate in the current approved plan."""
+    from .repair import plan_shot_repair
+
+    _id(aid, 32, 'attempt_id')
+    root, project, plan = _context(project_dir)
+    row = _select(plan, sid)
+    _match(plan, plan['plan_id'])
+    _review(root, plan, 'check')
+    attempts = _receipts(root, plan['plan_id'], sid)
+    candidate = next((a for a in attempts if a['attempt_id'] == aid and a['status'] == 'rendered'), None)
+    if candidate is None or candidate['route_id'] != row['route']['route_id']:
+        raise Blocked('指定候选未成功渲染或不属于当前审批路线')
+    _artifact(root, candidate['artifact'])
+    return plan_shot_repair(project, row['shot'], root, row['route'], candidate, defect,
+                            target_workflow=target_workflow, attempts=len(attempts),
+                            repair_assets=repair_assets, max_attempts=max_attempts, plan_id=plan['plan_id'])
 
 
 def finish_candidate(project_dir, sid, aid, destination, *, accept_review=False, **options):

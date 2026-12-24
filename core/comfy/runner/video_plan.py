@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from core.comfy import client as comfy
 from core.cache import voice as voice_cache
 from core.comfy.h3_grid import h3_frames_for_duration
+from core.director.dialogue import require_legacy_dialogue_safe
 from core.prompts.h3 import DEFAULT_MUSIC, DEFAULT_SOUNDSCAPE, build_fl2va_prompt, build_i2va_prompt, build_pika_ref2va_prompt, first_frame_clause, has_song_vocals, resolve_shot_cast, resolve_voice_mode
 from core.cache.render import file_signature, fingerprint, stable_seed
 from .image_plan import _is_anchor_shot
@@ -37,6 +38,9 @@ def plan_shot(shot, *, project, dur, video_mode, keyframes_dir, out_dir, quality
               reference_audio_path, reference_audio_relation, shot_audio_offset, mv_soundtrack_signature="",
               mv_frame_proof=None):
   """Build the shot before any upload or queue submission."""
+  require_legacy_dialogue_safe([shot])
+  from core.asset_tasks.gate import require_legacy_asset_tasks_safe
+  require_legacy_asset_tasks_safe(project)
   sid = shot["shot_id"]
   climax = shot.get("is_climax", False)
   refine_scope = str(comfy.REFINE_CFG.get("apply_to", "climax")).lower()

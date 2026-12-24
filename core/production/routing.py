@@ -22,8 +22,11 @@ from urllib.parse import urlsplit
 from PIL import Image
 
 from core.comfy import client as comfy_client
+from core.director.camera import normalize_camera, still_direction
+from core.director.continuity import still_continuity
 from . import qwen_visual
-from .control_compat import (CONTROL_NODES, validate_control_graph,
+from .krea_visual import is_krea_graph, validate_krea_graph
+from .control_compat import (CONTROL_NODES, is_z_image_graph, is_z_image_repair, validate_control_graph,
                              validate_control_canvas, validate_control_capabilities)
 
 
@@ -388,6 +391,7 @@ def _graph_checks(graph, out, binds, assets):
             value = graph[nid]["inputs"].get(port)
         return False
 
+    validate_krea_graph(graph, out, binds, assets)
     fun_controls = validate_control_graph(graph, out, binds, assets)
     for key in set(assets).intersection({"pose","depth","canny","mask"}):
         if key in fun_controls:
@@ -548,7 +552,60 @@ def _scalar(label, project, shot, settings, timing, default=None):
     return value
 
 
-def _prepare(project, shot, project_dir, asset_plan, capabilities):
+def _check_previs_controls(root, project, shot, assets):
+    """Revalidate reserved previs controls at the route boundary, even with a cached asset plan."""
+    from core.director.previs.binding import verify_previs_binding, _reserved
+
+    def raw_path(spec):
+        return spec.get("path") if isinstance(spec, dict) else spec
+
+    def in_namespace(raw):
+        if not isinstance(raw, str):
+            return False
+        if _reserved(PureWindowsPath(raw).parts):
+            return True
+        try:
+            return _reserved(_contained(root, raw).relative_to(root).parts)
+        except (ValueError, OSError, RuntimeError):
+            return False  # Existing ordinary-path validation remains in charge.
+
+    settings = shot.get("production", {}).get("assets", {})
+    controls = settings.get("controls", {}) if isinstance(settings, dict) else {}
+    for label in ("pose", "depth", "canny"):
+        record = assets.get(label, {})
+        spec = controls.get(label) if isinstance(controls, dict) else None
+        raw = raw_path(spec)
+        if not (any(k in record for k in ("previs_intent_sha256", "previs_manifest_sha256"))
+                or in_namespace(record.get("path")) or in_namespace(raw)):
+            continue
+        _need(isinstance(spec, dict) and isinstance(raw, str),
+              f"{label}: previs control requires its current explicitly approved spec")
+        verified = verify_previs_binding(root, raw, _contained(root, raw), spec, label, project, shot)
+        _need(verified is not None and all(record.get(k) == verified[k2] for k, k2 in (
+            ("path", "path"), ("sha256", "sha256"), ("width", "width"), ("height", "height"),
+            ("previs_intent_sha256", "intent_sha256"), ("previs_manifest_sha256", "manifest_sha256"))),
+            f"{label}: cached previs control differs from current intent or manifest; re-plan and approve again")
+
+
+def _independent_camera_negative(graph, link, positive_encoder):
+    """Only accept negative-conditioning ports whose text is known to be independent.
+
+    Unknown/combined conditioning can transitively carry the edited positive
+    encoder. Fail closed on it for opted-in still direction; ordinary routes
+    retain their existing graph rules.
+    """
+    if not isinstance(link, list):
+        return False
+    nid, slot = link  # _graph_checks has already validated graph links.
+    node = graph[nid]
+    fields = node["inputs"]
+    if node["class_type"] == "TextEncodeQwenImage21":
+        return slot == 1 and isinstance(fields.get("negative_prompt"), str)
+    return (nid != positive_encoder and slot == 0 and node["class_type"] == "CLIPTextEncode"
+            and isinstance(fields.get("text"), str))
+
+
+def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snapshot=None):
     sid = shot.get("shot_id") if isinstance(shot, dict) else None
     plan = {"schema_version": 1, "shot_id": sid, "status": "blocked", "workflow_id": None,
             "workflow_type": None, "media_type": None, "category": None, "reason": None, "route_id": None,
@@ -560,8 +617,40 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities):
         _need(prod.get("enabled") is True, "production route is not explicitly enabled")
         _need(type(sid) is int and sid > 0, "shot_id must be a positive integer")
         st = _obj(shot.get("production", {}), "shot.production")
+        camera = normalize_camera(st["camera"]) if "camera" in st else None
         category, reason = _classify(project, shot, prod, st)
         plan.update(category=category, reason=reason, timing=_timing(project, shot, prod, st))
+        continuity = None
+        current = next(s for s in project.get("shots", [shot]) if s["shot_id"] == sid)
+        current_settings = current.get("production")
+        locked = isinstance(current_settings, dict) and "continuity" in current_settings
+        if locked or "continuity" in st or "continuity" in _obj(asset_plan, "asset plan"):
+            _need(current == shot, "continuity requires the current shot from project.shots; re-plan and approve")
+            from .assets import plan_assets
+            fresh = plan_assets(project, shot, root)
+            _need(fresh.get("continuity") is not None and fresh["status"] == "ready",
+                  "continuity input cannot be revalidated: " + "; ".join(fresh["blocked_reasons"]))
+            _need(fresh == asset_plan, "continuity asset plan differs from current inputs; re-plan and approve")
+            continuity = fresh["continuity"]
+        task_gate = None
+        if "asset_tasks" in prod:
+            from core.asset_tasks.gate import shot_gate
+            task_gate = shot_gate(project, shot, root, asset_plan)
+            if task_gate is not None:
+                plan["asset_task_gate"] = task_gate
+                _need(task_gate["status"] == "ready", "asset task dependencies blocked: " + "; ".join(task_gate["blocked_reasons"]))
+                from .assets import plan_assets
+                _need(plan_assets(project, shot, root) == asset_plan,
+                      "asset task route requires current actual asset bindings; re-plan and approve")
+        flow_evidence = None
+        if "flow" in prod:
+            from core.asset_tasks.flows import flow_intent
+            intent = _flow_snapshot if _flow_snapshot is not None else flow_intent(project,root)
+            if intent is not None:
+                flow_evidence = {"mode": intent.get("mode"), "formal_ready":intent.get("formal_ready"),
+                                 "intent_sha256":_canonical(intent)}
+                plan["production_flow"] = flow_evidence
+                _need(intent.get("formal_ready") is True, "editorial flow blocked: " + "; ".join(intent.get("blocked_reasons",[])))
         routes = _obj(prod.get("routes", {}), "routes")
         wid = _text(st["workflow"] if "workflow" in st else routes.get(category, routes.get("default")),
                     "registered workflow for " + category)
@@ -575,10 +664,14 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities):
         _need(_HASH.fullmatch(pin) and _digest(data) == pin, "workflow SHA-256 mismatch; review and re-pin graph")
         graph = _obj(json.loads(data.decode("utf-8-sig")), "API graph")
         assets = _binding_assets(asset_plan, sid)
+        _check_previs_controls(root, project, shot, assets)
         binds, out = _obj(wf.get("bindings"), "workflow bindings"), _obj(wf.get("output"), "workflow output")
         _qwen_groups(graph)
         classes = _graph_checks(graph, out, binds, assets)
-        qwen_repair = qwen_visual.is_qwen_repair(graph, assets)
+        if is_z_image_graph(graph) or is_krea_graph(graph):
+            _need(not str(st.get("negative_prompt", project.get("negative_prompt")) or "").strip(),
+                  "Turbo CFG 1 ignores negative prompts; remove them and express requirements positively")
+        qwen_repair = qwen_visual.is_qwen_repair(graph, assets) or is_z_image_repair(graph, assets)
         for label, record in assets.items():
             asset_data = _asset_bytes(root, record)
             if qwen_repair and label in ("source","mask"):
@@ -587,14 +680,48 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities):
             if label not in assets:
                 fields = graph[loc["node"]]["inputs"]
                 fields[loc["input"]] = _scalar(label, project, shot, st, plan["timing"], fields[loc["input"]])
-        qwen_visual.configure(graph, binds, assets, out)
+        camera_suffix = ""
+        if camera is not None:
+            camera_suffix = still_direction(st["camera"]) if out["media_type"] == "image" else ""
+            plan["director_camera"] = {"camera": camera, "mode": "review_only", "approved_prompt": None}
+        continuity_suffix = still_continuity(continuity) if continuity is not None else ""
+        if camera_suffix or continuity_suffix:
+            loc = _obj(binds.get("prompt"), "director still prompt binding")
+            nid, field = loc["node"], loc["input"]
+            cls = graph[nid]["class_type"]
+            _need((cls, field) in {("TextEncodeQwenImage21", "prompt"), ("CLIPTextEncode", "text")},
+                  "director still prompt must bind a supported positive text encoder")
+            samplers = [n["inputs"] for n in graph.values() if n["class_type"] in {"KSampler", "KSamplerAdvanced"}]
+            _need(samplers and all(s.get("positive") == [nid, 0] for s in samplers),
+                  "director still prompt must drive positive sampling")
+            _need(all(_independent_camera_negative(graph, s.get("negative"), nid) for s in samplers),
+                  "director still prompt requires independent negative conditioning (direct Qwen output 1 "
+                  "or separate CLIPTextEncode output 0)")
+            graph[nid]["inputs"][field] += "\n" + "\n".join(filter(None, (camera_suffix, continuity_suffix)))
+        prove_refs = task_gate is not None and bool(task_gate.get("reference_task_ids"))
+        qwen_visual.configure(graph, binds, assets, out, continuity=continuity is not None,
+                              require_all_refs=prove_refs)
+        if prove_refs:
+            prompt = binds["prompt"]
+            plan["asset_task_gate"]["approved_reference_prompt"] = graph[prompt["node"]]["inputs"][prompt["input"]]
+        if camera_suffix:
+            plan["director_camera"].update(mode="still_prompt", approved_prompt=graph[nid]["inputs"][field])
+        if continuity is not None:
+            prompt = binds["prompt"]
+            plan["continuity"] = {"reference_status": "bound",
+                                  "approved_prompt": graph[prompt["node"]]["inputs"][prompt["input"]]}
         # Recheck the actual populated strength and sampling interval, not only template defaults.
+        validate_krea_graph(graph, out, binds, assets)
         validate_control_graph(graph, out, binds, assets)
         validate_control_canvas(graph, assets, out)
         plan.update(media_type=out["media_type"], workflow_type=out["media_type"],
                     workflow_version=version, workflow_sha256=pin, required_nodes=classes, estimate=_estimate(wf))
         plan["route_id"] = _canonical({"schema_version": 1, "shot_id": sid, "category": category, "workflow_id": wid,
-                                       "workflow": wf, "graph": graph, "assets": assets, "timing": plan["timing"]})
+                                       "workflow": wf, "graph": graph, "assets": assets, "timing": plan["timing"],
+                                       **({"director_camera": camera} if camera is not None else {}),
+                                       **({"continuity": continuity} if continuity is not None else {}),
+                                       **({"asset_task_gate": task_gate} if task_gate is not None else {}),
+                                       **({"production_flow": flow_evidence} if flow_evidence is not None else {})})
         if capabilities is not None:
             plan["capability_status"] = "incompatible"
             _live_checks(capabilities, graph)
@@ -606,9 +733,9 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities):
         return plan, None
 
 
-def plan_route(project, shot, project_dir, asset_plan, capabilities=None):
+def plan_route(project, shot, project_dir, asset_plan, capabilities=None, *, _flow_snapshot=None):
     """Deterministic plan. Without a supplied /object_info snapshot capabilities remain unchecked."""
-    return _prepare(project, shot, project_dir, asset_plan, capabilities)[0]
+    return _prepare(project, shot, project_dir, asset_plan, capabilities, _flow_snapshot=_flow_snapshot)[0]
 
 
 def _output_entry(entry, kind):
@@ -669,17 +796,28 @@ def _silent_video(path, suffix):
           "video format and extension differ")
 
 
-def _candidate_base(root, sid):
+def _candidate_base(root, sid, asset_namespace=None):
     # Writes may not follow an output symlink, even one pointing at another
     # directory *inside* a project (it could be the user's approved library).
     base = root
-    for part in ("output", "production", "candidates", str(sid)):
+    parts = ("output", "production", "candidates", str(sid))
+    if asset_namespace is not None:
+        import stat
+        _need(isinstance(asset_namespace,tuple) and len(asset_namespace)==2
+              and all(isinstance(x,str) and _HASH.fullmatch(x) for x in asset_namespace),
+              "invalid asset task candidate namespace")
+        parts = ("output", "asset_tasks", *asset_namespace, "renders")
+    for part in parts:
         base = base / part
         _need(not base.is_symlink() and (not base.exists() or base.is_dir()), "unsafe candidate output directory")
+        if asset_namespace is not None and base.exists():
+            info = base.lstat()
+            _need(not getattr(info,"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0),
+                  "unsafe asset task output directory junction")
     return base
 
 
-def execute_route(project, shot, project_dir, asset_plan, *, client=None, expected_route_id=None):
+def execute_route(project, shot, project_dir, asset_plan, *, client=None, expected_route_id=None, asset_namespace=None):
     """Render one candidate using the approved route; never retry a POST or overwrite an existing take."""
     result = {"schema_version": 1, "status": "blocked", "shot_id": shot.get("shot_id") if isinstance(shot, dict) else None,
               "workflow_id": None, "route_id": None, "job_id": None, "prompt_id": None,
@@ -692,7 +830,22 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
         _need(expected_route_id is None or offline["route_id"] == expected_route_id,
               "route differs from approved plan; re-plan before rendering")
         root, graph, binds, assets, out = compiled
-        base = _candidate_base(root, result["shot_id"])
+
+        def revalidate_reviewed_inputs():
+            # The direct API may wait on client IO; a prior plan or frozen
+            # upload snapshot is not evidence that a lock is still approved.
+            if "asset_task_gate" in offline or "production_flow" in offline:
+                from core.asset_tasks.gate import load_project
+                _, on_disk, _ = load_project(root)
+                _need(on_disk == project, "asset/flow project changed on disk; re-plan and approve")
+            if "continuity" in offline or "asset_task_gate" in offline or "production_flow" in offline:
+                current, checked = _prepare(project, shot, project_dir, asset_plan, None)
+                _need(checked is not None, "reviewed input revalidation failed: " + "; ".join(current["blocked_reasons"]))
+                _need(current["route_id"] == offline["route_id"],
+                      "reviewed input route changed during dispatch; re-plan and approve")
+
+        base = _candidate_base(root, result["shot_id"], asset_namespace)
+        _need(asset_namespace is None or out["media_type"]=="image", "asset tasks only allow still-image workflows")
         api = client if client is not None else LocalVisualClient()
         # Check once on each dispatch; a plan made on another host/earlier run
         # is never proof of available models, accepted inputs or node classes.
@@ -710,6 +863,7 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
                 path = Path(tmp) / f"{render_id}_{label}{suffix}"
                 path.write_bytes(_asset_bytes(root, record))
                 staged[label] = path
+            revalidate_reviewed_inputs()
             for label, path in staged.items():
                 name = api.upload_image(path)
                 _need(isinstance(name, str) and _relative(name).name == name and "[" not in name and "]" not in name,
@@ -720,6 +874,7 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
             if "filename_prefix" in output_inputs:
                 output_inputs["filename_prefix"] = "production_" + render_id
             _qwen_wire(graph)
+            revalidate_reviewed_inputs()
             result.update(status="failed", attempts=1)  # once submission starts a job may exist, even on timeout
             job = _text(api.submit(graph), "ComfyUI prompt_id")
             result.update(job_id=job, prompt_id=job)
@@ -739,13 +894,14 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
             if kind == "image":
                 _need(len(data) <= _MAX_IMAGE, "candidate exceeds still image size limit")
                 _check_image(data, suffix)
-                if qwen_visual.is_qwen_repair(graph, assets):
+                if qwen_visual.is_qwen_repair(graph, assets) or is_z_image_repair(graph, assets):
                     qwen_visual.verify_repair_pixels(data, staged["source"], staged["mask"])
             else:
                 staged_video = Path(tmp) / ("candidate" + suffix)
                 staged_video.write_bytes(data)
                 _silent_video(staged_video, suffix)
-            base = _candidate_base(root, result["shot_id"])
+            base = _candidate_base(root, result["shot_id"], asset_namespace)
+            revalidate_reviewed_inputs()
             folder = base / render_id
             folder.mkdir(parents=True, exist_ok=False)
             target = folder / ("candidate" + suffix)

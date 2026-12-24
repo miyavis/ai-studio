@@ -303,6 +303,10 @@ def validate_project(project: Any, source: str = "project.json",
   if not isinstance(shots, list) or not shots:
     raise ValueError(f"{source}: shots 必须是非空数组")
 
+  if video_mode is not None and isinstance(project.get("production"),dict) and ({"asset_tasks", "flow"} & project["production"].keys()):
+    from core.asset_tasks.gate import require_legacy_asset_tasks_safe
+    require_legacy_asset_tasks_safe(project)
+
   seen = set()
   durations = []
   narrated = 0
@@ -316,6 +320,30 @@ def validate_project(project: Any, source: str = "project.json",
     if sid in seen:
       raise ValueError(f"{label}.shot_id={sid} 重复")
     seen.add(sid)
+
+    settings = shot.get("production")
+    if isinstance(settings, dict) and "camera" in settings:
+      from core.director.camera import normalize_camera
+      try:
+        normalize_camera(settings["camera"])
+      except ValueError as exc:
+        raise ValueError(f"{label}.production: {exc}") from exc
+
+    if isinstance(settings, dict) and "continuity" in settings:
+      from core.director.continuity import resolve_continuity
+      try:
+        resolve_continuity(project, shot)
+      except (ValueError, TypeError) as exc:
+        raise ValueError(f"{label}.production.continuity: {exc}") from exc
+
+    if isinstance(settings, dict) and "dialogue" in settings:
+      from core.director.dialogue import normalize_dialogue, require_legacy_dialogue_safe
+      try:
+        normalize_dialogue(project, shot)
+        if video_mode is not None:
+          require_legacy_dialogue_safe([shot])
+      except (ValueError, TypeError) as exc:
+        raise ValueError(f"{label}.production.dialogue: {exc}") from exc
 
     if "duration" in shot:
       durations.append(_positive_number(shot["duration"], f"{label}.duration"))

@@ -2,7 +2,19 @@
 
 本地 ComfyUI（秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
 
-> **0.7.1**：本机兼容修复、按职责重组源码目录、可选 2–4 张有序参考图、局部受限修复与原生 Fun 遮罩、Qwen 图像控制、MV 显式首尾帧路径。默认入口不变。使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
+> **0.8.0**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。原有入口和既有项目审批保持不变；使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
+
+## 生图模型策略（0.8.0）
+
+新建正式视觉项目默认采用 **Z-Image-Turbo + Fun 2602**，优先使用已安装的 Lite 8 步权重（12GB 显存）；文生图、已批准 pose/depth/canny 控制和原生遮罩修复都使用 Z-Image。新项目从 [主力模板](examples/production-zimage/project.json) 起步，素材任务示例的独立任务亦采用该文生图。多参考图/身份锁定尚无等效 Z-Image 路由，Qwen Image 2.1 + Fun 明确作为研究备用，需独立注册和批准；不得因为主力失败自动回退或牺牲已批准的参考图。**Krea 2 Turbo FP8 美术路线已接入**：新工程的示例镜头 5 明确选 `krea-art`；MV/动画独立素材任务可以选择 `asset-art`，用于概念、封面、氛围和风格探索。Krea 不替换主力，不自动回退，不支持未验证的多参考图或结构控制；商业使用须满足社区许可条件。旧项目及已固定 SHA 的旧入口保持不变。Z-Image 和 Fun 2602 官方标注 Apache-2.0；Qwen 2.1 研究许可不自动允许商用，实际使用的全部权重、素材和模型另核验。**实机（RTX 5070 12GB，432×768）**：三模型文生图均成功，Z-Image 12.0s、Krea 8.0s、Qwen 38.6s；Fun 控制和遮罩修复均能输出，但高强度深度/姿态出现人脸缺陷，需逐镜视觉验收。精准遮罩修复黑区像素完全不变。参见 [模型接入说明及实测记录](docs/PRODUCTION_GUIDE.md)。
+
+## 镜头导演、构图预演与跨镜质检（0.8.0）
+
+显式 production.camera 可以规划景别、机位、视角、焦距、主体位置和轴线；运行 python -m cli.director <项目目录> previs <镜号> 从三维代理场景导出布局、姿态、深度控制图和审核清单。见 [导演预演示例](examples/director-previs/project.json) 和 [导演指南](docs/PRODUCTION_GUIDE.md)。改机位或场景后的旧图不得继续作为已批准控制图。第 3/4 项新增跨镜参考锁、1/2 张参考与结构控制同图、人工分镜质检清单，以及 `python -m cli.production <项目目录> repair-plan <镜号> <attempt_id> <缺陷>` 只读修复规划。需要实际素材、审核与新计划批准，不能自动保证角色一致性，也不会自动重抽。0.8.0 第 5–8 项增加 `python -m cli.director <项目> dialogue <镜号>` 的对白导演预检，以及 `cli.production` 的 `lip-qc`、`video-qc`、`mouth-repair-plan` / `mouth-repair-apply`。仅分析已批准的现有素材；没有可信嘴部证据时须人工查看；定向合成仅处理已存在的静音修复图像序列，不自动生成口型、音轨或覆盖原候选。H3 原生音画路线仍需实际验收，不能用参考音频宣称原声逐采样复现。本节能力已随 0.8.0 提供，需明确启用，不替代已有项目的默认入口。
+
+## 素材任务与 MV / 动画双流程（0.8.0）
+
+`python -m cli.asset_tasks <项目> plan/status/flow` 规划共享资产库、独立任务依赖、批准引用和两种生产流程。明确 `render-plan` ID 后逐任务生成静帧，独立候选审核与批准，`promote --apply` 显式登记并保留原项目备份。未批准或失效的必要素材阻断正式镜头，MV 还须验证已授权现有音轨，动画核对场次及对白意图。看板只建议下一步，绝不自动批准、渲染、合成或上传发布。详见 [素材任务指南](docs/ASSET_TASKS_PLAN.md)、[MV 示例](examples/asset-flow-mv/project.json)、[动画示例](examples/asset-flow-animation/project.json)。
 
 ## 功能一览
 
@@ -101,7 +113,8 @@ AI_Studio/
 | `poll_history_limit` | 批量轮询时 `/history` 的历史条数上限；0 表示不限制 |
 | `task_timeout_sec` / `render_cache.force_shots` | 批量任务等待上限（默认 14400s）；`force_shots` 里的镜号跳过指纹缓存强制重渲（如 `[26, 28]`），其余镜头仍严格按指纹判断，避免全局旁路导致改了提示词却不重渲 |
 | `refine.enabled` / `apply_to` / `steps` / `denoise` | 含 `MiniMaxH3DirectorRefine` 节点的工作流的二采精修开关、范围（`all` 全部 / `climax` 仅高潮）、步数与重绘强度；默认 Pika Ref2VA 六步路径不使用 pi-H3 latent_upscale 精修 |
-| `h3_backend` | 同时控制 MV 与漫剧，默认 `pika_h3_ref2va`：关键帧作为角色/场景参考；漫剧画内对白使用 TTS 作 Ref2VA 口型参考，MV 逐镜裁切歌曲音频作参考。设为 `pi_h3_fl2va` 可回退；漫剧使用 pi-H3 FL2VA 首尾帧，MV 使用 pi-H3 I2V。pi-H3 漫剧对白由 H3 原生生成，声线不保证与 TTS 一致 |
+| `h3_backend` | 同时控制 MV 与漫剧，默认 `pika_h3_ref2va`：关键帧作为角色/场景参考；漫剧画内对白使用 TTS 作 Ref2VA 口型参考，MV 逐镜裁切歌曲音频作参考。设为 `pi_h3_fl2va` 可回退；漫剧使用 pi-H3 FL2VA 首尾帧，MV 默认使用 pi-H3 I2V。pi-H3 漫剧对白由 H3 原生生成，声线不保证与 TTS 一致 |
+| 工程级 `mv_frame_mode` | 可选 `fl2va`，启用 MV 独立批准首尾图与静音视觉路径；每镜须明确 `keyframe_end_t2i_prompt`，合成时只使用已有授权 `music.source_file` 或 `compose:false`。未设置时不改变默认后端；H3 实际生成尚未验收 |
 | 模型侧：DopeRef LoRA | `models/loras/minimax_h3_DopeRef_lora_diff.safetensors`（3.95 GB）只用于可选的 pi-H3 1.5 FL2VA 工作流，帮助参考锁定；Pika 使用独立的 Ref2VA INT8 + `pika_h3_flex_ref2va_v1_bf16.safetensors` 配置，不加载 DopeRef |
 | `studio_dir` | 预留字段，当前脚本未使用；路径由脚本所在目录推导 |
 
@@ -128,7 +141,7 @@ python -m unittest discover -s tests/integration
 
 - `docs/SKILL.md`：创作阶段契约、`project.json` 字段规范与素材保留规则
 - `docs/AI_漫剧与MV_秋叶整合包终极操作手册.md`：面向创作者的图文操作手册
-- [视觉导演工作流](docs/PRODUCTION_GUIDE.md)：0.5–0.7 资产、路由、审批、质检、后期及实机验收。
+- [视觉导演工作流](docs/PRODUCTION_GUIDE.md)：0.8.0 资产、路由、审批、质检、后期及实机验收。
 - `CHANGELOG.md`：本分支全部变更记录
 
 ## 流程与工作流核对
@@ -242,7 +255,7 @@ python -m cli.run_comic <项目目录> --confirm-voice 1
 - 仅借音色时标 `reference`，不要求复制原台词、信号或音节时序。关闭口型时，也请避免在 `h3_motion_prompt` 中同时指挥画内人物开口说话或唱歌。这些标记仅表达意图，不保证模型逐帧对齐或无损复制音频。离线预检可指定 `python -m core.prompts.lint project.json --video-mode pika_ref2va --production-kind mv`（或 `comic`）。
 - 规范：[Pika 官方 Ref2VA 指南](https://github.com/Pika-Labs/Pika-H3-Flex/blob/main/docs/prompt-guidance.md)、[MiniMax 完整参考指南](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)。
 
-## 0.5–0.7：可选视觉导演流程
+## 0.8.0：可选视觉导演流程
 
 配置 `project.production.enabled: true` 及明确的本地视觉工作流后：
 

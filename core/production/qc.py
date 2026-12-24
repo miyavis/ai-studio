@@ -17,6 +17,7 @@ from statistics import fmean
 from typing import Any
 
 from core.media.utils import ffmpeg_bin, ffprobe_bin
+from .repair_review import manual_review
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 IMAGE_MATTE = "black"  # Match the opaque visual delivery canvas.
@@ -393,13 +394,22 @@ def inspect_shot(project: dict, shot: dict, project_dir, artifacts, route: dict 
                                                                "repeat_or_freeze", "flicker_proxy",
                                                                "discontinuity_proxy"}]
     objective_states = {c["status"] for c in objective_checks}
+    authored = isinstance(shot_production, dict) and "continuity" in shot_production
+    group = None
+    if authored:
+        continuity = shot_production["continuity"]
+        if isinstance(continuity, dict) and isinstance(continuity.get("group"), str):
+            group = continuity["group"].strip() or None
+    elif isinstance(shot_production, dict) and isinstance(shot_production.get("continuity_group"), str):
+        group = shot_production["continuity_group"]
     return {"schema_version": 1, "shot_id": shot.get("shot_id"),
             "scene_id": shot.get("scene_id") if isinstance(shot.get("scene_id"), str) else None,
-            "continuity_group": (shot_production.get("continuity_group")
-                                 if isinstance(shot_production, dict) and isinstance(shot_production.get("continuity_group"), str)
-                                 else None),
+            "continuity_group": group,
+            **({"continuity_authored": True} if authored else {}),
             "status": next((s for s in ("blocked", "failed", "needs_review") if s in states), "pass"),
             "checks": checks, "artifacts": materials,
+            **({"manual_review": manual_review(route, shot, {m["kind"] for m in materials})}
+               if route and materials else {}),
             "repair_actions": [{"path": c.get("path"), "check": c["code"], "action": _REPAIRS[c["code"]][0],
                                 "suggestion": _REPAIRS[c["code"]][1], "automatic": False}
                                for c in checks if c["status"] != "pass" and c["code"] in _REPAIRS],
@@ -434,7 +444,10 @@ def _continuity_flags(results):
         # infer action continuity or reject a valid camera/light change.
         group_prev, group_now = prev.get("continuity_group"), current.get("continuity_group")
         same_scene = prev.get("scene_id") and prev.get("scene_id") == current.get("scene_id")
-        if group_prev or group_now:
+        if prev.get("continuity_authored") or current.get("continuity_authored"):
+            compare = bool(prev.get("continuity_authored") and current.get("continuity_authored")
+                           and group_prev and group_prev == group_now)
+        elif group_prev or group_now:
             compare = bool(group_prev and group_prev == group_now)
         else:
             compare = bool(same_scene)
