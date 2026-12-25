@@ -25,8 +25,10 @@ from core.comfy import client as comfy_client
 from core.director.camera import normalize_camera, still_direction
 from core.director.continuity import still_continuity
 from . import qwen_visual
+from .image_contract import display_size, expected_canvas, require_canvas
+from .prompt_contract import apply_still_prompts
 from .krea_visual import is_krea_graph, validate_krea_graph
-from .control_compat import (CONTROL_NODES, is_z_image_graph, is_z_image_repair, validate_control_graph,
+from .control_compat import (CONTROL_NODES, is_z_image_graph, validate_control_graph,
                              validate_control_canvas, validate_control_capabilities)
 
 
@@ -215,6 +217,7 @@ def _check_image(data, suffix, record=None):
             _need(im.width == record.get("width", im.width) and im.height == record.get("height", im.height),
                   "asset dimensions differ from asset plan")
         im.load()
+        return display_size(im)
 
 
 def _asset_bytes(root, record):
@@ -605,7 +608,7 @@ def _independent_camera_negative(graph, link, positive_encoder):
             and isinstance(fields.get("text"), str))
 
 
-def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snapshot=None):
+def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snapshot=None, _image_contracts=None, _asset_snapshot=None):
     sid = shot.get("shot_id") if isinstance(shot, dict) else None
     plan = {"schema_version": 1, "shot_id": sid, "status": "blocked", "workflow_id": None,
             "workflow_type": None, "media_type": None, "category": None, "reason": None, "route_id": None,
@@ -635,7 +638,8 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
         task_gate = None
         if "asset_tasks" in prod:
             from core.asset_tasks.gate import shot_gate
-            task_gate = shot_gate(project, shot, root, asset_plan)
+            task_gate = (shot_gate(project, shot, root, asset_plan, _snapshot=_asset_snapshot)
+                         if _asset_snapshot is not None else shot_gate(project, shot, root, asset_plan))
             if task_gate is not None:
                 plan["asset_task_gate"] = task_gate
                 _need(task_gate["status"] == "ready", "asset task dependencies blocked: " + "; ".join(task_gate["blocked_reasons"]))
@@ -668,18 +672,23 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
         binds, out = _obj(wf.get("bindings"), "workflow bindings"), _obj(wf.get("output"), "workflow output")
         _qwen_groups(graph)
         classes = _graph_checks(graph, out, binds, assets)
-        if is_z_image_graph(graph) or is_krea_graph(graph):
-            _need(not str(st.get("negative_prompt", project.get("negative_prompt")) or "").strip(),
-                  "Turbo CFG 1 ignores negative prompts; remove them and express requirements positively")
-        qwen_repair = qwen_visual.is_qwen_repair(graph, assets) or is_z_image_repair(graph, assets)
+        masked_repair = out["media_type"] == "image" and {"source", "mask"} <= assets.keys()
+        sizes = {}
         for label, record in assets.items():
             asset_data = _asset_bytes(root, record)
-            if qwen_repair and label in ("source","mask"):
-                qwen_visual.check_repair_input(asset_data, label)
+            if masked_repair and label in ("source", "mask"):
+                sizes[label] = qwen_visual.check_repair_input(asset_data, label)
+            elif _image_contracts is not None and out["media_type"] == "image":
+                with Image.open(io.BytesIO(asset_data)) as image:
+                    sizes[label] = display_size(image)
+        if masked_repair:
+            _need(sizes["source"] == sizes["mask"], "masked repair source and mask dimensions must match")
         for label, loc in binds.items():
-            if label not in assets:
+            if label not in assets and not (out["media_type"] == "image" and label == "negative_prompt"):
                 fields = graph[loc["node"]]["inputs"]
                 fields[loc["input"]] = _scalar(label, project, shot, st, plan["timing"], fields[loc["input"]])
+        if out["media_type"] == "image":
+            apply_still_prompts(graph, binds, project, shot, st, turbo=is_z_image_graph(graph) or is_krea_graph(graph))
         camera_suffix = ""
         if camera is not None:
             camera_suffix = still_direction(st["camera"]) if out["media_type"] == "image" else ""
@@ -726,6 +735,10 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
             plan["capability_status"] = "incompatible"
             _live_checks(capabilities, graph)
             plan.update(capability_status="checked", verified_nodes=classes)
+        if _image_contracts is not None and out["media_type"] == "image":
+            _image_contracts[sid] = {"stage": "candidate", "canvas": expected_canvas(graph, out, binds, sizes)}
+            if masked_repair:
+                _image_contracts[sid]["repair"] = (assets["source"], assets["mask"])
         plan["status"] = "ready"
         return plan, (root, graph, binds, assets, out)
     except _ERRORS as exc:
@@ -733,9 +746,10 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
         return plan, None
 
 
-def plan_route(project, shot, project_dir, asset_plan, capabilities=None, *, _flow_snapshot=None):
+def plan_route(project, shot, project_dir, asset_plan, capabilities=None, *, _flow_snapshot=None, _image_contracts=None, _asset_snapshot=None):
     """Deterministic plan. Without a supplied /object_info snapshot capabilities remain unchecked."""
-    return _prepare(project, shot, project_dir, asset_plan, capabilities, _flow_snapshot=_flow_snapshot)[0]
+    return _prepare(project, shot, project_dir, asset_plan, capabilities, _flow_snapshot=_flow_snapshot,
+                    _image_contracts=_image_contracts, _asset_snapshot=_asset_snapshot)[0]
 
 
 def _output_entry(entry, kind):
@@ -824,7 +838,8 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
               "render_id": None, "attempts": 0, "blocked_reasons": []}
     started = time.monotonic()
     try:
-        offline, compiled = _prepare(project, shot, project_dir, asset_plan, None)
+        contracts = {}
+        offline, compiled = _prepare(project, shot, project_dir, asset_plan, None, _image_contracts=contracts)
         result.update(workflow_id=offline["workflow_id"], route_id=offline["route_id"])
         _need(compiled is not None, "; ".join(offline["blocked_reasons"]))
         _need(expected_route_id is None or offline["route_id"] == expected_route_id,
@@ -893,8 +908,12 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
             _need(isinstance(data, bytes) and 0 < len(data) <= _MAX_OUTPUT, "invalid candidate bytes or size")
             if kind == "image":
                 _need(len(data) <= _MAX_IMAGE, "candidate exceeds still image size limit")
-                _check_image(data, suffix)
-                if qwen_visual.is_qwen_repair(graph, assets) or is_z_image_repair(graph, assets):
+                actual = _check_image(data, suffix)
+                contract = contracts[result["shot_id"]]
+                require_canvas(actual, contract["canvas"])
+                result["canvas_verification"] = {"actual": list(actual), "expected": contract["canvas"],
+                                                 "status": "verified" if contract["canvas"] else "unproven"}
+                if "repair" in contract:
                     qwen_visual.verify_repair_pixels(data, staged["source"], staged["mask"])
             else:
                 staged_video = Path(tmp) / ("candidate" + suffix)

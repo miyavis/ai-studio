@@ -12,7 +12,8 @@ from pathlib import PurePosixPath
 from core.production import routing
 from core.production.pipeline import _ApprovedClient
 from .dag import plan_asset_dag
-from .ledger import storage
+from .ledger import lifecycle, storage, submission
+from .recovery import recover_asset
 
 
 _MAX_ATTEMPTS = 3
@@ -21,10 +22,26 @@ _ROLE = {"character": "identity", "expression": "identity", "wardrobe": "wardrob
 
 
 class _AssetClient(_ApprovedClient):
+    def __init__(self, client, validate, validate_effect, root, attempt, out_node):
+        super().__init__(client, validate)
+        self.root, self.attempt, self.out_node = root, attempt, out_node
+        self.prefix = lifecycle._attempt_root(attempt["task"], attempt["attempt_id"])
+        self.intent = None
+        self._validate_effect = validate_effect
+
+    def submit(self, graph):
+        self.intent = submission.before_post(self.root, self.prefix, self.attempt, graph,
+                                             self.out_node, self._validate)
+        job = super().submit(graph)
+        submission.accepted(self.root, self.prefix, self.intent, job)
+        return job
+
     def read_output(self, entry):
-        self._validate()
+        # A budget-only edit cannot cancel an already accepted job.
+        self._validate_effect()
+        submission.entry_matches(entry, self.intent["output_prefix"])
         data = super().read_output(entry)
-        self._validate()
+        self._validate_effect()
         return data
 
 
@@ -153,10 +170,12 @@ def plan_asset_render(project_dir, task_id):
         return _blocked(task_id, exc)
 
 
-def _rendered_artifact(result, task, route_id):
+def _rendered_artifact(result, task, route_id, intent):
     storage.fail(result.get("route_id") == route_id and result.get("kind") == "image",
                  "asset output does not match the approved still-image route")
     rid = storage.ident(result.get("render_id"), 32, "render ID")
+    storage.fail(intent is not None and intent["output_prefix"] == "production_" + rid,
+                 "asset render ID differs from the queued graph")
     path = storage.relative(result.get("path"))
     leaf = PurePosixPath(path)
     expected = f"output/asset_tasks/{task['task_id']}/{task['fingerprint']}/renders/{rid}"
@@ -175,27 +194,53 @@ def render_asset(project_dir, task_id, render_plan_id, *, client=None):
         root, task, plan, virtual, shot, refs = _context(project_dir, task_id)
         storage.fail(plan["render_plan_id"] == render_plan_id, "asset render plan expired; inspect and re-plan")
         route_id = plan["route"]["route_id"]
+        effect = submission.effect_id(plan)
 
         def current():
             fresh = _context(root, task_id)[2]
             storage.fail(fresh["render_plan_id"] == render_plan_id,
                          "asset render approval changed; inspect and re-plan")
 
+        def current_effect():
+            fresh = _context(root,task_id)[2]
+            storage.fail(submission.effect_id(fresh) == effect,
+                         "asset render approval changed; inspect and re-plan")
+
         with reserve_attempt(root, task, route_id=route_id, dependency_pins=plan["dependency_pins"],
-                             max_attempts=plan["max_attempts"], validate_current=current) as attempt:
+                             max_attempts=plan["max_attempts"], validate_current=current,
+                             render_plan_id=render_plan_id, canvas=plan["canvas"],
+                             render_effect_id=effect) as attempt:
+            if attempt["status"] == "candidate":
+                return attempt
             aid = attempt["attempt_id"]
             measured = {}
+            guarded = None
             try:
-                guarded = _AssetClient(routing.LocalVisualClient() if client is None else client, current)
+                wid = plan["route"]["workflow_id"]
+                out_node = virtual["production"]["workflows"][wid]["output"]["node"]
+                guarded = _AssetClient(routing.LocalVisualClient() if client is None else client,
+                                       current, current_effect, root, attempt, out_node)
                 result = routing.execute_route(virtual, shot, root, refs, client=guarded,
                                                expected_route_id=route_id,
                                                asset_namespace=(task_id, task["fingerprint"]))
                 measured = {k: result[k] for k in ("job_id", "wall_seconds") if result.get(k) is not None}
                 storage.fail(result["status"] == "rendered",
                              "; ".join(result.get("blocked_reasons", ())) or "asset renderer failed")
-                artifact = _rendered_artifact(result, task, route_id)
-                return finish_attempt(root, task, aid, artifact=artifact, validate_current=current, **measured)
+                artifact = _rendered_artifact(result, task, route_id, guarded.intent)
+                return finish_attempt(root, task, aid, artifact=artifact, validate_current=current_effect, **measured)
             except routing._ERRORS as exc:
+                # After a dispatch intent, an HTTP, output validation, local IO or
+                # publication failure cannot prove the backend failed. Consult the
+                # immutable records, not local wait() return or the mutable adapter.
+                pending = lifecycle.attempt(root, attempt["task"], aid,verify_image=True)
+                if pending["status"] == "candidate":
+                    return pending
+                if pending["status"] in ("submitted", "unconfirmed"):
+                    return {**pending, "note":str(exc)[:4096],
+                            "next_step": ("use recover with this attempt and render_plan_id; do not resubmit"
+                                          if pending["status"] == "submitted" else
+                                          "inspect local ComfyUI queue/history/output; do not resend or guess a job ID. "
+                                          "Review a verified manual import, or explicitly plan a new seed/recipe.")}
                 return finish_attempt(root, task, aid, error=(str(exc) or "asset renderer failed")[:4096], **measured)
     except routing._ERRORS as exc:
         return _blocked(task_id, exc)

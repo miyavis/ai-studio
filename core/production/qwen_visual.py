@@ -135,19 +135,35 @@ def _unambiguous(image, label):
                  f"flatten transparent {label} explicitly before repair")
 
 
+def _check_mask_image(image):
+    _unambiguous(image, "mask")
+    _require(image.format == "PNG" and image.mode in ("1", "L")
+             and not getattr(image, "is_animated", False),
+             "repair mask must be a single-channel static grayscale PNG")
+    minimum, maximum = image.getextrema()
+    _require(minimum == 0 and maximum > 0,
+             "repair mask must contain both black protected and non-black editable pixels")
+
+
 def check_repair_input(data, label):
     from PIL import Image
 
     with Image.open(io.BytesIO(data)) as image:
         _unambiguous(image, label)
+        if label == "mask":
+            _check_mask_image(image)
+        return image.size
 
 
 def verify_repair_pixels(data, source, mask):
     """Black pixels must remain RGB-identical in the final source-sized PNG."""
     from PIL import Image, ImageChops
 
-    with Image.open(io.BytesIO(data)) as result, Image.open(source) as original, Image.open(mask) as stencil:
+    candidate = io.BytesIO(data) if isinstance(data, bytes) else data
+    with Image.open(candidate) as result, Image.open(source) as original, Image.open(mask) as stencil:
         _unambiguous(result,"candidate")
+        _unambiguous(original,"source")
+        _check_mask_image(stencil)
         _require(result.format == "PNG", "masked repair output must be lossless PNG")
         _require(result.size == original.size == stencil.size, "masked repair changed original dimensions")
         black = stencil.convert("L").point(lambda p: 255 if p == 0 else 0)

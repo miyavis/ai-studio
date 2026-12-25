@@ -5,7 +5,7 @@ from collections import Counter
 from itertools import islice
 
 from .intent import flow_intent
-from ..gate import asset_status, load_project
+from ..gate import asset_status, load_project, reference_matches
 from ..ledger import storage
 
 _MAX_ACTIONS=12
@@ -21,7 +21,55 @@ def _action(root,stage,action,*args, module=None, **details):
     return item
 
 
-def _asset_next(root,task,budget):
+def _frozen_review(root, task, receipt, *, decision=None):
+    """Read the same immutable evidence required by the eventual explicit command."""
+    from ..ledger.approval import (_approved, _manifest, _paths, _promotion, _snapshot,
+                                   _validate_legacy_canvas)
+    from ..ledger.lifecycle import checkpoint, task_record
+
+    aid = receipt['attempt_id']
+    pins = task['dependency_pins']
+    approval_id = storage.sha(storage.encoded(_snapshot(receipt)))
+    frozen_task = task_record(task)
+    paths = _paths(frozen_task, approval_id)
+    expected = paths[:len(paths) if decision == 'promoted' else 3 if decision else 2]
+    present = [p for p in expected if storage.checked(root, p).exists()]
+    if not present and decision is None:
+        return None
+    if decision is not None:
+        storage.fail(present == list(expected), '素材审核、批准或晋升记录缺失；请检查收据')
+    versions = checkpoint(root, present, None)
+    _validate_legacy_canvas(root, task, frozen_task, aid, pins)
+    manifest, page, _, guard = _manifest(root, frozen_task, aid, pins, approval_id)
+    if paths[0] in present:
+        storage.fail(storage.document(root, paths[0]) == manifest, '素材审核清单已改变')
+    if paths[1] in present:
+        storage.fail(storage.bounded(root, paths[1], len(page)) == page, '素材审核页已改变')
+    if decision:
+        _approved(root, manifest, paths)
+    if decision == 'promoted':
+        storage.fail(storage.document(root, paths[3]) == _promotion(frozen_task, manifest), '素材晋升记录已改变')
+    guard()
+    versions()
+    if len(present) < 2:
+        return None  # Interrupted review: the exact same command may finish it.
+    return {'approval_id': approval_id, 'review_path': paths[1]}
+
+
+def _registration_conflict(project, task):
+    from ..ledger.lifecycle import COLLECTIONS
+
+    library = project.get('visual_assets') or {}
+    cards = library.get(COLLECTIONS[task['kind']], {})
+    card = cards.get(task['asset_id'])
+    if card is None:
+        return False
+    refs = card['references']
+    return any(reference_matches(card, {'path': ref} if isinstance(ref, str) else ref, task['variant'])
+               for ref in refs)
+
+
+def _asset_next(root,project,task,budget):
     tid=task['task_id']; module='cli.asset_tasks'
     def task_action(action,*args,**details):
         return _action(root,'assets',action,*args,task_id=tid,module=module if args else None,**details)
@@ -31,16 +79,45 @@ def _asset_next(root,task,budget):
     if task['status']=='blocked':
         return task_action('resolve_requirements',reason='; '.join(task['reasons']))
     history=task.get('history') or {}
-    approvals=history.get('approvals',[])
-    if approvals:
-        latest=approvals[-1]
-        return task_action('promote','promote',tid,latest['attempt_id'],latest['approval_id'],
-                           note='先查看登记条目，确认后再显式 --apply；状态命令不会写注册表。')
+    current=[r for r in (history.get('attempts') or []) if r.get('dependency_pins')==task['dependency_pins']]
     if history.get('status')=='rendering': return task_action('wait_for_attempt')
-    current=[r for r in (history.get('attempts') or [])
-             if r.get('dependency_pins')==task['dependency_pins'] and r.get('status')=='candidate']
+    advisory=history.get('next_step') or {}
+    if advisory.get('action')=='manual_check':
+        return task_action('inspect_submission',reason=advisory['note'])
     if current:
-        return task_action('review_candidate','review',tid,current[-1]['attempt_id'])
+        latest=current[-1]
+        if latest['status']=='submitted':
+            return task_action('recover_attempt','recover',tid,latest['attempt_id'],latest['render_plan_id'],
+                               note='只通过已有任务 ID 查询与恢复，不重新提交 GPU 作业。')
+        if latest['status']=='unconfirmed':
+            return task_action('inspect_submission',reason='服务是否已接受请求未确认；先检查 ComfyUI 队列及历史，不重发。')
+    candidates=[r for r in current if r.get('status')=='candidate']
+    approvals=history.get('approvals',[])
+    try:
+        if approvals:
+            latest=approvals[-1]
+            receipt=next(r for r in candidates if r['attempt_id']==latest['attempt_id'])
+            evidence=_frozen_review(root,task,receipt,decision='promoted' if latest['promoted'] else 'approved')
+            args=('promote',tid,latest['attempt_id'],evidence['approval_id'])
+            if latest['promoted']:
+                if _registration_conflict(project,task):
+                    return task_action('resolve_registration_conflict',
+                                       reason='已有匹配的已批准参考；请人工处理，不建议直接覆盖。',**evidence)
+                return task_action('apply_promotion',*args,'--apply',**evidence,
+                                   note='人工确认已预览的登记条目后再应用；状态命令不会写注册表。')
+            return task_action('promote',*args,**evidence,
+                               note='先查看拟登记条目；本命令不写注册表。')
+        if candidates:
+            latest=candidates[-1]
+            evidence=_frozen_review(root,task,latest)
+            if evidence:
+                return task_action('explicit_approve','approve',tid,latest['attempt_id'],evidence['approval_id'],
+                                   **evidence,note='人工打开审核页核对后才执行。')
+            return task_action('review_candidate','review',tid,latest['attempt_id'])
+    except _INPUT_ERRORS + (StopIteration,) as exc:
+        return task_action('inspect_ledger',reason=str(exc) or '当前候选与审批历史不一致')
+    if any(r['status']=='pending' and 'render_plan_id' not in r for r in current):
+        return task_action('inspect_submission',reason='旧版中断的尝试缺少已验证作业绑定；先检查 ComfyUI 队列、历史及输出，不重发。')
     if history.get('attempt_count',0)>=budget:
         return task_action('budget_exhausted',reason='已用尽当前素材指纹的尝试预算，请先检查历史与意图。')
     if task.get('prompt') and task.get('workflow'):
@@ -71,7 +148,7 @@ def _assets(root, project):
         card['attempt_count']=history.get('attempt_count'); card['ledger_status']=history.get('status')
         if 'history_error' in task: card['history_error']=task['history_error']
         cards.append(card)
-        action=_asset_next(root,task,budget)
+        action=_asset_next(root,project,task,budget)
         if action: actions.append(action)
     metrics={'attempts_observed':observed_attempts if measured_tasks else None,
              'retries_observed':observed_retries if measured_tasks else None,'tasks_with_attempt_evidence':measured_tasks,

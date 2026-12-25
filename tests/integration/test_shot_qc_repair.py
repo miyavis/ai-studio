@@ -215,6 +215,9 @@ class ShotRepairTests(unittest.TestCase):
             "output": {"node": "2", "key": "images", "media_type": "image"},
         }
         self.shot.update(cast=[], production={"workflow": "copy"})
+        # The copy graph must return the actual approved scene's full-sized pixels.
+        # The generic reference fixture starts as 16x12, unlike the repair baseline.
+        (self.root / "street.png").write_bytes(self.artifact.read_bytes())
         config = self.root / "project.json"
         config.write_text(json.dumps(self.project), encoding="utf-8")
 

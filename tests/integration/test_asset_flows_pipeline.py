@@ -58,7 +58,8 @@ class FlowPipelineTests(unittest.TestCase):
         self.assertEqual(approved['visual']['candidate_count'],0)
         self.assertEqual(approved['next_actions'][-1]['action'],'render_approved_shot')
         api=Mock(); api.capabilities.return_value={}; api.submit.return_value='job'
-        api.wait.return_value={'outputs':{'8':{'images':[{'type':'output','filename':'fake.png','subfolder':''}]}}}
+        from tests.integration.test_production_integration import history_for_graph
+        api.wait.side_effect=lambda job:history_for_graph(job,api.submit.call_args.args[0],'8')
         api.read_output.return_value=self.image
         with patch.object(routing,'_live_checks'):
             receipt=pipeline.render_shot(self.root,1,pid,client=api)

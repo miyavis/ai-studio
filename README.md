@@ -2,7 +2,15 @@
 
 本地 ComfyUI（秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
 
-> **0.8.0**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。原有入口和既有项目审批保持不变；使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
+> **当前版本 0.9.0**：正式镜头可恢复提交防重复、原生静帧超分及 ForecastCache 研究对照，整合可靠性修复；云端 733 项离线测试（732 通过、1 可选依赖跳过），独立终审通过。新增模型尚未本机 GPU 验证。
+
+> **0.8.0 基线**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。原有入口和既有项目审批保持不变；使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
+
+> **0.9.0 可靠性修复**（整合原计划 0.8.1，未独立发布）：静帧候选按实际批准画布验收，错尺寸不入库；所有局部修复按原图/遮罩逐像素核验；实际应用锁定画风和可用负词。素材任务保存提交作业凭据、支持显式恢复，并复用同配方已成功的候选。看板显示可核验的下一步，规划仅在当次调用复用 DAG。详细使用见 [素材指南](docs/ASSET_TASKS_PLAN.md) 与 [视觉导演指南](docs/PRODUCTION_GUIDE.md)。
+
+## 0.9.0 新增能力（尚未 Windows GPU 实测）
+
+正式单镜 `render` 重复调用复用候选或报告已提交状态，明确 `new-take` 才重抽；`recover` 只查已记录的原作业 ID。新静帧超分通过 `upscale-plan → upscale-render → upscale-qc → upscale-finish` 派生候选，显式 Kandinsky 2× 原生图（INT8 ConvRot + FLUX VAE，先安装并核对官方权重），不改变已批准的源帧、三模型默认或旧 MV/漫剧入口。ForecastCache 仅提供 `forecast-benchmark` Qwen 研究对照计划，不接入正式路由，不保证提速。详见 [生产指南](docs/PRODUCTION_GUIDE.md)。
 
 ## 生图模型策略（0.8.0）
 
@@ -141,7 +149,7 @@ python -m unittest discover -s tests/integration
 
 - `docs/SKILL.md`：创作阶段契约、`project.json` 字段规范与素材保留规则
 - `docs/AI_漫剧与MV_秋叶整合包终极操作手册.md`：面向创作者的图文操作手册
-- [视觉导演工作流](docs/PRODUCTION_GUIDE.md)：0.8.0 资产、路由、审批、质检、后期及实机验收。
+- [视觉导演工作流](docs/PRODUCTION_GUIDE.md)：0.9.0 资产、路由、审批、质检、恢复、超分及实机验收范围。
 - `CHANGELOG.md`：本分支全部变更记录
 
 ## 流程与工作流核对
@@ -255,7 +263,7 @@ python -m cli.run_comic <项目目录> --confirm-voice 1
 - 仅借音色时标 `reference`，不要求复制原台词、信号或音节时序。关闭口型时，也请避免在 `h3_motion_prompt` 中同时指挥画内人物开口说话或唱歌。这些标记仅表达意图，不保证模型逐帧对齐或无损复制音频。离线预检可指定 `python -m core.prompts.lint project.json --video-mode pika_ref2va --production-kind mv`（或 `comic`）。
 - 规范：[Pika 官方 Ref2VA 指南](https://github.com/Pika-Labs/Pika-H3-Flex/blob/main/docs/prompt-guidance.md)、[MiniMax 完整参考指南](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)。
 
-## 0.8.0：可选视觉导演流程
+## 0.9.0：可选视觉导演流程
 
 配置 `project.production.enabled: true` 及明确的本地视觉工作流后：
 

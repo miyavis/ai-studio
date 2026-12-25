@@ -184,18 +184,23 @@ def image(root, pin, *, decode=True):
     fail(sha(data) == digest, "asset SHA-256 changed")
     record = {"path": rel, "sha256": digest}
     if decode:
-        try:
-            with Image.open(io.BytesIO(data)) as img:
-                fail(img.format == _FORMATS[suffix][0] and not getattr(img, "is_animated", False)
-                     and 0 < img.width * img.height <= 32 * 1024 ** 2,
-                     "asset must be a bounded, non-animated image matching its extension")
-                orientation = img.getexif().get(274,1)
-                fail(type(orientation) is int and orientation == 1, "asset image must have upright EXIF orientation")
-                img.load()
-                record.update(width=img.width, height=img.height, format=img.format)
-        except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-            raise ValueError("asset does not decode as a complete still image") from exc
+        record.update(image_metadata(data, suffix))
     return record, data, _FORMATS[suffix][1]
+
+
+def image_metadata(data, suffix):
+    """Decode exactly the supported, upright still formats accepted by the ledger."""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            fail(img.format == _FORMATS[suffix][0] and not getattr(img, "is_animated", False)
+                 and 0 < img.width * img.height <= 32 * 1024 ** 2,
+                 "asset must be a bounded, non-animated image matching its extension")
+            orientation = img.getexif().get(274,1)
+            fail(type(orientation) is int and orientation == 1, "asset image must have upright EXIF orientation")
+            img.load()
+            return {"width": img.width, "height": img.height, "format": img.format}
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("asset does not decode as a complete still image") from exc
 
 
 @contextmanager

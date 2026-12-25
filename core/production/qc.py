@@ -6,6 +6,7 @@ character identity, anatomical correctness, or actual dialogue sync.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
 import re
@@ -300,7 +301,35 @@ def _observed(entries):
                                   "cost_by_currency": {k: len(v) for k, v in costs.items()}}}
 
 
-def inspect_shot(project: dict, shot: dict, project_dir, artifacts, route: dict | None = None) -> dict:
+def _check_still_contract(checks, label, path, root, metadata, contract):
+    from .image_contract import require_canvas
+
+    actual = metadata["width"], metadata["height"]
+    expected = contract["canvas"]
+    if expected is None:
+        _register(checks, "compiled_canvas", "needs_review", "旧图输出链不能证明目标尺寸，须人工核对", label)
+    else:
+        try:
+            require_canvas(actual, expected)
+        except ValueError as exc:
+            _register(checks, "compiled_canvas", "failed", str(exc), label)
+        else:
+            _register(checks, "compiled_canvas", "pass", f"已验证目标画布 {actual[0]}×{actual[1]}", label)
+    if "repair" in contract:
+        from .qwen_visual import verify_repair_pixels
+        from .routing import _asset_bytes
+        try:
+            # Pin immutable source and mask bytes, not names supplied by an old receipt.
+            source, mask = (io.BytesIO(_asset_bytes(Path(root).resolve(), asset)) for asset in contract["repair"])
+            verify_repair_pixels(path, source, mask)
+        except (ValueError, OSError, RuntimeError) as exc:
+            _register(checks, "repair_pixels", "failed", str(exc), label)
+        else:
+            _register(checks, "repair_pixels", "pass", "已核验原尺寸无损 PNG 与黑区 RGB 完全相同", label)
+
+
+def inspect_shot(project: dict, shot: dict, project_dir, artifacts, route: dict | None = None,
+                 *, image_contract: dict | None = None) -> dict:
     """Return JSON-safe QC results without modifying input files. Paths are project-relative."""
     production = project.get("production") or {}
     qc = (production.get("qc") or {}) if isinstance(production, dict) else {}
@@ -355,7 +384,13 @@ def inspect_shot(project: dict, shot: dict, project_dir, artifacts, route: dict 
             _register(checks, "decode", "failed", "素材无法解码、格式不受支持，或探测超时", label)
             continue
         _register(checks, "decode", "pass", "已读取画面或视频流信息", label)
-        _check_geometry(checks, label, metadata, qc)
+        # A verified sampling canvas may be deliberately exported at a different
+        # resolution/aspect. Project QC geometry is a *delivery* requirement.
+        if not (kind == "image" and image_contract and image_contract.get("stage") == "candidate"
+                and image_contract.get("canvas") is not None):
+            _check_geometry(checks, label, metadata, qc)
+        if kind == "image" and image_contract is not None:
+            _check_still_contract(checks, label, path, project_dir, metadata, image_contract)
         if kind == "video":
             _check_timing(checks, label, metadata, timing, shot, qc)
             available_time = _positive(metadata.get("duration"))

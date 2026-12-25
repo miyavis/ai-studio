@@ -1,6 +1,52 @@
-# ai-studio 0.8.0：视觉导演工作流
+# ai-studio 0.9.0：视觉导演工作流
 
 可选的本地 ComfyUI 视觉生产入口。已有工程的 `cli/run_mv.py`、`cli/run_comic.py` 和 0.4 审核方式保持不变；不要在没有实机验证的情况下把新图当作已通过的生产工作流。新入口不生成音频，默认视觉收尾静音。
+
+## 0.9.0：正式镜头恢复和静帧超分
+
+本版已通过云端离线 733 项回归（732 通过、1 项可选 OpenCV 跳过）与独立终审；本次未安装新增超分权重、本机 GPU 尚未验证，不代表真实渲染性能或画质通过。
+
+### 1. 原作业恢复（本地视觉单镜）
+
+```text
+python -m cli.production <项目> render <镜号> <plan_id>
+python -m cli.production <项目> report
+python -m cli.production <项目> recover <镜号> <attempt_id> <plan_id>
+python -m cli.production <项目> new-take <镜号> <plan_id>
+```
+
+`render` 在实际 POST 前持久化精确图摘要、输出节点/前缀与原批准计划；服务返回 ID 当即落盘。中断后 `submitted` 使用 **原 attempt_id 和 plan_id** 恢复，通过 GET 验证原图、原 job、原输出和当前有效批准，不重投。没有确认 ID 的 `unconfirmed`（含旧版本未完成收据）必须人工核对本机 ComfyUI 队列、历史、输出；只有确认后才可明确 `new-take ... --acknowledge-unconfirmed <该尝试 ID>`，原收据不会覆盖。正常重抽用 new-take，获得新独立候选；同镜锁防并发提交。批准/素材/图发生改变，旧尝试不得晋升。仅改标题等全局属性造成新 plan_id、但同镜实际 route_id 未变时，也不会重复 POST；report 列出原尝试。过期批准可用 `inspect-job <镜号> <原 attempt_id> <原 plan_id>` 只 GET 核验原作业状态，不取回/发表产物；确认后端终态后，确实想另起候选才使用 `new-take <镜号> <当前 plan_id> --acknowledge-prior-job <原 attempt_id>`（再次核验终态）。旧 MV/漫剧入口不迁移到此协议。
+
+### 2. Kandinsky 原生静帧 2×
+
+先在 [ComfyUI 0.50.0 原生支持](https://github.com/Comfy-Org/ComfyUI/pull/18511) 的本机环境安装（不自动下载）：
+
+- [官方 4B INT8 ConvRot](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-INT8-ConvRot)，`models/diffusion_models/Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors`，SHA256 `0235bdb16fa3c6c1169975b247f70f52127ceecae76b58399955a2172ddaf084`（官方 SHA256SUMS，磁盘约3.73 GiB）。
+- FLUX.1 Schnell AE（[Comfy-Org 同字节发布](https://huggingface.co/Comfy-Org/Z-Image-Turbo/tree/main/split_files/vae)），`models/vae/ae.safetensors`，SHA256 `afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38`。检查文件内容，不按同名推定。使用与实际本机 ComfyUI output 同级的 models 目录；外部额外模型目录暂不支持，缺失则安全阻断。替换权重后重启 ComfyUI，避免旧内存缓存。
+- 模型卡标注 transformer/pipeline MIT，FLUX.1-Schnell VAE Apache-2.0；原始图及原模型许可不因超分改变。未在本机 RTX 5070 12GB 测试该模型，不保证 VRAM/速度/画质。
+
+原生 [固定 API 图](../workflows/image/production_kandinsky_imagesr_2x_api.json) 是 bicubic 2× → 1024px 分块/256px overlap → FLUX VAE encode → 单步 Euler/空 conditioning/DisableNoise → VAE decode → 合片。不是作者第三方节点或文字重绘流程；不增加普通 route 的白名单。对同一来源和同一配方只生成一个派生，独立审批和质检：
+
+```text
+python -m cli.production <项目> upscale-plan <镜号> <原候选 attempt_id> --creativity 2
+python -m cli.production <项目> upscale-render <镜号> <原候选 attempt_id> <upscale_id> --creativity 2 --accept-source-review
+python -m cli.production <项目> upscale-recover <镜号> <原候选 attempt_id> <upscale_id>
+python -m cli.production <项目> upscale-qc <镜号> <原候选 attempt_id> <upscale_id>
+python -m cli.production <项目> upscale-finish <镜号> <原候选 attempt_id> <upscale_id> delivery/shot.png --accept-review --width 1080 --height 1920
+```
+
+仅已批准、技术 QC 通过的 upright RGB 单帧，每边 512–1024 且是 16 倍数，创造度整数 0–4；建议 576×1024 → 1152×2048 → 等比交付 1080×1920。无需文本或随机噪声，不能用超分挽救错误构图或坏脸。请先检查原帧再批准，派生候选复查脸、眼睛/手、道具、文字、分块缝、色彩和构图。错误尺寸、权重或节点缺失、批准撤回均不能交付；不可覆盖原图。已提交后仅恢复原作业，ID 不明需人工核验，绝不盲重投。真实样片以相同镜头、参数对比普通 Lanczos、原生高清、Kandinsky，记录冷热时间、峰值 VRAM、OOM、画质通过率。此路线不是视频超分/补帧；现有 video finish 仅常规缩放，未来视频后期应按镜头和原时间线/授权原声独立实施。
+
+### 3. ForecastCache 研究预览（默认关闭）
+
+`python -m cli.production <项目> forecast-benchmark <镜号>` 只读返回成对基准/实验 API 图，限明确 `*-research` 的 Qwen 2.1 基座 40 步单图 256–1024 预览、无参考/控制/遮罩。实验节点采用官方 [ForecastCache](https://github.com/Comfy-Org/ComfyUI/pull/18626) 参数：threshold 0.1、start 0.15/end 0.9、max_skip 1。两图固定同模型/画幅/提示/种子；仅供独立人工研究环境验证，不可通过正式 production render，默认 Z/Krea 8 步不变。多镜头/多种子热跑中位数至少快 20% 且人工验收通过率不下降才考虑接入；实际收益未知。H3 0.50.0 仅 T=1 解码优化，无需替换 H3 图，不代表口型/视频推理加速。
+
+## 0.9.0 可靠性修复：静帧交付和提示词合同（整合原计划 0.8.1）
+
+- 候选尺寸从已编译的实际 SaveImage 像素链推断，不把成片缩放目标误当采样尺寸。可证明画布时，图像尺寸不一致立即拒绝；历史错误候选即便有旧收据也不能借缩放通过正式交付。不能证明输出尺寸的旧自定义图按人工复核处理；明确指定的后期缩放仍支持。
+- 所有声明 source+mask 的静态局部修复使用原图同尺寸单通道灰度 PNG 遮罩，黑区与编辑区都必须存在。最终无损 PNG 必须与原图同尺寸，黑区 RGB 逐像素一致；自定义后处理同样受保护。
+- 正向提示词按显式镜头 production.prompt（否则 keyframe_t2i_prompt）为正文，后接非空项目 style_suffix，随后拼接相机/连续性/参考上下文；修改实际提示需要重新规划审批。不将独立素材任务自动染上全局镜头风格。
+- 负向词优先级：镜头 production.negative_prompt > 镜头 negative_prompt > 项目 negative_prompt。Qwen 备用官方文生图已登记其实际独立 CFG>1 的 4.negative_prompt；其他自定义路线明确负词（含清空）必须可证明真实绑定，否则阻断。未填使用图原默认，显式空串清除，Z-Image/Krea CFG1 不接受非空负词。官方示例 descriptor 改动需重新审批，图本体摘要不变。
 
 ## 0. 主力模型：Z-Image-Turbo + Fun 2602（0.8.0）
 
@@ -107,7 +153,7 @@ python -m cli.production <项目目录> approve <plan_id>
 python -m cli.production <项目目录> render 1 <plan_id>
 ```
 
-`plan` 完全只读，`review` 冻结审核稿，`approve` 必须使用已查看的完整版本 ID；素材、项目或工作流改变均需重新审批。只有 `render` 提交单镜视觉任务，重跑产生独立候选，旧素材不覆盖。不要用 `cli/production.py` 代替已有 MV/漫剧整片合成入口。
+`plan` 完全只读，`review` 冻结审核稿，`approve` 必须使用已查看的完整版本 ID；素材、项目或工作流改变均需重新审批。正式单镜初次 `render` 提交任务；重复调用复用旧候选或显示尚未确认的提交状态，`new-take` 才明确新候选；`recover` 只查询原作业。旧素材不覆盖。不要用 `cli/production.py` 代替已有 MV/漫剧整片合成入口。
 
 ## 4. 0.7：质检、后期与成本统计
 

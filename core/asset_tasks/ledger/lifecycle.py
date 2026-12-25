@@ -7,6 +7,7 @@ from pathlib import Path
 import time
 import uuid
 
+from . import submission
 from .storage import (checked, claim, directory, document, encoded, fail,
                       ident, image, publish, root_path, version)
 
@@ -105,18 +106,30 @@ def _start(root, task, aid):
     fail(receipt.get("dependency_pins") == checked_pins(root, task, receipt.get("dependency_pins"), check=False),
          "invalid dependency pins in asset start receipt")
     fail(type(receipt.get("started_ns")) is int and receipt["started_ns"] > 0, "invalid asset start time")
+    if set(receipt) & {"render_plan_id", "render_effect_id", "canvas"}:
+        ident(receipt.get("render_plan_id"), 64, "asset render plan ID")
+        submission.canvas(receipt.get("canvas"))
+        if "render_effect_id" in receipt:
+            ident(receipt["render_effect_id"],64,"asset render effect ID")
     return prefix, receipt
 
 
 def attempt(root, task, aid, *, verify_image=False):
     prefix, started = _start(root, task, aid)
+    intent, submitted = submission.read(root, prefix, started)
     try:
         result = document(root, prefix + "/result.json")
     except FileNotFoundError:
+        if submitted is not None:
+            return {**started, "status": "submitted", "job_id": submitted["job_id"]}
+        if intent is not None:
+            return {**started, "status": "unconfirmed"}
         return started
     fail(all(result.get(k) == v for k,v in started.items() if k != "status")
          and result.get("status") in ("failed","candidate"),
          "asset result is not linked to its immutable start receipt")
+    if submitted:
+        fail(result.get("job_id") == submitted["job_id"], "asset result linked to wrong submitted job")
     if result["status"] == "candidate":
         pin = result.get("candidate")
         fail(isinstance(pin, dict) and isinstance(pin.get("path"), str)
@@ -124,6 +137,9 @@ def attempt(root, task, aid, *, verify_image=False):
              and Path(pin["path"]).name == "candidate" + Path(pin["path"]).suffix,
              "asset candidate path does not belong to this attempt")
         ident(pin.get("sha256"), 64, "candidate SHA-256")
+        if "canvas" in started:
+            fail(submitted is not None and all(pin.get(k) == n for k,n in started["canvas"].items()),
+                 "asset candidate dimensions differ from approved canvas or lacks a submitted job")
         if verify_image:
             measured, _, _ = image(root, pin)
             fail(measured == pin, "asset candidate metadata changed after render")
@@ -132,7 +148,7 @@ def attempt(root, task, aid, *, verify_image=False):
 
 @contextmanager
 def reserve_attempt(project_dir, task, *, route_id, dependency_pins, max_attempts=3,
-                    validate_current=None):
+                    validate_current=None, render_plan_id=None, canvas=None, render_effect_id=None):
     """Write a start receipt before dispatch; hold the lock while rendering."""
     root = root_path(project_dir)
     task = task_record(task)
@@ -140,13 +156,34 @@ def reserve_attempt(project_dir, task, *, route_id, dependency_pins, max_attempt
     fail(type(max_attempts) is int and 1 <= max_attempts <= 32, "invalid asset attempt budget")
     with claim(root, base(task), create=True) as acquired:
         fail(acquired, "asset task is busy: another render owns this task fingerprint")
-        fail(len(_attempts(root, task)) < max_attempts, "asset attempt budget exhausted")
+        aids = _attempts(root, task)
         pins = checked_pins(root, task, dependency_pins, check=False)
         snapshot = checkpoint(root, [p["path"] for p in pins.values()], validate_current)
         checked_pins(root,task,pins)
+        extra = {}
+        if render_plan_id is not None:
+            extra = {"render_plan_id": ident(render_plan_id,64,"asset render plan ID"),
+                     "canvas": submission.canvas(canvas),
+                     "render_effect_id": ident(render_effect_id,64,"asset render effect ID")}
+            for old in aids:
+                row = attempt(root,task,old)
+                if row["route_id"] != route_id or row["dependency_pins"] != pins:
+                    continue
+                fail(row["status"] not in ("submitted", "unconfirmed"),
+                     f"asset attempt {old} has an unresolved submission; do not resubmit; inspect status/recover")
+                fail(row["status"] != "pending" or "render_plan_id" in row,
+                     f"legacy attempt {old} may already have been submitted; check local ComfyUI history/queue; "
+                     "do not repeat this recipe automatically")
+                if row["status"] == "candidate" and submission.matches_effect(row,render_plan_id,render_effect_id):
+                    verified = attempt(root,task,old,verify_image=True)
+                    fail(verified.get("canvas") == canvas, "cached asset canvas differs from plan")
+                    snapshot()
+                    yield verified
+                    return
+        fail(len(aids) < max_attempts, "asset attempt budget exhausted")
         aid = uuid.uuid4().hex
         started = {"schema_version": 1, "status":"pending", "task":task, "attempt_id":aid,
-                   "route_id":route_id, "dependency_pins":pins, "started_ns":time.time_ns()}
+                   "route_id":route_id, "dependency_pins":pins, "started_ns":time.time_ns(), **extra}
         publish(root, _attempt_root(task,aid)+"/started.json", encoded(started), guard=snapshot)
         yield started
 
@@ -165,7 +202,12 @@ def finish_attempt(project_dir, task, attempt_id, *, artifact=None, error=None, 
         fail(type(wall_seconds) in (float,int) and math.isfinite(wall_seconds)
              and wall_seconds >= 0, "invalid wall_seconds")
         result["wall_seconds"] = wall_seconds
+    intent, submitted = submission.read(root,prefix,started)
+    if submitted is not None:
+        fail(result.get("job_id") == submitted["job_id"], "asset terminal receipt requires exact submitted job_id")
     inputs = [prefix+"/started.json"]
+    if intent: inputs.append(prefix+"/dispatch.json")
+    if submitted: inputs.append(prefix+"/submitted.json")
     if artifact is not None:
         fail(isinstance(artifact, dict), "asset pin must be an object")
         inputs.extend(p["path"] for p in started["dependency_pins"].values())
@@ -178,10 +220,13 @@ def finish_attempt(project_dir, task, attempt_id, *, artifact=None, error=None, 
     else:
         checked_pins(root, task, started["dependency_pins"])
         candidate, data, _ = image(root,artifact)
+        if "canvas" in started:
+            fail(submitted is not None and all(candidate.get(k) == n for k,n in started["canvas"].items()),
+                 "asset output dimensions differ from approved canvas or lacks a submitted job")
         candidate["path"] = prefix + "/candidate" + Path(candidate["path"]).suffix.lower()
         result.update(status="candidate", candidate=candidate)
     stored = attempt(root, task, attempt_id, verify_image=True)
-    fail(stored["status"] == "pending" or stored == result, "asset attempt terminal receipt is immutable")
+    fail(stored["status"] in ("pending","submitted","unconfirmed") or stored == result, "asset attempt terminal receipt is immutable")
     if artifact is not None:
         publish(root, candidate["path"], data, guard=guard)
     publish(root,prefix+"/result.json",encoded(result),guard=guard)
@@ -198,7 +243,7 @@ def read_task(project_dir, task, *, dependency_pins=None):
                      key=lambda row: (row["started_ns"],row["attempt_id"]))
     current = [row for row in history if pins is None or row["dependency_pins"] == pins]
     approvals = []
-    rank = {"candidate":"needs_review", "failed":"failed", "pending":"interrupted"}
+    rank = {"candidate":"needs_review", "failed":"failed", "pending":"interrupted","submitted":"submitted","unconfirmed":"unconfirmed"}
     status = "pending"
     scope = directory(root, f"{_PREFIX}/{task['task_id']}")
     if not current and scope.exists() and (history or any(p.name != task["fingerprint"] for p in scope.iterdir())):
@@ -206,13 +251,21 @@ def read_task(project_dir, task, *, dependency_pins=None):
     if current:
         latest = current[-1]
         status = rank[latest["status"]]
-        if latest["status"] == "pending":
+        if latest["status"] in ("pending","submitted","unconfirmed"):
             with claim(root,base(task),create=False) as acquired:
-                status = "interrupted" if acquired else "rendering"
+                status = rank[latest["status"]] if acquired else "rendering"
         approvals = inspect_decisions(root,task,current)
         if any(row["promoted"] for row in approvals):
             status = "promoted"
         elif approvals:
             status = "approved"
-    return {"task_id":task["task_id"],"fingerprint":task["fingerprint"],"status":status,
+    advisory = {}
+    if current and status == "submitted":
+        advisory["next_step"] = {"action":"recover", "task_id":task["task_id"],
+                                 "attempt_id":latest["attempt_id"], "render_plan_id":latest["render_plan_id"]}
+    elif current and (status == "unconfirmed" or (status == "interrupted" and "render_plan_id" not in latest)):
+        advisory["next_step"] = {"action":"manual_check",
+            "note":"先核对本机 ComfyUI 队列、历史和输出；此尝试没有可验证的作业绑定，不能补填 ID 或重发。"
+                   "若原图可确认，按普通导入素材单独审核并固定 SHA；若确需新候选，显式变更种子/配方后重新规划。"}
+    return {**advisory, "task_id":task["task_id"],"fingerprint":task["fingerprint"],"status":status,
             "attempts":history,"approvals":approvals,"attempt_count":len(history)}

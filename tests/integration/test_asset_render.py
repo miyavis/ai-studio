@@ -81,6 +81,11 @@ class AssetRenderTest(unittest.TestCase):
         api.submit.return_value = "mock-prompt-id"
         api.wait.return_value = {"outputs": {"8": {"images": [{"type": "output", "subfolder": "",
                                                                 "filename": "asset.png"}]}}}
+        def completed(_):
+            entry = api.wait.return_value["outputs"]["8"]["images"][0]
+            entry["filename"] = api.submit.call_args.args[0]["8"]["inputs"]["filename_prefix"] + "_00001_.png"
+            return api.wait.return_value
+        api.wait.side_effect = completed
         api.read_output.return_value = self.png
         preflight = patch.object(routing, "_live_checks")
         preflight.start()
@@ -187,13 +192,13 @@ class AssetRenderTest(unittest.TestCase):
 
         api.wait.side_effect = revoke
         receipt = render_asset(self.root, tid, plan["render_plan_id"], client=api)
-        self.assertEqual(receipt["status"], "failed", receipt)
+        self.assertEqual(receipt["status"], "submitted", receipt)
         self.assertNotIn("candidate", receipt)
         api.submit.assert_called_once()
         api.read_output.assert_not_called()
         self.assertFalse(list((self.root / "output").rglob("candidate.*")))
 
-    def test_budget_is_frozen_and_exhaustion_never_resubmits(self):
+    def test_budget_is_frozen_and_a_completed_plan_is_reused(self):
         tid = self.tid()
         prior = plan_asset_render(self.root, tid)
         self.project["production"]["asset_tasks"]["max_attempts"] = 1
@@ -206,6 +211,5 @@ class AssetRenderTest(unittest.TestCase):
         rec = render_asset(self.root, tid, plan["render_plan_id"], client=api)
         self.assertEqual(rec["status"], "candidate", rec)
         second = render_asset(self.root, tid, plan["render_plan_id"], client=api)
-        self.assertEqual(second["status"], "blocked", second)
-        self.assertIn("budget exhausted", " ".join(second["blocked_reasons"]))
+        self.assertEqual(second, rec)
         api.submit.assert_called_once()

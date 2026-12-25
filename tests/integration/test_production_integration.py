@@ -15,6 +15,12 @@ from PIL import Image
 from cli import production
 
 
+def history_for_graph(job, graph, node):
+    prefix=graph[node]["inputs"]["filename_prefix"]
+    return {"prompt":[0,job,graph,{}],"status":{"status_str":"success","completed":True},
+            "outputs":{node:{"images":[{"type":"output","subfolder":"","filename":prefix+"_00001_.png"}]}}}
+
+
 class Service:
     def __init__(self, png):
         self.png = png
@@ -33,7 +39,7 @@ class Service:
         return 'mock-prompt-id'
 
     def wait(self, prompt_id):
-        return {'outputs': {'2': {'images': [{'type': 'output', 'subfolder': '', 'filename': 'test.png'}]}}}
+        return history_for_graph(prompt_id,self.jobs[-1],'2')
 
     def read_output(self, entry):
         return self.png
@@ -127,7 +133,7 @@ class ProductionIntegrationTests(unittest.TestCase):
         pid = self.approve()
         with patch('core.production.routing.LocalVisualClient', return_value=self.service):
             take1 = self.cli('render', 1, pid)
-            take2 = self.cli('render', 1, pid)
+            take2 = self.cli('new-take', 1, pid)
         self.assertNotEqual(take1['artifact']['path'], take2['artifact']['path'])
         self.assertNotEqual(take1['attempt_id'], take2['attempt_id'])
         aid = take1['attempt_id']

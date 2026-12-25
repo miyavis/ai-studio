@@ -584,6 +584,10 @@
             "node": "4",
             "input": "prompt"
           },
+          "negative_prompt": {
+            "node": "4",
+            "input": "negative_prompt"
+          },
           "width": {
             "node": "5",
             "input": "width"

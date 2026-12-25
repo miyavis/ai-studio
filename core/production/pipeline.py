@@ -108,7 +108,7 @@ def _align_formal(formal, source, timing):
         raise Blocked('生产帧窗/时长与正式分镜本镜的已审时间不一致')
 
 
-def _context(project_dir):
+def _context(project_dir, *, _image_contracts=None, _reuse_asset_snapshot=False):
     from .assets import plan_assets
     from .routing import plan_route
 
@@ -124,6 +124,10 @@ def _context(project_dir):
     ids = [_shot_id(s.get('shot_id')) for s in shots]
     if len(ids) != len(set(ids)):
         raise Blocked('镜号重复')
+    snapshot = None
+    if _reuse_asset_snapshot and "asset_tasks" in project["production"]:
+        from core.asset_tasks.gate import AssetPlanningSnapshot
+        snapshot = AssetPlanningSnapshot(project, root)
     flow_review = None
     if 'flow' in project['production']:
         from core.asset_tasks.flows import flow_intent
@@ -132,8 +136,14 @@ def _context(project_dir):
     formal_rows, formal_error = None, None
     for shot in sorted(shots, key=lambda s: s['shot_id']):
         assets = plan_assets(project, shot, root)
-        route = (plan_route(project,shot,root,assets,_flow_snapshot=flow_review)
-                 if flow_review is not None else plan_route(project,shot,root,assets))
+        planning = {}
+        if snapshot is not None:
+            planning["_asset_snapshot"] = snapshot
+        if flow_review is not None:
+            planning["_flow_snapshot"] = flow_review
+        if _image_contracts is not None:
+            planning["_image_contracts"] = _image_contracts
+        route = plan_route(project, shot, root, assets, **planning)
         reasons = [*assets.get('blocked_reasons', []), *assets.get('warnings', []),
                    *route.get('blocked_reasons', [])]
         if assets.get('status') != 'ready' or route.get('status') != 'ready':
@@ -190,7 +200,9 @@ def _context(project_dir):
             'shots':[{'shot_id':row['shot_id'], **row['dialogue']} for row in records if 'dialogue' in row]}
     if 'asset_tasks' in project['production']:
         from core.asset_tasks.gate import asset_status
-        task_plan = asset_status(project,root)
+        task_plan = snapshot.finish() if snapshot is not None else asset_status(project,root)
+        if snapshot is not None and _path(root, "project.json").read_bytes() != raw:
+            raise Blocked("素材规划期间工程已发生变更，请重新规划")
         if task_plan['status'] != 'disabled':
             plan['asset_task_review'] = task_plan
             if task_plan['status'] == 'blocked':
@@ -203,7 +215,7 @@ def _context(project_dir):
 
 
 def plan_project(project_dir):
-    return _context(project_dir)[2]
+    return _context(project_dir, _reuse_asset_snapshot=True)[2]
 
 
 def _select(plan, sid):
@@ -341,8 +353,11 @@ def _receipts(root, pid, sid):
             data = stored['receipt']
             if not isinstance(data, dict) or _sha(_bytes(data)) != stored['sha256'] or any(data.get(k) != v for k,v in initial.items() if k != 'status'):
                 raise Blocked('尝试结果损坏：' + aid)
+            from .durable import validate_terminal
+            validate_terminal(root,p.relative_to(root).as_posix(),initial,data,is_shot=True)
         else:
-            data = initial
+            from .durable import unresolved
+            data = unresolved(root, p.relative_to(root).as_posix(), initial)
         if data.get('status') == 'rendered':
             artifact = data.get('artifact')
             if not isinstance(artifact, dict):
@@ -395,56 +410,103 @@ class _ApprovedClient:
         return self._client.read_output(entry)
 
 
-def render_shot(project_dir, sid, pid, *, client=None):
+def render_shot(project_dir, sid, pid, *, client=None, new_take=False, acknowledge_unconfirmed=None, acknowledge_prior_job=None):
     from .routing import execute_route, LocalVisualClient
+    from . import durable
+    from .shot_recovery import approved_context, lock_dir, same_effect_pending, inspect_job
+    from core.asset_tasks.ledger import storage
 
-    root, project, plan = _context(project_dir)
-    record = _select(plan, sid)
-    _match(plan, pid)
-    _review(root, plan, 'check')
+    root, project, plan, record = approved_context(project_dir, sid, pid)
     route = record['route']
-    if route['media_type'] == 'video':
-        from core.review.quality import ensure_storyboard_review
-        ensure_storyboard_review(project, root)
     def still_approved():
-        _, current_project, current = _context(root)
-        _match(current, pid)
-        _review(root, current, 'check')
-        if route['media_type'] == 'video':
-            ensure_storyboard_review(current_project, root)
-
-    aid = uuid.uuid4().hex
-    parent = _attempt_dir(root, pid, sid) / aid
-    receipt = {'schema_version': 1, 'plan_id': pid, 'shot_id': sid, 'attempt_id': aid,
-               'route_id': route['route_id'], 'started_ns': time.time_ns(), 'status': 'pending'}
-    _new(parent/'started.json', _bytes(receipt))
-    t0 = time.monotonic()
-    try:
-        guarded = _ApprovedClient(LocalVisualClient() if client is None else client, still_approved)
-        result = execute_route(project, record['shot'], root, record['assets'],
-                               client=guarded, expected_route_id=route['route_id'])
-        receipt['status'] = result.get('status')
-        if receipt['status'] not in ('rendered', 'failed', 'blocked'):
-            raise ValueError('渲染器返回了未知状态')
-        if receipt['status'] == 'rendered':
-            if result.get('route_id') != route['route_id']:
-                raise Blocked('返回的路由与审核路由不符')
-            artifact = {k: result[k] for k in ('path', 'sha256')}
-            artifact['kind'] = result.get('media_type', result.get('kind'))
-            if artifact['kind'] != route['media_type']:
-                raise Blocked('产物类型与审核计划不符')
-            _candidate_path(root, sid, result.get('render_id'), artifact)
-            _artifact(root, artifact)
-            receipt['artifact'] = artifact
-        for key in ('workflow_id', 'render_id', 'prompt_id', 'job_id', 'gpu_seconds', 'actual_cost', 'currency',
-                    'blocked_reasons', 'reason', 'error'):
-            if key in result:
-                receipt[key] = result[key]
-    except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
-        receipt.update(status='failed', error=str(exc))
-    receipt['wall_seconds'] = round(time.monotonic() - t0, 6)
-    _new(parent/'result.json', _bytes({'receipt': receipt, 'sha256': _sha(_bytes(receipt))}))
-    return receipt
+        approved_context(root, sid, pid)
+    with storage.claim(root, lock_dir(sid), create=True) as acquired:
+        if not acquired:
+            raise Blocked('镜头正在渲染或恢复')
+        still_approved()
+        attempts = _receipts(root, pid, sid)
+        outstanding = same_effect_pending(root,sid,pid,route['route_id'],attempts)
+        if outstanding:
+            item = next((r for r in outstanding if r['attempt_id']==(acknowledge_unconfirmed or acknowledge_prior_job)),
+                        outstanding[0])
+            manual = (new_take and item['status']=='unconfirmed'
+                      and acknowledge_unconfirmed==item['attempt_id'] and acknowledge_prior_job is None)
+            prior_job = (new_take and item['status']=='submitted' and item['plan_id']!=pid
+                         and acknowledge_prior_job==item['attempt_id'] and acknowledge_unconfirmed is None)
+            if not manual and not prior_job:
+                return item
+            prefix = (_attempt_dir(root, item['plan_id'], sid) / item['attempt_id']).relative_to(root).as_posix()
+            initial = storage.document(root, prefix + '/started.json')
+            evidence={}
+            if prior_job:
+                observation=inspect_job(root,sid,item['attempt_id'],item['plan_id'])
+                if observation.get('remote_state') not in ('success','error'):
+                    raise Blocked('旧作业尚无可信终态，不允许再次付费提交；先 inspect-job')
+                note='prior-plan job terminal verified by GET; explicit new-take acknowledged'
+                evidence={'acknowledged_job_id':observation['job_id'],'observed_remote_state':observation['remote_state']}
+            else:
+                note='explicit operator acknowledgement after manual queue/history inspection'
+            durable.save_result(root,prefix,initial|{'status':'abandoned','note':note}|evidence,
+                                guard=still_approved)
+            remaining=[r for r in outstanding if r['attempt_id']!=item['attempt_id']]
+            if remaining:
+                return remaining[0]
+        elif acknowledge_unconfirmed is not None or acknowledge_prior_job is not None:
+            raise Blocked('不存在匹配的待处理尝试，不接受该 ID')
+        if not new_take:
+            previous = next((x for x in reversed(attempts) if x['status'] == 'rendered'), None)
+            if previous:
+                _artifact(root, previous['artifact'])
+                return previous
+            terminal = next((x for x in reversed(attempts) if x['status'] == 'failed' and x.get('job_id')), None)
+            if terminal:
+                return terminal | {'next_step':'明确执行 new-take 才会新提交'}
+        aid = uuid.uuid4().hex
+        parent = _attempt_dir(root, pid, sid) / aid
+        prefix = parent.relative_to(root).as_posix()
+        receipt = {'schema_version': 1, 'plan_id': pid, 'shot_id': sid, 'attempt_id': aid,
+                   'route_id': route['route_id'], 'started_ns': time.time_ns(), 'status': 'pending',
+                   'submission_protocol':1}
+        storage.publish(root, prefix+'/started.json', _bytes(receipt), guard=still_approved)
+        start = dict(receipt)
+        t0 = time.monotonic()
+        guarded=None
+        try:
+            output = project['production']['workflows'][route['workflow_id']]['output']
+            guarded = durable.DispatchClient(LocalVisualClient() if client is None else client,
+                                             root, prefix, start, output, still_approved)
+            result = execute_route(project, record['shot'], root, record['assets'],
+                                   client=guarded, expected_route_id=route['route_id'])
+            receipt['status'] = result.get('status')
+            if receipt['status'] not in ('rendered', 'failed', 'blocked'):
+                raise ValueError('渲染器返回了未知状态')
+            if receipt['status'] == 'rendered':
+                still_approved()
+                if result.get('route_id') != route['route_id']:
+                    raise Blocked('返回的路由与审核路由不符')
+                artifact = {k: result[k] for k in ('path', 'sha256')}
+                artifact['kind'] = result.get('media_type', result.get('kind'))
+                if artifact['kind'] != route['media_type']:
+                    raise Blocked('产物类型与审核计划不符')
+                _candidate_path(root, sid, result.get('render_id'), artifact)
+                _artifact(root, artifact)
+                receipt['artifact'] = artifact
+            for key in ('workflow_id', 'render_id', 'prompt_id', 'job_id', 'gpu_seconds', 'actual_cost', 'currency',
+                        'blocked_reasons', 'reason', 'error'):
+                if key in result:
+                    receipt[key] = result[key]
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
+            receipt.update(status='failed', error=str(exc))
+        receipt['wall_seconds'] = round(time.monotonic() - t0, 6)
+        if receipt['status'] != 'rendered' and not (guarded and guarded.terminal_error):
+            pending = durable.unresolved(root, prefix, start)
+            if pending['status'] in ('submitted', 'unconfirmed'):
+                return pending | {'note':str(receipt.get('error') or receipt.get('blocked_reasons'))[:4096]}
+        if guarded and guarded.terminal_error and receipt['status']!='rendered':
+            _,accepted=durable.read_dispatch(root,prefix,start)
+            receipt.update(status='failed',job_id=accepted['job_id'],prompt_id=accepted['job_id'])
+        durable.save_result(root, prefix, receipt, guard=still_approved if receipt['status']=='rendered' else None)
+        return receipt
 
 
 def _known_total(receipts, key):
@@ -454,7 +516,7 @@ def _known_total(receipts, key):
     return None
 
 
-def _inspect(root, project, row, attempts, candidate):
+def _inspect(root, project, row, attempts, candidate, image_contract=None):
     from .qc import inspect_shot
     metrics = {'attempts': len(attempts)}
     for key in ('wall_seconds', 'gpu_seconds', 'actual_cost'):
@@ -467,7 +529,7 @@ def _inspect(root, project, row, attempts, candidate):
     else:
         metrics.pop('actual_cost', None)
     entry = [{**candidate['artifact'], **metrics}] if candidate else []
-    result = inspect_shot(project, row['shot'], root, entry, route=row['route'])
+    result = inspect_shot(project, row['shot'], root, entry, route=row['route'], image_contract=image_contract)
     # Attempts without an artifact (e.g. all submissions blocked) still consumed
     # wall time. Keep that observation in the same summary as other shots.
     if not candidate:
@@ -499,7 +561,8 @@ def _finished(root, pid):
 def inspect_project(project_dir, sid=None, *, report=False, aid=None, finished_seconds=None):
     from .qc import summarize_qc
 
-    root, project, plan = _context(project_dir)
+    contracts = {}
+    root, project, plan = _context(project_dir, _image_contracts=contracts)
     if finished_seconds is not None and (not report or type(finished_seconds) not in (float, int)
                                           or not math.isfinite(finished_seconds) or finished_seconds <= 0):
         raise Blocked('成片时长必须是已确认的有限正数')
@@ -518,7 +581,7 @@ def inspect_project(project_dir, sid=None, *, report=False, aid=None, finished_s
                        and (aid is None or x['attempt_id'] == aid)), None)
         if aid is not None and latest is None:
             raise Blocked('指定候选未成功渲染或不在当前计划中')
-        results.append(_inspect(root, project, row, attempts, latest))
+        results.append(_inspect(root, project, row, attempts, latest, contracts.get(row["shot_id"])))
     out = {'scope': 'current-plan-only', 'plan_id': plan['plan_id'], 'results': results, 'attempt_counts': counts}
     if not report:
         states = {r['status'] for r in results}
@@ -555,6 +618,14 @@ def inspect_project(project_dir, sid=None, *, report=False, aid=None, finished_s
                                'retried_shots': sum(r['attempt_metrics']['attempts'] > 1 for r in results),
                                'receipts': verified}
         # Includes blocked/failed/interrupted attempts even if a shot has no candidate.
+        from .shot_recovery import same_effect_pending
+        unresolved=[]
+        for row in rows:
+            current_attempts=[a for a in all_attempts if a['shot_id']==row['shot_id']]
+            unresolved.extend(same_effect_pending(root,row['shot_id'],plan['plan_id'],row['route'].get('route_id'),current_attempts))
+            unresolved.extend(a for a in current_attempts if a['status']=='interrupted_before_dispatch')
+        out['unresolved_attempts'] = [{k:a[k] for k in ('shot_id','plan_id','attempt_id','status','job_id','next_step') if k in a}
+                                      for a in unresolved]
         out['observed_attempts'] = {'total': len(all_attempts), 'wall_seconds': _known_total(all_attempts,'wall_seconds'),
                                     'gpu_seconds': _known_total(all_attempts,'gpu_seconds')}
     return out
@@ -584,7 +655,8 @@ def finish_candidate(project_dir, sid, aid, destination, *, accept_review=False,
     from .qc import inspect_shot
 
     _id(aid, 32, 'attempt_id')
-    root, project, plan = _context(project_dir)
+    contracts = {}
+    root, project, plan = _context(project_dir, _image_contracts=contracts)
     row = _select(plan, sid)
     _match(plan, plan['plan_id'])
     _review(root, plan, 'check')
@@ -594,7 +666,7 @@ def finish_candidate(project_dir, sid, aid, destination, *, accept_review=False,
         raise Blocked('指定候选不在当前计划中或未成功渲染')
     source = candidate['artifact']
     _artifact(root, source)
-    result = _inspect(root, project, row, attempts, candidate)
+    result = _inspect(root, project, row, attempts, candidate, contracts.get(sid))
     if result['status'] not in ('pass','needs_review') or (result['status'] == 'needs_review' and not accept_review):
         raise Blocked('候选未通过技术质检或尚未明确人工复核；请先查看 qc')
     dst = _path(root, destination)
@@ -612,7 +684,13 @@ def finish_candidate(project_dir, sid, aid, destination, *, accept_review=False,
     with tempfile.TemporaryDirectory(prefix='.production-finish-', dir=staging_parent) as tmp:
         temp_output = Path(tmp) / ('delivery' + dst.suffix.lower())
         finished = finish_visual(root, source['path'], temp_output.relative_to(root).as_posix(), **options)
-        delivery_qc = inspect_shot(project, row['shot'], root, [finished], route=row['route'])
+        delivery_contract = None
+        if source['kind'] == 'image':
+            measured = result['artifacts'][0]
+            delivery_contract = {'canvas': tuple(options.get(k) if options.get(k) is not None else measured[k]
+                                                  for k in ('width', 'height'))}
+        delivery_qc = inspect_shot(project, row['shot'], root, [finished], route=row['route'],
+                                  image_contract=delivery_contract)
         objective = delivery_qc['metrics']['objective_status']
         if objective != 'pass' or delivery_qc['status'] in ('blocked', 'failed'):
             failures = [x['message'] for x in delivery_qc['checks']

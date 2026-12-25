@@ -98,8 +98,35 @@ def _promotion(task,manifest):
             "approval_sha256":sha(encoded(_approval(manifest))), "registry_entry":_entry(task,manifest)}
 
 
+def _validate_legacy_canvas(root, spec, task, aid, pins):
+    """v0.8.0 candidate receipts include actual pixels but not the approved canvas.
+
+    The project supplied by production has a pinned recipe. Re-derive its canvas
+    before honoring a historical review/promotion, without resubmitting the job.
+    """
+    if not spec.get("workflow"):
+        return  # standalone ledger has no authored render contract
+    receipt = attempt(root,task,aid)
+    if receipt["status"] != "candidate" or "canvas" in receipt:
+        return
+    from ..dag import plan_asset_dag
+    from ..gate import load_project
+    from ..render import _compile
+    _,project,_ = load_project(root)
+    dag = plan_asset_dag(project)
+    specs = {item["task_id"]:item for item in dag["tasks"]}
+    fresh = specs.get(task["task_id"])
+    fail(fresh is not None and fresh["fingerprint"] == task["fingerprint"],
+         "legacy asset candidate recipe is no longer current")
+    plan,_,_,_ = _compile(root, project, {**fresh, "dependency_pins":pins}, specs, dag["max_attempts"])
+    fail(receipt["route_id"] == plan["route"]["route_id"]
+         and all(receipt["candidate"].get(k) == n for k,n in plan["canvas"].items()),
+         "legacy asset candidate route or dimensions differ from approved canvas")
+
+
 def review_candidate(project_dir, task, attempt_id, *, dependency_pins, validate_current=None):
-    root, task = root_path(project_dir),task_record(task)
+    root, spec, task = root_path(project_dir), task, task_record(task)
+    _validate_legacy_canvas(root,spec,task,attempt_id,dependency_pins)
     manifest,page,paths,guard = _manifest(root,task,attempt_id,dependency_pins,
                                          validate_current=validate_current)
     publish(root,paths[0],encoded(manifest),guard=guard)
@@ -110,7 +137,8 @@ def review_candidate(project_dir, task, attempt_id, *, dependency_pins, validate
 
 def approve_candidate(project_dir, task, attempt_id, approval_id, *, dependency_pins,
                       validate_current=None):
-    root, task = root_path(project_dir),task_record(task)
+    root, spec, task = root_path(project_dir), task, task_record(task)
+    _validate_legacy_canvas(root,spec,task,attempt_id,dependency_pins)
     ident(approval_id,64,"asset approval_id")
     manifest,page,paths,guard = _manifest(root,task,attempt_id,dependency_pins,approval_id,validate_current)
     try:
@@ -129,7 +157,8 @@ def approve_candidate(project_dir, task, attempt_id, approval_id, *, dependency_
 def promote_candidate(project_dir, task, attempt_id, approval_id, *, dependency_pins,
                       validate_current=None):
     """Record a promoted registry entry; only visual_assets registration makes it usable."""
-    root, task = root_path(project_dir),task_record(task)
+    root, spec, task = root_path(project_dir), task, task_record(task)
+    _validate_legacy_canvas(root,spec,task,attempt_id,dependency_pins)
     ident(approval_id,64,"asset approval_id")
     manifest,page,paths,guard = _manifest(root,task,attempt_id,dependency_pins,approval_id,validate_current)
     try:
@@ -148,13 +177,14 @@ def promote_candidate(project_dir, task, attempt_id, approval_id, *, dependency_
 
 def verify_promoted(project_dir, task, reference, *, dependency_pins):
     """A reserved-namespace reference is valid only with an exact current record."""
-    root, task = root_path(project_dir),task_record(task)
+    root, spec, task = root_path(project_dir), task, task_record(task)
     fail(isinstance(reference,dict), "asset registry reference must be an object")
     provenance = reference.get("asset_task")
     fail(isinstance(provenance,dict) and provenance.get("task_id") == task["task_id"]
          and provenance.get("fingerprint") == task["fingerprint"], "stale or missing asset task provenance")
     aid = ident(provenance.get("attempt_id"),32,"asset attempt_id")
     review = ident(provenance.get("approval_id"),64,"asset approval_id")
+    _validate_legacy_canvas(root,spec,task,aid,dependency_pins)
     manifest,page,paths,guard = _manifest(root,task,aid,dependency_pins,review)
     try:
         versions = checkpoint(root,paths,None)

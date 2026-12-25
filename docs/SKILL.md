@@ -9,12 +9,14 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 ---
 
 
-# 零、0.7 系列可选视觉导演工作流
+# 零、0.9.0 可选视觉导演工作流
 
 `project.production.enabled: true` 时新增独立的 `cli/production.py` 导演入口。旧项目默认沿用原有 MV/漫剧生产和 0.4 审核机制；不要将这个入口误当作自动整片音频/视频生成入口。
 
 - **新项目主力（0.8.0）**：默认采用 Z-Image-Turbo + Fun 2602 Lite（8 步、CFG 1、Lumina2、AE），使用 `examples/production-zimage/project.json` 注册文生图、pose/depth/canny、遮罩修复；不自动切换模型或丢弃身份参考。Qwen Image 2.1 + Fun 仅研究后备，多参考图/角色锁定必须显式选择且核验许可，未经商业许可不得用于商业生产。当前 432×768 GPU 实测已通过技术输出；高强度深度/姿态可能出现黑脸，参考实测先试 Pose 0.55–0.70、Depth 0.55、Canny 0.8、精准遮罩修复 0.65，按镜人工核对视角/身份及像素；旧项目及审批图保持不变。参见 PRODUCTION_GUIDE 第 0 节。
 - **Krea 2 Turbo 美术分支**：使用 `krea-art` 明确指定无控制/参考素材的概念、封面或镜头，独立素材任务可选 `asset-art`。8 步 / CFG 1 / euler / simple，不能静默忽略参考、遮罩或负面词；Krea 社区许可及实际使用条件独立核验，必须经过既有审批。432×768 本机实测文生图及素材任务候选都通过（8.0/8.1s），尚非高分辨率或连续角色质量保证。Z-Image 仍为主力，Qwen 研究备用。
+- **0.9.0 正式镜头恢复与静帧超分**：正式镜头重复 render 不重抽；submitted 用 recover 原作业；unconfirmed 必须人工查队列，只有明确 new-take 和对应人工确认才能另起。新 plan_id 与旧 route_id 相同也不重复提交；旧计划仅 inspect-job 只读核验，不能晋升旧结果。原生 ImageSR 2× 仅在当前批准且技术合格 RGB 静帧上派生；`upscale-plan` 读计划，`upscale-render --accept-source-review` 明确批准原图，`upscale-recover` 查询原作业，`upscale-qc` 独立人工验收，`upscale-finish --accept-review` 独立交付。不要自动下载、修改源图、拼接音轨或把静帧超分逐帧套到视频。ForecastCache 仅研究预览的 `forecast-benchmark` 只读对照，不可正式渲染。实机仍待验证。
+- **0.9.0 可靠性修复（整合原计划 0.8.1）**：已编译的可证明静帧画布必须与候选尺寸一致，不能靠后期缩放掩盖错误；所有声明 source+mask 的静帧修复必须黑区 RGB 完全保留。项目 style_suffix 进入真实正向图，明确负词仅在已绑定且有效的 CFG>1 路线上应用，Turbo CFG1 只接受空/未设负词。素材 submitted 只显式 recover 原作业，unconfirmed 先查本机队列/历史，绝不自动重发；看板只提供已核验的人工下一步，不自动批准、晋升或应用。详见两份指南。
 - **资产**：先人工批准参考图，再设置角色 cast、场景 scene_id、每镜 `production.assets` 的机位/视角/服饰/表情/版本、已有姿态/深度/边缘图、分镜首帧或局部修复源图和灰度遮罩。任何缺失、不匹配或未批准的素材都不能忽略或自动替代。
 - **路由**：每镜可选 dialogue、action、establishing、climax、mv、standard，或明确指定已登记的本地视觉工作流。工作流必须固定路径、版本、SHA-256，声明真实输入槽/输出槽，不能猜测未知控制节点。文生图、单参考和 2/3/4 图参考、原生/参考遮罩修复以及 Fun ControlNet 三路均已在本机进行合成素材 GPU 小样验证；复杂自定义图和具体商业成片仍需按实际模型及素材验收，MV 首尾帧 H3 仅已通过只读预检。
 - **审批**：先执行 `python -m cli.production <工程目录> plan`；使用返回的完整 plan_id 执行 `review <plan_id>`，打开冻结的 HTML 逐镜核对，人工批准后再执行 `approve <plan_id>`。变更任何项目、模板、角色图或控制素材，必须重新规划和批准。视频还须能证明实际首帧和已批准分镜帧匹配，启用 0.4 正式分镜时不可绕过。

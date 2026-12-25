@@ -48,7 +48,10 @@ class AssetWorkflowTest(unittest.TestCase):
     def render(self,tid,color):
         pl=self.command('render-plan',tid); api=Mock()
         api.capabilities.return_value={}; api.upload_image.return_value='frozen.png'; api.submit.return_value='job'
-        api.wait.return_value={'outputs':{'8':{'images':[{'type':'output','filename':'fake.png','subfolder':''}]}}}
+        def completed(_):
+            prefix=api.submit.call_args.args[0]['8']['inputs']['filename_prefix']
+            return {'outputs':{'8':{'images':[{'type':'output','filename':prefix+'_00001_.png','subfolder':''}]}}}
+        api.wait.side_effect=completed
         b=io.BytesIO(); Image.new('RGB',(64,80),color).save(b,format='PNG'); api.read_output.return_value=b.getvalue()
         with patch.object(routing,'_live_checks'):
             receipt=render_asset(self.root,tid,pl['render_plan_id'],client=api)

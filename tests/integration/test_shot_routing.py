@@ -14,9 +14,9 @@ from PIL import Image
 from core.production import routing
 
 
-def png(color="red"):
+def png(color="red", size=(8, 8)):
     buf = io.BytesIO()
-    Image.new("RGB", (8, 8), color).save(buf, format="PNG")
+    Image.new("RGB", size, color).save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -211,6 +211,8 @@ class ShotRoutingTests(unittest.TestCase):
                 info[cls] = {"input":{"required": fields}}
             info[cls]["output"] = output_types.get(cls, [])
         self.client.history["outputs"]["8"] = self.client.history["outputs"].pop("9")
+        latent = graph["5"]["inputs"]
+        self.client.data = png("blue", (latent["width"], latent["height"]))
         result = self.run_route(self.plan()["route_id"])
         self.assertEqual(result["status"], "rendered", result)
         submitted = self.client.graphs[0]

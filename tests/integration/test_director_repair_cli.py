@@ -36,7 +36,8 @@ class RepairCommandTests(unittest.TestCase):
             "SaveImage": {"input": {"required": {"images": ["IMAGE"], "filename_prefix": ["STRING"]}}, "output": [], "output_node": True}}
         client.upload_image.return_value = "local-input.png"
         client.submit.return_value = "fake"
-        client.wait.return_value = {"outputs": {"2": {"images": [{"type": "output", "subfolder": "", "filename": "fake.png"}]}}}
+        from tests.integration.test_production_integration import history_for_graph
+        client.wait.side_effect = lambda job: history_for_graph(job,client.submit.call_args.args[0],"2")
         client.read_output.return_value = (self.root / "ref.png").read_bytes()
         self.receipt = pipeline.render_shot(self.root, 1, self.pid, client=client)
         self.assertEqual(self.receipt["status"], "rendered", self.receipt)

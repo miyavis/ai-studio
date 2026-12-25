@@ -147,19 +147,77 @@ def asset_status(project,root,*,dag=None,only_ids=None,include_ledger=False):
     return {**dag,'tasks':rows,'all_approved':all(t['status']=='approved' for t in rows)}
 
 
-def shot_gate(project,shot,root,asset_plan):
-    dag=plan_asset_dag(project)
+class AssetPlanningSnapshot:
+    """Request-local snapshot for advisory plan_project; never pass to execution."""
+
+    def __init__(self, project, root):
+        self._project = project
+        self._root = Path(root).resolve(strict=True)
+        self._dag = plan_asset_dag(project)
+        self._status = asset_status(project, self._root, dag=self._dag)
+        self._finished = False
+        if self._dag.get('status') == 'ready':
+            self._shots = {shot['shot_id']: shot for shot in project['shots']}
+            self._requirements = {req['shot_id']: req for req in self._dag['shot_requirements']}
+            self._rows = {row['task_id']: row for row in self._status['tasks']}
+            self._order = {tid: i for i, tid in enumerate(self._rows)}
+            self._closures = {}
+
+    def _binding(self, project, shot, root):
+        if self._finished or project is not self._project or Path(root).absolute() != self._root:
+            raise ValueError('素材计划快照只用于原始只读请求')
+        if self._dag.get('status') != 'ready':
+            return self._dag, False, None, []
+        sid = shot.get('shot_id')
+        member = self._shots.get(sid) == shot
+        req = self._requirements.get(sid) if member else None
+        if req is None:
+            return self._dag, member, None, []
+        direct = tuple(req['task_ids'])
+        if direct not in self._closures:
+            needed = set()
+            pending = list(direct)
+            while pending:
+                tid = pending.pop()
+                if tid not in needed:
+                    needed.add(tid)
+                    pending.extend(self._rows[tid]['dependencies'])
+            self._closures[direct] = [self._rows[tid] for tid in sorted(needed, key=self._order.__getitem__)]
+        return self._dag, member, req, self._closures[direct]
+
+    def finish(self):
+        """Revalidate current files and provenance, retaining the one resolved DAG."""
+        if self._finished:
+            raise ValueError('素材计划快照不得跨请求复用')
+        self._finished = True
+        current = asset_status(self._project, self._root, dag=self._dag)
+        if current != self._status:
+            raise ValueError('素材文件或审批在规划期间变化；请重新规划')
+        return current
+
+
+def shot_gate(project,shot,root,asset_plan,*,_snapshot=None):
+    if _snapshot is not None:
+        dag, member, req, scoped_rows = _snapshot._binding(project, shot, root)
+    else:
+        dag = plan_asset_dag(project)
+        member = False
+        req = None
+        scoped_rows = []
+        if dag.get('status') == 'ready':
+            member = any(item==shot for item in project.get('shots',[]))
+            if member:
+                req = next((s for s in dag['shot_requirements'] if s['shot_id']==shot.get('shot_id')),None)
+            if req is not None:
+                scoped_rows = asset_status(project, root, dag=dag, only_ids=req['task_ids'])['tasks']
     if dag.get('status')=='disabled': return None
     if dag.get('status')!='ready':
         return {'status':'blocked','blocked_reasons':dag.get('blocked_reasons') or ['素材 DAG 无效']}
-    sid=shot.get('shot_id')
-    if not any(item==shot for item in project.get('shots',[])):
+    if not member:
         return {'status':'blocked','blocked_reasons':['必须使用当前项目内镜头，重新规划']}
-    req=next((s for s in dag['shot_requirements'] if s['shot_id']==sid),None)
     if req is None: return {'status':'blocked','blocked_reasons':['镜头不在素材 DAG 中']}
-    status=asset_status(project,root,dag=dag,only_ids=req['task_ids'])
-    rows={t['task_id']:t for t in status['tasks']}; reasons=[]; pins=[]; consumed=[]
-    for t in status['tasks']:
+    rows={t['task_id']:t for t in scoped_rows}; reasons=[]; pins=[]; consumed=[]
+    for t in scoped_rows:
         if t['status']!='approved':
             reasons.append(f"{t['kind']}/{t['asset_id']} {t['variant']}: " + '; '.join(t['reasons']))
         else:

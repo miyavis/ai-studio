@@ -1,0 +1,2 @@
+# The packaged native ImageSR recipe has a fixed reviewed SHA-256.
+workflows/image/production_kandinsky_imagesr_2x_api.json text eol=lf
