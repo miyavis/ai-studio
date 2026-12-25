@@ -281,3 +281,11 @@ python -m cli.production <项目目录> report
 ## 版本发布
 
 主分支 `main` 的提交会先运行离线测试。只有 CHANGELOG 最新稳定版本比所有现有版本标签更新，GitHub Actions 才会自动创建同一经过测试提交的版本 Tag 和 Release；版本已存在则跳过，不重复发布、不覆盖旧标签。发布新版本时调整 CHANGELOG 顶部的 `## [x.y.z]` 标题并写清版本说明，普通提交无需改版本号。已有标签若尚无 Release，可使用 Actions 的手动执行指定标签恢复；已发布的 Release 不修改。
+
+## 开源协议 / License
+
+本仓库由 AI Studio 作者有权授权的自有代码、文档和工作流配置采用 [Apache License 2.0](LICENSE)，版权与第三方许可说明见 [NOTICE](NOTICE)。
+
+Apache-2.0 允许在遵守协议条款的前提下使用、修改、分发及商用项目代码。ComfyUI、第三方节点、模型及权重、依赖和外部工作流组件仍遵循其各自许可；例如 Qwen-Image-2.1 研究许可及 Krea 2 社区许可的使用限制不会因本仓库采用 Apache-2.0 而改变。模型和素材的授权需单独核验，用户项目及生成的媒体不因使用 AI Studio 而自动适用本协议。
+
+Project-authored code, documentation and workflow configuration that the project authors have rights to license are available under Apache-2.0. Third-party components, models, weights and assets retain their own licenses; this repository's software license does not grant rights to user projects or generated media.

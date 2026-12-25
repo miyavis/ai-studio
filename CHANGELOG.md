@@ -4,6 +4,10 @@
 > 本文件记录累计版本变更；`0.1.0` 段为基线累计记录。
 > 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+- 为 AI Studio 自有代码、文档及工作流配置加入 Apache-2.0 许可，新增 LICENSE、NOTICE 及第三方模型和素材许可边界说明。
+
 ## [0.9.0] - 2026-12-25
 
 - 正式单镜持久化 POST 意图与已接受 ID，进程/超时恢复仅 GET 原作业；同计划重跑复用候选，显式 new-take 才新提交。未知 ID 保留人工核验记录，单镜 OS 锁阻断并行重发，跨计划同效果未解决记录也阻断普通 render。过期计划仅 inspect-job（GET-only）核验，明确终态和 new-take 确认才另起。正常 wait 和恢复统一核验实际原图/ID/输出，终态新收据读取需完整 accepted 证据。
