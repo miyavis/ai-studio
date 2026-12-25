@@ -1,4 +1,6 @@
-# AI 漫剧 & MV 操作手册（0.7.1，秋叶整合包）
+# AI 漫剧 & MV 操作手册（秋叶启动示例）
+
+> 本文保留秋叶操作示例。官方 Desktop / Portable / 原生安装请优先参照 [ComfyUI 环境配置](COMFYUI_ENVIRONMENT.md)，节点和模型依赖仍按实际服务检测。
 
 > **全自动工作流全景**：
 > 在**豆包桌面端**一句话提出脑洞 ➔ 豆包自动写微小说/原创歌词并交互确认 ➔ 豆包自动在本地建目录并写入 `project.json` ➔ 豆包自动调用 **PowerShell 启动器 (`scripts/启动漫剧生产.ps1` / `scripts/启动MV生产.ps1`)** 拉起秋叶整合包 Python ➔ 自动驱动 ComfyUI 完成 **ACE-Step 1.5 防乱补生歌/配乐 ➔ 清理显存 ➔ 文生图锁定主角外貌绘首帧 ➔ 清理显存 ➔ MiniMax H3 导演台（2步极速 + 高潮二采）按节拍出视频 + 导出本地时间轴歌词** ➔ 自动合成或进剪映成片！
@@ -70,17 +72,20 @@ D:\AI_Studio\
 └── 启动MV生产.bat                   <-- CMD 批处理启动器（已自动委托给 .ps1，支持拖拽文件夹）
 ```
 
-### 2. 秋叶整合包专属配置要点（必看！）
+### 2. 秋叶整合包配置示例
 在秋叶绘世启动器中启动 ComfyUI 前，请确认以下 3 项设置：
-1. **显存模式保持默认**：秋叶启动器「高级选项」中，显存模式选 **`正常 (normalvram)`**（脚本每阶段结束会自动调 `/free` 释放显存，切勿选 `lowvram` 否则速度极慢）。
+1. **显存模式保持默认**：秋叶启动器「高级选项」中，优先保留该版本默认显存模式，根据硬件、模型和实测调整；不要直接将旧整合包参数套用到官方新版本。
 2. **路径配置（已改为自动探测，不再手改代码）**：
    在 `D:\AI_Studio\` 下新建/编辑 **`config.json`**，留空即自动探测：
 
    ```json
    {
      "studio_dir": "D:\\AI_Studio",
+     "studio_python": "",
      "aki_python": "",
-     "comfy_url": "http://127.0.0.1:8188",
+     "comfy_url": "",
+     "comfy_root": "",
+     "comfy_input": "",
      "comfy_output": "",
      "fps": 24,
      "delivery_size": { "comic": [768, 1376], "mv": [1376, 768] },
@@ -100,8 +105,8 @@ D:\AI_Studio\
 
    > 漫剧默认走 Pika H3 Flex Ref2VA，每镜使用关键帧作角色/场景参考，不生成尾帧。`lip_sync: true` 且画内角色可见时，Qwen3-TTS / Edge-TTS 音频既作为 Ref2VA 口型参考，也作为最终对白混音，因此声线一致。MV 逐镜裁切对应歌曲区间作 Pika 音频参考，成片继续使用完整歌曲。把 `h3_backend` 设为 `pi_h3_fl2va` 可切回回退路径；漫剧画内对白由 H3 原生生成，音色与外部 TTS 不保证一致。
 
-   - `aki_python` 留空时，启动器会按「环境变量 `COMFY_PYTHON` → 扫描 C~G 盘 `ComfyUI-aki*\python\python.exe`」自动找。
-   - `comfy_output` 留空时，脚本由 `python.exe` 向上两级反推 `\ComfyUI\output`。
+   - Python 路径优先 studio_python / COMFY_PYTHON / aki_python，留空时共享启动器自动检测。
+   - 输入、输出路径根据当前服务实际启动参数和安装布局验证；无法确定时填写绝对路径。
 3. **工作流节点规范**：
    - **音频工作流 (`workflows/audio/acestep_api.json`)**：末尾接 **`SaveAudio`** 或 **`SaveAudioAdvanced`**，不能用仅能试听不存盘的 `PreviewAudio`。
    - **默认视频工作流 (`workflows/video/h3_pika_ref2va_api.json` / `workflows/video/h3_pika_ref2va_mv_api.json`)**：MiniMax H3 Ref2VA INT8 底模 + `pika_h3_flex_ref2va_v1_bf16` LoRA，`LCM` / 6 步 / CFG 1.0；Director 时间线按镜写入参考图，漫剧画内对白镜写入 TTS，MV 演唱镜写入对应歌曲区间作为音频参考。末尾使用 **`SaveVideo`** 或 **`VHS_VideoCombine`**。
@@ -123,7 +128,7 @@ D:\AI_Studio\
 
 ## 第一步：全自动使用方式（推荐：全程在豆包内对话完成）
 
-确保秋叶 ComfyUI 整合包在后台运行后，直接在豆包里对话即可：
+确保所选 ComfyUI 实例在后台运行并通过依赖检测后，直接在豆包里对话即可：
 
 1. **发起竖屏漫剧任务**：
    > *“帮我用 AI 漫剧导演技能做一集漫剧：剧名《冰河末世》，第 1 集。主角是表面病弱实则杀伐果断的银发少年，穿黑色长风衣。脑洞是全球进入冰河末世，所有人都冻成冰雕，只有我觉醒了无限恒温安全屋系统，前女友跪在雪地里求我开门。”*

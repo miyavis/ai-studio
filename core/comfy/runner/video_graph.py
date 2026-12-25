@@ -80,7 +80,7 @@ def _pika_workflow_preflight(wf: dict, object_info: dict) -> str:
 
 
 def pika_task_type(workflow):
-  info = comfy._get_json(f"{comfy.COMFY_URL}/object_info", timeout=15, operation="Pika 工作流预检", retries=0)
+  info = comfy._get_json(f"{comfy.endpoint()}/object_info", timeout=15, operation="Pika 工作流预检", retries=0)
   return _pika_workflow_preflight(workflow, info)
 
 
@@ -88,7 +88,7 @@ def _h3_fl2v_task_type() -> str:
   fallback = "fl2v — 首尾帧生视频(First-Last Frame)"
   try:
     with urllib.request.urlopen(
-        f"{comfy.COMFY_URL}/object_info/MiniMaxH3Director", timeout=15) as resp:
+        f"{comfy.endpoint()}/object_info/MiniMaxH3Director", timeout=15) as resp:
       info = json.load(resp)["MiniMaxH3Director"]
     for label in info["input"]["required"]["task_type"][0]:
       if str(label).lower().startswith("fl2v"):

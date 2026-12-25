@@ -525,7 +525,7 @@ def _frame_jobs(wf_path, project, shots, keyframes_dir, mode, stage, anchor_ref=
     for key, sid, spec, _, params in tasks:
         res = results.get(key) or {}
         if res.get("status") != "success" or not save_history(
-                store, stage, sid, spec, res.get("history") or {}, comfy.COMFY_OUTPUT_DIR, params):
+                store, stage, sid, spec, res.get("history") or {}, comfy.output_dir(), params):
             failed.append(sid)
     if tasks:
         comfy.free_vram()

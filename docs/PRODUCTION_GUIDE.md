@@ -1,4 +1,4 @@
-# ai-studio 0.9.0：视觉导演工作流
+# ai-studio 0.9.1：视觉导演工作流
 
 可选的本地 ComfyUI 视觉生产入口。已有工程的 `cli/run_mv.py`、`cli/run_comic.py` 和 0.4 审核方式保持不变；不要在没有实机验证的情况下把新图当作已通过的生产工作流。新入口不生成音频，默认视觉收尾静音。
 
@@ -107,7 +107,7 @@ Fun 相同双人深度代理图：Z-Image 0.9 约 12.03s，Qwen 0.9 约 54.59s�
 }
 ```
 
-此模板只支持无参考资产的文生图；需要已安装 Qwen Image 2.1 模型、编码器、VAE 和 TextEncodeQwenImage21 节点。使用现有 `config.json`，`comfy_url` 必须指向本机 loopback（如 `http://127.0.0.1:8188`），`comfy_output` 对应实际本机 ComfyUI 输出目录。规划时不会连接或入队，render 时检查服务报告的节点、模型、输入、输出类型与图结构；不支持或缺失即阻断，而非改用其他模型。
+此模板只支持无参考资产的文生图；需要已安装 Qwen Image 2.1 模型、编码器、VAE 和 TextEncodeQwenImage21 节点。使用现有 `config.json`，留空自动检测唯一的本机服务，也可明确 `comfy_url`（loopback）及实际 `comfy_output`；详情见 [环境检测](COMFYUI_ENVIRONMENT.md)。规划时不会连接或入队，render 时检查服务报告的节点、模型、输入、输出类型与图结构；不支持或缺失即阻断，而非改用其他模型。
 
 ## 2. 0.5：多视角资产、结构控制与局部修复
 
@@ -307,7 +307,7 @@ python -m cli.production <项目目录> repair-plan 1 <attempt_id> hand --workfl
 
 `--workflow` 可指定登记图；`--max-attempts` 默认 3，表示当前计划已观察尝试数与本次建议阶段的预算，不是跨新计划的持久自动限额。`ready` 仅代表静态可行建议，`automatic:false`；若条件不足则 `blocked` 或 `needs_review`。输出固定候选 attempt、plan、route 和 SHA，包含 `full_quality.shot_production` 更新建议，只有确实证明宽高进入保存图的采样器、无固定控制/遮罩坐标并且预算允许，才给可选 `preview`。先人工看选中的低成本预览，再按需要应用高质量配置。应用任何建议都要人工修改项目，重新 `plan`、`review`、`approve`；新尝试不覆盖原候选。此命令不修改文件、不提交 GPU、不自动评分、没有自动重试。
 
-## 10. 对白与口型导演（0.8.0，独立预检）
+## 10. 对白与口型导演
 
 导演时间轴必须先于视频任务。对于已有且获授权的对白录音或演唱片段，在对应镜头 `production.dialogue` 显式写入（摘要为示意，须换成真实 SHA-256）：
 
@@ -332,22 +332,43 @@ python -m cli.production <项目目录> repair-plan 1 <attempt_id> hand --workfl
 - `python -m cli.director <项目> dialogue <镜号>` 独立只读计划，给出口部可见性提醒、正反打/听众反应建议。`cli.production plan/review` 冻结作者意图与批准的源文件，但 `binding_status: advisory_only` 表示视觉渲染路线没有绑定或生成该音轨。已有 Pika/pi-H3 旧渲染器若不能证明精确批准输入和区间，不可携带新 opt-in 直接执行；无新字段的老项目默认路径不变。
 - 原生 MiniMax H3 FL2VA 与 Ref2VA 是联合音画模型，参考音频不是逐采样复制的保证；需要同步已有录音或歌曲时，应先固定原始授权音轨，再按 [MiniMax 官方音频参考说明](https://code.minimax.io/tools/minimax-h3-video) 实际比较时间轴。新预检不提交 H3、MuseTalk 或其他音频/视频模型，不代表 H3 真实口型已通过。
 
-## 11. 口型专项质检与局部修复（0.8.0）
+### 独立对白音轨绑定（0.9.1）
+
+这条 opt-in 单镜路径仅处理已有且明确批准的 PCM WAV、PNG 参考图和既定镜头时长；不合成声音，不自动执行 ComfyUI 工作流。当前要求 24fps 整帧、满足 H3 帧格及受控画幅合同；审批、输入或区间改变必须重新规划。已有正式 quality / 素材 DAG / flow 项目仍保持原审查闸门，不用本入口旁路。
+
+```powershell
+python -m cli.dialogue_take <项目> plan 1
+python -m cli.dialogue_take <项目> prepare 1 --plan-id <id>
+python -m cli.dialogue_take <项目> stage 1 --plan-id <id>
+# 此处是独立的人工实机验收阶段；本 CLI 不提交模型任务。
+python -m cli.dialogue_take <项目> review 1 --plan-id <id> --prompt-id <job> --video-sha256 <sha>
+python -m cli.dialogue_take <项目> finish 1 --plan-id <id> --prompt-id <job> --video-sha256 <sha>
+```
+
+- plan/prepare 固定项目、批准原音频及完整样本区间、参考图、横竖画幅、具体 API 图与 SHA。dialogue/singing 绑定对应片段到 Pika refAudios；voiceover 只后配，none 不带音轨。准备包的输出链不连接模型生成音轨。
+- stage 仅将图的实际依赖复制到已选本机实例输入，拒绝同名异内容及错误实例；既有旁白录音不作为模型输入。
+- review/finish 只读查原 prompt history，验证成功、完整图、唯一保存视频、当前输入 SHA、人选候选 SHA、实际画幅、帧数和静音输出。history 能证明图记录及当前 staged 字节，不能证明运行时读取的每个字节或真实口型准确率。
+- review 可额外传入绑定视频 SHA 的 `--roi` 或 `--observations`，只给人工审片或活动代理；独立 `take_review_id` 不是正式 production repair 凭据。finish 仅拼接已经批准的同一原音区间，保留其样本，其他部分不补造声音，独立候选和收据不可覆盖，不自动晋升。
+- 当前仅云端历史 mock、真实静音视频与静音 PCM 夹具验证；实际 H3 音轨参考、唇形和画质需 RTX 5070 实机验收。
+
+## 11. 口型专项质检与局部修复
 
 针对当前已审批视频尝试（`render` receipt 的 `attempt_id`）：
 
 ```powershell
-python -m cli.production <项目> lip-qc 1 <attempt_id> --roi '{"x":0.30,"y":0.55,"width":0.24,"height":0.15,"approved":true,"locked_framing":true}'
+python -m cli.production <项目> lip-qc 1 <attempt_id> --roi '{"x":0.30,"y":0.55,"width":0.24,"height":0.15,"approved":true,"locked_framing":true,"video_sha256":"实际候选摘要"}'
 ```
 
-ROI 为经人工核对的镜头全程固定嘴部矩形，归一化坐标仅作活动代理，不能自动识别说话人或定位动漫脸。也支持 `--observations '{"video_sha256":"实际候选摘要","approved":true,"samples":[[0.0,0.1,0.9],...]}'`，每项为相对于窗口起点的秒数、0–1 口部活动、0–1 置信度；两者只能选一种。报告依据已批准片段、真实候选 SHA、采样覆盖、音频能量与口部活动；对齐偏移搜索 ±0.5 s、50 ms 步长，不能解释为音素级准确率。单人对白 1–30 秒、固定框视频帧率至少 20 fps、有效配对覆盖至少 80% 才有可解释代理；静音、混合音乐/演唱、画外音、多说话人及明显位移需人工审核。`needs_review` 为正常人工审核状态，即便代理没有发现异常；没有可信观测不输出分数。
+ROI 为经人工核对并绑定当前视频 SHA 的镜头全程固定嘴部矩形，归一化坐标仅作活动代理，不能自动识别说话人或定位动漫脸。也支持 `--observations '{"video_sha256":"实际候选摘要","approved":true,"samples":[[0.0,0.1,0.9],...]}'`，每项为相对于窗口起点的秒数、0–1 口部活动、0–1 置信度；两者只能选一种。报告依据已批准片段、真实候选 SHA、采样覆盖、音频能量与口部活动；对齐偏移搜索 ±0.5 s、50 ms 步长，不能解释为音素级准确率。单人对白 1–30 秒、固定框视频帧率至少 20 fps、有效配对覆盖至少 80% 才有可解释代理；静音、混合音乐/演唱、画外音、多说话人及明显位移需人工审核。`needs_review` 为正常人工审核状态，即便代理没有发现异常；没有可信观测不输出分数。
 
 如果人工检查确认嘴部仍有缺陷，且**已有合法、已批准的全长对齐静音修复视频**与全画布灰度 PNG 口部遮罩，可做显式无损合成：
 
 ```powershell
-python -m cli.production <项目> mouth-repair-plan 1 <attempt_id> --patch '{"path":"review/mouth-patch.mkv","sha256":"实际摘要","approved":true}' --mask '{"path":"review/mouth-mask.png","sha256":"实际摘要","approved":true}' --start-frame 8 --end-frame 36
-python -m cli.production <项目> mouth-repair-apply 1 <attempt_id> <repair_id> --patch '{"path":"review/mouth-patch.mkv","sha256":"实际摘要","approved":true}' --mask '{"path":"review/mouth-mask.png","sha256":"实际摘要","approved":true}' --start-frame 8 --end-frame 36
+python -m cli.production <项目> mouth-repair-plan 1 <attempt_id> --patch '{"path":"review/mouth-patch.mkv","sha256":"实际摘要","approved":true}' --mask '{"path":"review/mouth-mask.png","sha256":"实际摘要","approved":true}' --start-frame 8 --end-frame 36 --lip-review-id <id> --lip-review-evidence '<lip-qc 输出的 lip_review_evidence JSON>' --confirm-lip-defect
+python -m cli.production <项目> mouth-repair-apply 1 <attempt_id> <repair_id> --patch '{"path":"review/mouth-patch.mkv","sha256":"实际摘要","approved":true}' --mask '{"path":"review/mouth-mask.png","sha256":"实际摘要","approved":true}' --start-frame 8 --end-frame 36 --lip-review-id <id> --lip-review-evidence '<lip-qc 输出的 lip_review_evidence JSON>' --confirm-lip-defect
 ```
+
+对显式 production.dialogue 的严格镜头，lip-qc 返回 lip_scope_id（锁定材料及区间）、lip_review_id（锁定实际规范化检查证据与报告）及 lip_review_evidence。上述 plan/apply 必须携带完整 evidence 和人工缺陷确认，分别实际复跑质检，核对报告摘要及审批；不接受仅有 scope ID、伪造/变更报告、过期候选或撤批。旧无该字段的镜头保持原流程。
 
 只在记录的半开帧区间 `[8,36)` 内按遮罩合成；黑区和区间外的解码 RGB 完全不变，白区允许替换，灰区混合。要求原视频与修复视频同画幅/帧数/帧率、口部固定内侧小区域（非零 bbox 至多画面 12.5%），最多 20 秒、480 帧、768 MiB RGB；移动脸没有可靠跟踪则不可用固定遮罩。先查看 plan 的原片、补片、遮罩、帧范围及 repair_id，明确批准后才 apply。输出独立 `output/production/mouth_repairs/.../candidate.mkv`（FFV1 无损、无音轨），校验全部解码像素和时间规格后发布，旧候选永不覆盖；不会自动晋升到正式交付，也不会擅自复制/重建配音。需要配回原声时只使用已批准的已有素材并另外确认对轴。
 

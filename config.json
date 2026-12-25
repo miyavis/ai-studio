@@ -1,7 +1,7 @@
 {
   "studio_dir": "",
   "aki_python": "",
-  "comfy_url": "http://127.0.0.1:8188",
+  "comfy_url": "",
   "comfy_output": "",
   "fps": 24,
   "delivery_size": {
@@ -32,5 +32,8 @@
     "camera_template": "error",
     "prompt_lint": "error"
   },
-  "_说明": "studio_dir / aki_python / comfy_output 全部留空即全自动动态探测，整套文件夹复制到任何路径都能直接运行。"
+  "_说明": "配置留空时仅自动检测已选定的本机 ComfyUI；无法确认路径时填写 comfy_root 或 comfy_input/comfy_output。aki_python 仍作为旧启动器配置兼容。",
+  "studio_python": "",
+  "comfy_root": "",
+  "comfy_input": ""
 }

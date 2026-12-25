@@ -770,11 +770,11 @@ def _output_entry(entry, kind):
 class LocalVisualClient:
     """Thin adapter around the configured *local* ComfyUI and its output directory."""
     def __init__(self):
-        url = urlsplit(comfy_client.COMFY_URL)
+        url = urlsplit(comfy_client.endpoint())
         _need(url.scheme in ("http", "https") and url.hostname in ("localhost","127.0.0.1","::1")
               and not (url.username or url.password or url.query or url.fragment),
               "production adapter requires loopback ComfyUI; no remote fallback")
-        self.output_root = Path(comfy_client.COMFY_OUTPUT_DIR).resolve()
+        self.output_root = comfy_client.output_dir()
         _need(self.output_root.is_dir() and self.output_root != comfy_client.BASE_DIR.resolve(),
               "set config.json comfy_output to the actual local ComfyUI/output directory")
         self.prefix = None
@@ -787,7 +787,7 @@ class LocalVisualClient:
         prefix, = [n["inputs"].get("filename_prefix") for n in graph.values() if n["class_type"] in _OUTPUT]
         _need(isinstance(prefix, str) and re.fullmatch(r"production_[0-9a-f]{32}", prefix), "invalid output prefix")
         self.prefix = prefix
-        return comfy_client.queue_prompt(graph)
+        return comfy_client.queue_prompt(graph, preflight=False)  # already checked before durable dispatch
     def wait(self, job):
         return comfy_client.wait_for_completion(job)
     def read_output(self, entry):

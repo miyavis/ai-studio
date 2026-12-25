@@ -229,7 +229,7 @@ def _collect(tasks, status, fingerprints, quality_jobs, quality_store, label, ou
         try:
           if result.get("status") != "success":
             raise RuntimeError(result.get("error") or "无有效渲染结果")
-          with verified_visual_output(result.get("history") or {}, comfy.COMFY_OUTPUT_DIR, out_dir) as staged:
+          with verified_visual_output(result.get("history") or {}, comfy.output_dir(), out_dir) as staged:
             require_current(sid)
             if quality_store:
               _sid, spec, params = quality_jobs[key]
@@ -250,7 +250,7 @@ def _collect(tasks, status, fingerprints, quality_jobs, quality_store, label, ou
         sid, spec, params = quality_jobs[key]
         try:
           rows = save_history(quality_store, "video", sid, spec,
-                              result.get("history") or {}, comfy.COMFY_OUTPUT_DIR, params) if result.get("status") == "success" else []
+                              result.get("history") or {}, comfy.output_dir(), params) if result.get("status") == "success" else []
           if not rows:
             raise RuntimeError(result.get("error") or "无有效候选视频")
           if status.get(sid) != "failed":

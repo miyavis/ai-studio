@@ -175,7 +175,7 @@ def prepare_mv_graph(path, *, capabilities=None):
   graph = json.loads(source_bytes)
   validate_visual_graph(graph, client.FPS)
   caps = capabilities if capabilities is not None else client._get_json(
-      f"{client.COMFY_URL}/object_info", timeout=20, operation="MV FL2VA 工作流预检", retries=0)
+      f"{client.endpoint()}/object_info", timeout=20, operation="MV FL2VA 工作流预检", retries=0)
   if not isinstance(caps, dict) or "MiniMaxH3Director" not in caps:
     raise ValueError("ComfyUI 缺少 MiniMaxH3Director")
   # Director uses BDGROUP for UI labels, not graph sockets. Accept only its

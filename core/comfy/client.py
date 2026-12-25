@@ -45,33 +45,109 @@ def _load_cfg() -> dict:
 CFG = _load_cfg()
 
 
-def detect_python() -> str:
-  cand = CFG.get("aki_python") or os.environ.get("COMFY_PYTHON") or ""
-  if cand and Path(cand).exists():
-    return cand
-  for drv in ("E", "D", "C", "F", "G"):
-    root = Path(f"{drv}:\\")
-    if not root.exists():
-      continue
-    for d in root.glob("ComfyUI-aki*"):
-      exe = d / "python" / "python.exe"
-      if exe.exists():
-        return str(exe)
-  return ""
+# These are explicitly selected settings; never infer output from the Python
+# interpreter used by AI Studio. Actual server discovery happens lazily.
+_DEFAULT_URL = "http://127.0.0.1:8188"
+_EXPLICIT_URL = os.environ.get("COMFY_URL") or CFG.get("comfy_url")
+COMFY_URL = (_EXPLICIT_URL or _DEFAULT_URL).rstrip("/")
+_endpoint_selected = False
 
 
-def _derive_output(py_path: str) -> Path:
-  if py_path:
-    return Path(py_path).resolve().parent.parent / "ComfyUI" / "output"
-  return BASE_DIR
+def endpoint():
+  """Bind a single endpoint for this process before any upload or submission."""
+  global COMFY_URL, _endpoint_selected
+  if _EXPLICIT_URL or COMFY_URL != _DEFAULT_URL or _endpoint_selected:
+    return COMFY_URL
+  if os.name == "nt":
+    from .environment import choose_local_endpoint, windows_comfy_ports
+    COMFY_URL = choose_local_endpoint(windows_comfy_ports(),
+        lambda url: _get_json(url + "/system_stats", timeout=1.5, operation="检测 ComfyUI", retries=0))
+  _endpoint_selected = True
+  return COMFY_URL
+
+_output_setting = os.environ.get("COMFY_OUTPUT") or CFG.get("comfy_output")
+COMFY_OUTPUT_DIR = Path(_output_setting).expanduser() if _output_setting else BASE_DIR
 
 
-COMFY_URL = (os.environ.get("COMFY_URL") or CFG.get("comfy_url") or "http://127.0.0.1:8188").rstrip("/")
-COMFY_OUTPUT_DIR = (
-    Path(CFG["comfy_output"])
-    if CFG.get("comfy_output")
-    else _derive_output(detect_python())
-)
+def system_stats():
+  from .environment import loopback
+  chosen = endpoint()
+  if not loopback(chosen):
+    raise ValueError("自动检测仅支持已选定的本机 ComfyUI；远程服务请显式配置")
+  try:
+    return _get_json(chosen + "/system_stats", timeout=5, operation="检测 ComfyUI 服务", retries=0)
+  except (ComfyRequestError, ComfyDeadlineError) as exc:
+    raise ValueError(f"无法检测 ComfyUI 实例：{exc}") from exc
+
+
+def runtime_layout(stats=None):
+  from .environment import loopback, resolve_layout, windows_listening_python
+  chosen = endpoint()
+  if not loopback(chosen):
+    raise ValueError("路径自动检测仅支持已选定的本机 ComfyUI；远程服务请显式配置 comfy_output/comfy_input")
+  config = dict(CFG)
+  if not config.get("comfy_root") and os.environ.get("COMFYUI_ROOT"):
+    config["comfy_root"] = os.environ["COMFYUI_ROOT"]
+  return resolve_layout(config, os.environ, system_stats() if stats is None else stats,
+                        windows_listening_python(chosen))
+
+
+def output_dir() -> Path:
+  # Keep explicit local/shared mapping support. The repo sentinel is never a
+  # real Comfy output path, even if a stale artifact with a matching name exists.
+  selected = Path(COMFY_OUTPUT_DIR)
+  if selected != BASE_DIR:
+    if not selected.is_absolute() or not selected.is_dir():
+      raise ValueError("config.json comfy_output 必须是实际存在的绝对目录")
+    result = selected.resolve()
+    # Real configured paths on loopback must agree with active reported paths;
+    # test/adaptor-injected mappings and explicit remote mounts keep their contract.
+    if _output_setting and selected == Path(_output_setting).expanduser():
+      from .environment import loopback
+      if loopback(endpoint()):
+        result = runtime_layout().output_dir
+  else:
+    result = runtime_layout().output_dir
+  if not result or result == BASE_DIR.resolve():
+    raise ValueError("无法确定实际 ComfyUI 输出目录，请设置 comfy_root 或 comfy_output")
+  return result
+
+
+def input_dir() -> Path:
+  from .environment import _absolute, loopback
+  explicit = os.environ.get("COMFY_INPUT") or CFG.get("comfy_input")
+  if explicit:
+    if loopback(endpoint()):
+      result = runtime_layout().input_dir
+      if result is None:
+        raise ValueError("无法确定实际 ComfyUI 输入目录")
+      return result
+    return _absolute(explicit, "comfy_input")
+  if not loopback(endpoint()):
+    raise ValueError("远程 ComfyUI 的本地输入映射需显式设置 comfy_input")
+  result = runtime_layout().input_dir
+  if not result:
+    raise ValueError("无法确定实际 ComfyUI 输入目录，请设置 comfy_input")
+  return result
+
+
+def object_info() -> dict:
+  caps = _get_json(endpoint() + "/object_info", timeout=10, operation="ComfyUI 节点/模型预检", retries=0)
+  if not isinstance(caps, dict) or not caps:
+    raise ValueError("ComfyUI /object_info 返回无效节点表")
+  return caps
+
+
+def preflight_graph(wf: dict) -> dict:
+  from .environment import inspect_graph
+  report = inspect_graph(wf, object_info())
+  if report["status"] == "blocked":
+    reasons = [f"缺节点 {name}" for name in report["missing_nodes"]]
+    reasons.extend(f"缺模型/选项 {row['node']}.{row['field']}={row['value']}" for row in report["missing_models"])
+    raise ValueError("ComfyUI 预检失败：" + "；".join(reasons))
+  return report
+
+
 FPS = int(CFG.get("fps") or 24)
 REFINE_CFG = CFG.get("refine") or {}
 
@@ -245,7 +321,7 @@ def free_vram():
   try:
     data = json.dumps({"unload_models": True, "free_memory": True}).encode("utf-8")
     req = urllib.request.Request(
-        f"{COMFY_URL}/free", data=data, headers={"Content-Type": "application/json"}
+        f"{endpoint()}/free", data=data, headers={"Content-Type": "application/json"}
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
       resp.read()
@@ -263,9 +339,8 @@ def upload_audio(audio_path: Path) -> str:
   audio_path = Path(audio_path)
   if not audio_path.is_file():
     raise FileNotFoundError(f"待上传音频不存在：{audio_path}")
-  input_dir = COMFY_OUTPUT_DIR.parent / "input"
-  input_dir.mkdir(parents=True, exist_ok=True)
-  dst = input_dir / audio_path.name
+  destination = input_dir()
+  dst = destination / audio_path.name
   shutil.copy2(audio_path, dst)
   return dst.name
 
@@ -285,7 +360,7 @@ def upload_image(img_path: Path) -> str:
       f"\r\n--{boundary}--\r\n".encode(),
   ]
   req = urllib.request.Request(
-      f"{COMFY_URL}/upload/image",
+      f"{endpoint()}/upload/image",
       data=b"".join(data),
       headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
   )
@@ -296,10 +371,13 @@ def upload_image(img_path: Path) -> str:
     raise RuntimeError(f"上传图片 {img_path.name} 后，ComfyUI 返回内容无效") from e
 
 
-def queue_prompt(wf: dict) -> str:
+def queue_prompt(wf: dict, *, preflight=True) -> str:
+  if preflight:
+    preflight_graph(wf)
+    output_dir()  # before POST: do not spend GPU on an inaccessible local result
   data = json.dumps({"prompt": wf}).encode("utf-8")
   req = urllib.request.Request(
-      f"{COMFY_URL}/prompt", data=data, headers={"Content-Type": "application/json"}
+      f"{endpoint()}/prompt", data=data, headers={"Content-Type": "application/json"}
   )
   raw = _read_response(req, 30, "提交 ComfyUI 工作流")
   try:
@@ -320,7 +398,7 @@ def wait_for_completion(prompt_id: str, timeout_sec: int = 1200) -> dict:
       )
     try:
       history = _get_json(
-          f"{COMFY_URL}/history/{prompt_id}",
+          f"{endpoint()}/history/{prompt_id}",
           # Never let a single read or its retries outlive the overall deadline.
           timeout=max(0.001, min(15, remaining)),
           operation=f"查询 ComfyUI 任务 {prompt_id}",
@@ -408,7 +486,7 @@ def wait_for_all(
 
   deadline = time.monotonic() + timeout_sec
   interval = max(0.001, float(poll_interval))
-  url = f"{COMFY_URL}/history"
+  url = f"{endpoint()}/history"
   if POLL_HISTORY_LIMIT:
     url += f"?max_last_history_items={POLL_HISTORY_LIMIT}"
   next_probe = {}
@@ -464,7 +542,7 @@ def wait_for_all(
         next_probe[prompt_id] = now + POLL_INTERVAL_MAX
         try:
           single = _get_json(
-              f"{COMFY_URL}/history/{prompt_id}",
+              f"{endpoint()}/history/{prompt_id}",
               timeout=max(0.001, min(15, deadline - now)),
               operation=f"补查 ComfyUI 任务 {prompt_id}",
               retries=0,  # Opportunistic reads must not hold up other pending IDs.

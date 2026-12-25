@@ -161,7 +161,29 @@ def _matte(path, size):
     return matte, list(box)
 
 
-def _describe(root, candidate, patch, mask, start, end):
+def _with_lip_review(recipe, review):
+    if review is None:
+        return
+    from .pipeline import _bytes, _sha
+
+    if (not isinstance(review, dict)
+            or set(review) != {"lip_review_scope", "lip_scope_id", "lip_review_evidence",
+                               "lip_review_id", "human_confirmed_defect"}
+            or review["human_confirmed_defect"] is not True):
+        raise ValueError("口型修复需要显式人工确认缺陷与当前质检证据")
+    scope = review["lip_review_scope"]
+    candidate = recipe["candidate"]
+    evidence = review["lip_review_evidence"]
+    if (not isinstance(scope, dict) or _sha(_bytes(scope)) != review["lip_scope_id"]
+            or not isinstance(evidence, dict) or evidence.get("lip_scope_id") != review["lip_scope_id"]
+            or _sha(_bytes(evidence)) != review["lip_review_id"]
+            or any(scope.get(k) != candidate[k] for k in ("plan_id", "route_id", "shot_id", "attempt_id"))
+            or scope.get("video") != {k: candidate[k] for k in ("path", "sha256")}):
+        raise ValueError("口型质检证据不属于待修复的当前候选")
+    recipe["lip_review"] = copy.deepcopy(review)
+
+
+def _describe(root, candidate, patch, mask, start, end, lip_review=None):
     source, source_pin = _candidate(root, candidate)
     change, patch_pin = _pinned(root, patch)
     matte_path, mask_pin = _pinned(root, mask)
@@ -183,6 +205,7 @@ def _describe(root, candidate, patch, mask, start, end):
               "mask_bbox": box, "source": src, "patch_video": fix,
               "output_video": "FFV1 RGB lossless, no audio", "automatic": False,
               "review": "仅限人工核对过的固定嘴部区域和帧区间；不追踪移动的脸，不判断语音口型或生成补丁。"}
+    _with_lip_review(recipe, lip_review)
     recipe_id = hashlib.sha256(json.dumps(recipe, ensure_ascii=False, sort_keys=True,
                                           separators=(",", ":")).encode("utf-8")).hexdigest()
     return {**recipe, "repair_id": recipe_id, "status": "ready"}, (source, change, matte_path)
@@ -196,10 +219,10 @@ def _blocked(error):
     return {"status": "blocked", "automatic": False, "blocked_reasons": [str(error)]}
 
 
-def plan_mouth_repair(project_dir, candidate, patch, mask, *, start_frame=None, end_frame=None):
+def plan_mouth_repair(project_dir, candidate, patch, mask, *, start_frame=None, end_frame=None, lip_review=None):
     """Read-only review recipe for an authenticated rendered candidate and approved assets."""
     try:
-        return _describe(Path(project_dir).resolve(strict=True), candidate, patch, mask, start_frame, end_frame)[0]
+        return _describe(Path(project_dir).resolve(strict=True), candidate, patch, mask, start_frame, end_frame, lip_review)[0]
     except _ERRORS as exc:
         return _blocked(exc)
 
@@ -323,7 +346,7 @@ def _source_version(root, path):
 
 
 def apply_mouth_repair(project_dir, candidate, patch, mask, *, expected_repair_id,
-                       start_frame=None, end_frame=None, validate_current=None):
+                       start_frame=None, end_frame=None, validate_current=None, lip_review=None):
     """Explicitly apply a reviewed recipe; never invoke models or overwrite a source."""
     try:
         def guard():
@@ -334,7 +357,7 @@ def apply_mouth_repair(project_dir, candidate, patch, mask, *, expected_repair_i
             raise ValueError("须提供已明确审核的 repair_id")
         root = Path(project_dir).resolve(strict=True)
         guard()
-        plan, paths = _describe(root, candidate, patch, mask, start_frame, end_frame)
+        plan, paths = _describe(root, candidate, patch, mask, start_frame, end_frame, lip_review)
         if plan["repair_id"] != expected_repair_id:
             raise ValueError("repair_id 与当前审核过的素材或帧区间不一致")
         relative = f"output/production/mouth_repairs/{plan['candidate']['shot_id']}/{expected_repair_id}/candidate.mkv"
@@ -369,8 +392,15 @@ def apply_mouth_repair(project_dir, candidate, patch, mask, *, expected_repair_i
 
             publication_guard()
             _publish(root, relative, result, publication_guard)
-        return {**plan, "artifact": {"path": relative, "sha256": digest, "kind": "video"},
-                "verification": {"decoded_rgb_sha256": decoded_sha, "outside_mask": "unchanged",
-                                 "outside_interval": "unchanged", "audio_streams": 0}}
+        outcome = {**plan, "artifact": {"path": relative, "sha256": digest, "kind": "video"},
+                   "verification": {"decoded_rgb_sha256": decoded_sha, "outside_mask": "unchanged",
+                                    "outside_interval": "unchanged", "audio_streams": 0}}
+        if lip_review is not None:
+            outcome["post_repair_review"] = {
+                "status": "needs_review", "video_sha256": digest, "lip_review_id": lip_review["lip_review_id"],
+                "audio": plan["lip_review"]["lip_review_scope"]["audio"],
+                "reason": "仅通过像素和时序技术校验；须用原批准音轨与修复画面复核，不自动替换正式镜头。",
+            }
+        return outcome
     except _ERRORS as exc:
         return _blocked(exc)

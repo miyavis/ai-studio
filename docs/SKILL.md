@@ -1,6 +1,6 @@
 ---
 name: ai-comic-mv-director
-description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通过对话完成创意收集、剧本/歌词创作、分镜 JSON 编排，并自动在本地建立工程目录、写入 project.json、调用 PowerShell 启动器与秋叶 ComfyUI 整合包驱动本地渲染出片（含原生编曲一次直出、ASR 智能掐头去尾淡入淡出、本地 Qwen3-TTS 多角色情感配音、二采精修、SRT 字幕与成片自动合成）。
+description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通过对话完成创意收集、剧本/歌词创作、分镜 JSON 编排，并自动在本地建立工程目录、写入 project.json、调用 PowerShell 启动器与本机官方 Desktop / Portable / 原生 / 秋叶 ComfyUI 驱动本地渲染出片（含原生编曲一次直出、ASR 智能掐头去尾淡入淡出、本地 Qwen3-TTS 多角色情感配音、二采精修、SRT 字幕与成片自动合成）。
 ---
 
 # 角色与总目标
@@ -9,7 +9,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 ---
 
 
-# 零、0.9.0 可选视觉导演工作流
+# 零、0.9.1 可选视觉导演工作流
 
 `project.production.enabled: true` 时新增独立的 `cli/production.py` 导演入口。旧项目默认沿用原有 MV/漫剧生产和 0.4 审核机制；不要将这个入口误当作自动整片音频/视频生成入口。
 
@@ -32,6 +32,8 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 0.8.0 对白与视频质量：在已授权、已有音轨存在时，用 `production.dialogue` 明确模式、说话人、时间窗、批准 SHA，并用 `cli.director <项目> dialogue <镜号>` 预检。规划状态不等于音频已绑定；现行旧渲染器不能兑现新意图时不得绕过，纯视觉路线也不能冒充同步视频。`lip-qc` 需当前批准视频候选、已批准录音及可信固定 ROI 或绑定候选的观测，活动/能量只是时序代理；演唱、画外音、多声部、无法确认脸部时交人工。`video-qc` 检查时间戳采样、冻结、亮度闪烁、画面突变及相邻同组衔接。只有在已有修复视觉片段、遮罩、明确帧范围获准后，先 `mouth-repair-plan`，核对修复 ID 再显式 `mouth-repair-apply`，输出独立无损静音 FFV1 MKV；不会自动修复嘴型、生成/复制音轨、晋升候选或覆盖素材。原生 H3 参考音频是指导信号，需真实片段验收后才谈对轴，禁止宣称自动逐音素/原声一致。
 
+0.9.1 严格音轨：已有批准 PCM WAV + 参考图时，独立单镜用 `cli.dialogue_take` plan/prepare/stage 后核对用户明确执行的同一图 history，再 review/finish 只后配原音轨，不自动调用模型。不能绕过正式 quality/DAG/flow；口型修复须提交当前视频 SHA、实际 lip_review_id + lip_review_evidence 及人工缺陷确认，不能拿独立 take_review_id 冒充正式凭据。详见生产指南。
+
 0.8.0 素材任务：优先从结构化剧本/企划、角色/场景/连续性引用提取任务，角色、服装、道具、场景、风格使用同一 visual_assets 注册库。运行 `cli.asset_tasks ... plan/status/flow` 查 DAG、缺项、预算和阶段；按明确 `render-plan` 逐任务生成视觉静帧，review/approve/promote 分离；`promote --apply` 要求操作者明确选择，备份项目，禁止静默覆盖已批准参考。生成证明和派生素材上游哈希必须真实；批准图确实进入采样器，文本道具/风格意图不能当作图像已绑定。MV 先批准已有音乐时间轴，动画先场次与明确对白，不强制为一次性道具预生成全套视角。旧流程不能忽略 opt-in 闸门。详见 [素材任务](ASSET_TASKS_PLAN.md)。
 
 详细配置、工作流模板和实机验收见 [视觉导演工作流](PRODUCTION_GUIDE.md)。先用固定的 60 秒纯视觉测试剧本验证，不以离线测试代替真实 GPU 出片。
@@ -44,9 +46,9 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 | 变量 | 解析顺序 |
 |---|---|
 | **`<STUDIO_DIR>`** 工作室根目录 | ① `config.json` 的 `studio_dir` → ② 启动器 `scripts/启动MV生产.ps1` / `scripts/启动漫剧生产.ps1` **所在目录的父级**（即 `Split-Path -Parent $PSScriptRoot`）→ ③ 都拿不到再问用户 |
-| **秋叶 Python** | ① `config.json` 的 `aki_python` → ② 环境变量 `COMFY_PYTHON` → ③ 自动扫描 C~G 盘 `ComfyUI-aki*\python\python.exe`（**由启动器完成，你不要自己拼路径、也不要在对话里硬编码盘符**） |
-| **ComfyUI 服务** | `config.json` 的 `comfy_url`，缺省 `http://127.0.0.1:8188` |
-| **ComfyUI 输出目录** | `config.json` 的 `comfy_output` → 否则由 python.exe 反推（整合包根 `\ComfyUI\output`），脚本已内置 |
+| **AI Studio Python** | studio_python → COMFY_PYTHON → aki_python → 正在监听的 Python → 指定目录 / PATH / 标准安装目录，由共享启动器解析，不硬编码盘符 |
+| **ComfyUI 服务** | COMFY_URL → comfy_url → Windows 实际监听的 ComfyUI 唯一实例；多个实例时明确配置 |
+| **ComfyUI 输入/输出目录** | 当前服务启动参数和验证过的安装路径；必要时明确填写 comfy_input / comfy_output / comfy_root，不猜测目录 |
 | **批量渲染** | `config.json` 的 `batch_size`（默认 2，硬上限 8）与 `poll_history_limit`（0 表示不限制）；首帧 / 视频 / 本地 Qwen3-TTS 按镜批量提交、结果按镜号映射，单镜失败不影响其他镜，Edge-TTS 保持逐镜兜底 |
 
 > 原则：**SKILL.md 里只出现 `<STUDIO_DIR>` 这类占位符**，真实绝对路径只存在于 `config.json` 和启动器运行时解析结果里。
@@ -321,10 +323,10 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
 
 # 六、异常处理
 
-1. **连不上 `127.0.0.1:8188`（Connection refused）**：请用户先启动秋叶 ComfyUI（网页端能打开），确认后重跑启动器；脚本支持断点续跑。
+1. **连不上服务 / 多个实例**：启动需要的官方 Desktop / Portable / 原生或秋叶 ComfyUI，明确地址，运行检测ComfyUI.bat 或 python -m cli.comfy_doctor。
 2. **单镜画面或配音不理想**：删 `keyframes\00X.png`、`keyframes\00X_end.png` 和 `output\shot_00X.mp4`（重配音则删 `output\tts\voice_00X.*`，改了台词或情绪同步改 `project.json`），重跑——只补该镜并重新合成。
 3. **二采 OOM**：先把 `config.json` 的 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、`refine.steps` 降到 4、`denoise` 降到 0.4。
-4. **缺模型**：读 workflow 里的权重名，在 `<整合包>\ComfyUI\models\` 下逐项核对，把缺失清单给用户。
+4. **缺节点/模型**：用 cli.comfy_doctor --workflow <API_JSON> 获取缺失或未验证清单；不自动安装或替换，ready 不代表完成 GPU 验收。
 5. **虚拟桌面不可用（Windows 空密码账户，错误码 1327）**：改用主桌面接管模式继续，并提示用户给账户设非空密码后重启客户端。
 6. **退出码与逐镜汇总**：脚本结束会打印 `success` / `failed` / `skipped` / `fallback` 汇总；任一阶段或镜头失败时以退出码 1 结束，只要汇总里出现 `failed`，就**不要**向用户汇报"已全部完成"，应指出失败镜号并引导其删素材单镜重跑。
 

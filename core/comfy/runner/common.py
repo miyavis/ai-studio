@@ -32,7 +32,7 @@ def _copy_audio(history: dict, dst: Path) -> bool:
   copied = False
   for out in history.get("outputs", {}).values():
     for audio in out.get("audio") or out.get("audios") or []:
-      src = comfy.COMFY_OUTPUT_DIR / audio.get("subfolder", "") / audio["filename"]
+      src = comfy.output_dir() / audio.get("subfolder", "") / audio["filename"]
       final_dst = dst.with_suffix(src.suffix or dst.suffix or ".flac")
       if src.exists():
         shutil.copy2(src, final_dst)
@@ -45,7 +45,7 @@ def _copy_images(history: dict, dst: Path) -> bool:
   copied = False
   for out in history.get("outputs", {}).values():
     for img in out.get("images") or []:
-      src = comfy.COMFY_OUTPUT_DIR / img.get("subfolder", "") / img["filename"]
+      src = comfy.output_dir() / img.get("subfolder", "") / img["filename"]
       if src.exists():
         shutil.copy2(src, dst)
         copied = True
@@ -59,7 +59,7 @@ def _copy_videos(history: dict, dst: Path) -> bool:
       filename = str(item.get("filename", ""))
       if not filename.lower().endswith((".mp4", ".webm", ".mov", ".mkv")):
         continue
-      src = comfy.COMFY_OUTPUT_DIR / item.get("subfolder", "") / filename
+      src = comfy.output_dir() / item.get("subfolder", "") / filename
       if src.exists():
         shutil.copy2(src, dst)
         copied = True

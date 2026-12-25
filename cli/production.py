@@ -43,7 +43,7 @@ def main(argv=None):
     lip.add_argument('shot_id',type=int)
     lip.add_argument('attempt_id')
     evidence = lip.add_mutually_exclusive_group()
-    evidence.add_argument('--roi',help='已确认固定口部区域 JSON 对象')
+    evidence.add_argument('--roi',help='已确认且含候选 video_sha256 的固定口部区域 JSON 对象')
     evidence.add_argument('--observations',help='已确认且候选哈希绑定的观测 JSON 对象')
     video = commands.add_parser('video-qc', help='定向视频时序与相邻同组候选只读质检')
     video.add_argument('shot_id',type=int)
@@ -59,6 +59,9 @@ def main(argv=None):
         mouth.add_argument('--mask',required=True,help='已批准的口部遮罩 JSON 对象')
         mouth.add_argument('--start-frame',required=True,type=int)
         mouth.add_argument('--end-frame',required=True,type=int)
+        mouth.add_argument('--lip-review-id', help='此候选 lip-qc 的证据 ID，镜头声明 production.dialogue 时必填')
+        mouth.add_argument('--lip-review-evidence', help='lip-qc 返回的 lip_review_evidence 原始 JSON 对象，修复前复验')
+        mouth.add_argument('--confirm-lip-defect', action='store_true', help='已人工核对原批准音画并确认需修复；不是模型评分')
     commands.add_parser('forecast-benchmark',help='只读 Qwen 研究预览对照图，不提交生成').add_argument('shot_id',type=int)
     for mode in ('upscale-plan','upscale-render','upscale-recover','upscale-qc','upscale-finish'):
         sub=commands.add_parser(mode, help='原生 Kandinsky 2× 静帧派生；独立审核且无自动重新提交')
@@ -126,7 +129,9 @@ def main(argv=None):
             else:
                 res = video_commands.mouth_repair(args.project,args.shot_id,args.attempt_id,
                     json.loads(args.patch),json.loads(args.mask),start_frame=args.start_frame,end_frame=args.end_frame,
-                    repair_id=getattr(args,'repair_id',None))
+                    repair_id=getattr(args,'repair_id',None), lip_review_id=args.lip_review_id,
+                    lip_review_evidence=json.loads(args.lip_review_evidence) if args.lip_review_evidence is not None else None,
+                    confirm_lip_defect=args.confirm_lip_defect)
         else:
             res = pipeline.finish_candidate(args.project, args.shot_id, args.attempt_id, args.destination,
                                             width=args.width, height=args.height, look=args.look,

@@ -1,8 +1,8 @@
 # AI 漫剧 / 音乐 MV 全自动生产线
 
-本地 ComfyUI（秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
+本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
 
-> **当前版本 0.9.0**：正式镜头可恢复提交防重复、原生静帧超分及 ForecastCache 研究对照，整合可靠性修复；云端 733 项离线测试（732 通过、1 可选依赖跳过），独立终审通过。新增模型尚未本机 GPU 验证。
+> **当前版本 0.9.1**：官方 Desktop / Portable / 原生 / 秋叶环境检测、已批准对白音轨独立镜头绑定与口型质检修复凭据、Apache-2.0 许可。云端 771 项离线回归（770 通过、1 可选依赖跳过），Astra Ultra 独立终审 73/73 通过。Windows 启动器、真实 H3/MuseTalk 口型与性能仍待实机验收，正式 DAG 自动提交保持原有审批边界。
 
 > **0.8.0 基线**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。原有入口和既有项目审批保持不变；使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
 
@@ -20,6 +20,10 @@
 
 显式 production.camera 可以规划景别、机位、视角、焦距、主体位置和轴线；运行 python -m cli.director <项目目录> previs <镜号> 从三维代理场景导出布局、姿态、深度控制图和审核清单。见 [导演预演示例](examples/director-previs/project.json) 和 [导演指南](docs/PRODUCTION_GUIDE.md)。改机位或场景后的旧图不得继续作为已批准控制图。第 3/4 项新增跨镜参考锁、1/2 张参考与结构控制同图、人工分镜质检清单，以及 `python -m cli.production <项目目录> repair-plan <镜号> <attempt_id> <缺陷>` 只读修复规划。需要实际素材、审核与新计划批准，不能自动保证角色一致性，也不会自动重抽。0.8.0 第 5–8 项增加 `python -m cli.director <项目> dialogue <镜号>` 的对白导演预检，以及 `cli.production` 的 `lip-qc`、`video-qc`、`mouth-repair-plan` / `mouth-repair-apply`。仅分析已批准的现有素材；没有可信嘴部证据时须人工查看；定向合成仅处理已存在的静音修复图像序列，不自动生成口型、音轨或覆盖原候选。H3 原生音画路线仍需实际验收，不能用参考音频宣称原声逐采样复现。本节能力已随 0.8.0 提供，需明确启用，不替代已有项目的默认入口。
 
+## 已有对白音轨的独立镜头闭环（0.9.1）
+
+`python -m cli.dialogue_take <项目> plan <镜号>` 可从已批准 PCM WAV、明确台词时间窗及参考图准备 Pika Ref2VA 的具体 API 图，按镜头绑定原音频，不将旁白送入口型参考。准备素材、检查所选实例的输入、人工执行既有图、校验实际 history 和静音视频、审片及原音轨无损后配为独立步骤。不会自行提交推理或生成声音，不替代已启用正式质量/DAG 闸门的项目。正式镜头的口型修复须绑定实际质检证据和人工缺陷确认；不得自动晋升。详见 [生产指南：对白严格绑定与口型修复](docs/PRODUCTION_GUIDE.md#10-对白与口型导演)。
+
 ## 素材任务与 MV / 动画双流程（0.8.0）
 
 `python -m cli.asset_tasks <项目> plan/status/flow` 规划共享资产库、独立任务依赖、批准引用和两种生产流程。明确 `render-plan` ID 后逐任务生成静帧，独立候选审核与批准，`promote --apply` 显式登记并保留原项目备份。未批准或失效的必要素材阻断正式镜头，MV 还须验证已授权现有音轨，动画核对场次及对白意图。看板只建议下一步，绝不自动批准、渲染、合成或上传发布。详见 [素材任务指南](docs/ASSET_TASKS_PLAN.md)、[MV 示例](examples/asset-flow-mv/project.json)、[动画示例](examples/asset-flow-animation/project.json)。
@@ -35,10 +39,14 @@
 
 ## 前置条件
 
-1. **Windows + 秋叶 ComfyUI 整合包**，且已启动、网页端可访问 `http://127.0.0.1:8188`；`workflows/{image,video,audio}/*.json` 引用的模型需已安装。
-2. **Python 3.9+**：优先用整合包自带 `python.exe`。探测顺序：`config.json` 的 `aki_python` → 环境变量 `COMFY_PYTHON` → E/D/C/F/G 盘的 `ComfyUI-aki*\python\python.exe`。
+1. **已启动的本机 ComfyUI**：支持官方 Desktop、Portable、原生安装和秋叶布局的自动检测；实际所需节点、模型必须另外安装，部分视频/音频图仍使用自定义节点。
+2. **Python 3.10+（推荐 3.12）**：可使用独立 Python，或启动器自动查找。优先级为 studio_python → COMFY_PYTHON → aki_python → 当前监听的 Python → 明确安装目录 → PATH → 有界安装目录探测。
 3. **FFmpeg**：在 PATH 中，或安装 `imageio-ffmpeg`（脚本会自动使用其内置二进制）；`ffprobe` 可选，缺失时回退用 FFmpeg 解析媒体时长。
 4. 可选：`mediakit-cli`（提供 ASR 掐头去尾，缺失时跳过）、`edge-tts`（Qwen3-TTS 失败时的兜底，缺失时脚本会尝试自动安装）。
+
+## 环境检测
+
+先双击 `检测ComfyUI.bat`（或运行 `python -m cli.comfy_doctor --json`）。只读检查实际路径、硬件、已识别启动参数和工作流依赖，不安装、不上传、不入队；`ready` 只是依赖预检，并非 GPU 成功或质量验收。详见 [ComfyUI 环境配置与实测方案](docs/COMFYUI_ENVIRONMENT.md)。
 
 ## 快速开始
 
@@ -112,9 +120,9 @@ AI_Studio/
 
 | 字段 | 说明 |
 |---|---|
-| `aki_python` | 整合包 `python.exe` 路径；留空自动探测 |
-| `comfy_url` | ComfyUI 地址，默认 `http://127.0.0.1:8188`；环境变量 `COMFY_URL` 优先 |
-| `comfy_output` | ComfyUI 输出目录；留空时从 `aki_python` 推导 |
+| `studio_python` / `aki_python` | AI Studio 的 Python 绝对路径；后者为已有配置兼容，留空自动检测 |
+| `comfy_url` | 留空时 Windows 检测本机 8188 和已监听的 ComfyUI 进程端口；多个服务必须明确选择；环境变量 COMFY_URL 优先 |
+| `comfy_root` / `comfy_input` / `comfy_output` | 本机实际安装、输入、输出绝对路径；留空按选定服务的启动参数和安装位置验证，不从 AI Studio Python 推导 |
 | `fps` | 出片帧率，默认 24 |
 | `delivery_size` | 最终交付尺寸：`comic` / `mv` 各一组 `[宽, 高]`，默认 `768×1376` / `1376×768`（即精修后的物理像素）。可用 `project.json` 的 `delivery_size` 覆盖；要 1080p 需另加最终超分，插值补不了细节 |
 | `batch_size` / `max_batch_size` | 批量提交大小与硬上限（默认 2 / 8）；只减少提交与轮询开销，不并发执行 GPU 作业 |
@@ -130,8 +138,8 @@ AI_Studio/
 
 ## 常见问题
 
-- **连不上 8188**：先启动秋叶 ComfyUI，确认网页能打开再重跑；脚本支持断点续跑。
-- **缺模型**：查看对应 `workflows/{image,video,audio}/*.json` 里的权重名，到整合包 `ComfyUI\models` 下逐项核对。
+- **连不上服务或检测到多个实例**：先启动所需 ComfyUI，在配置中填写其实际地址（若只有一个实例可留空），运行检测后再生产。
+- **缺节点/模型**：先运行 `检测ComfyUI.bat` 或 `python -m cli.comfy_doctor --workflow <API_JSON>`；按照报告和实际实例共用模型目录检查。不会自动下载或切换模型。
 - **二采 OOM**：先把 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、降低 `refine.steps` / `refine.denoise`。
 - **运行中断 / 部分失败**：脚本会打印逐镜状态汇总（`success` / `failed` / `skipped` / `fallback`）；任一阶段或镜头失败时以退出码 1 结束，启动器（`.bat` / `.ps1`）会把该退出码传给调用方。成功文案只在零失败时打印。详见 [流程与工作流对照](docs/流程与工作流对照.md)。
 
@@ -149,7 +157,7 @@ python -m unittest discover -s tests/integration
 
 - `docs/SKILL.md`：创作阶段契约、`project.json` 字段规范与素材保留规则
 - `docs/AI_漫剧与MV_秋叶整合包终极操作手册.md`：面向创作者的图文操作手册
-- [视觉导演工作流](docs/PRODUCTION_GUIDE.md)：0.9.0 资产、路由、审批、质检、恢复、超分及实机验收范围。
+- [视觉导演工作流](docs/PRODUCTION_GUIDE.md)：0.9.1 环境、对白、资产、路由、审批、质检、恢复、超分及实机验收范围。
 - `CHANGELOG.md`：本分支全部变更记录
 
 ## 流程与工作流核对

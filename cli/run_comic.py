@@ -15,6 +15,7 @@ from core.comfy.client import (
     BASE_DIR,
     CFG,
     COMFY_OUTPUT_DIR,
+    output_dir,
     FPS,
     batched,
     free_vram,
@@ -173,7 +174,7 @@ def _build_qwen3_workflow(base_wf: dict, sid: int, text: str, instruct: str,
 def _copy_qwen3_audio(history: dict, dst: Path) -> bool:
   for out in history.get("outputs", {}).values():
     for audio in out.get("audio") or out.get("audios") or []:
-      src = COMFY_OUTPUT_DIR / audio.get("subfolder", "") / audio["filename"]
+      src = (output_dir() if COMFY_OUTPUT_DIR == BASE_DIR else COMFY_OUTPUT_DIR) / audio.get("subfolder", "") / audio["filename"]
       if src.exists():
         shutil.copy2(src, dst)
         return True
