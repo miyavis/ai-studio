@@ -1,0 +1,167 @@
+"""Integration contract: existing production gates, local API/approval and media."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+try:
+    from fastapi.testclient import TestClient
+    from web.app import create_app
+    HAVE_WEB = importlib.util.find_spec("httpx") is not None
+except ImportError:
+    HAVE_WEB = False
+
+from tests.integration import test_asset_commands as fixture
+
+
+@unittest.skipUnless(HAVE_WEB, "Optional workbench test dependencies not installed")
+class WorkbenchHttpTest(unittest.TestCase):
+    def setUp(self):
+        store = tempfile.TemporaryDirectory()
+        self.addCleanup(store.cleanup)
+        self.root = Path(store.name) / "projects"
+        self.root.mkdir()
+        self.comic = self.root / "comic" / "演示" / "第1集"
+        self.mv = self.root / "mv" / "测试"
+        self.comic.mkdir(parents=True)
+        self.mv.mkdir(parents=True)
+        (self.mv / "project.json").write_text(json.dumps({
+            "title": "Synthetic MV", "music": {"duration": 2, "lyrics": "[Instrumental]"},
+            "shots": [{"shot_id": 1, "duration": 2, "keyframe_t2i_prompt": "Garden",
+                       "h3_motion_prompt": "Slow camera movement"}]
+        }), encoding="utf-8")
+        self.fx = fixture.AssetWorkflowTest()
+        self.fx.setUp()
+        self.addCleanup(self.fx.doCleanups)
+        shutil.copytree(self.fx.root, self.comic, dirs_exist_ok=True)
+        self.fx.root = self.comic
+        self.fx.project["production"]["flow"] = {"enabled": True, "mode": "animation",
+                                                    "scenes":[{"id":"one","shot_ids":[1,2,3]}]}
+        self.fx.save()
+        self.id = "comic/演示/第1集"
+        app = create_app(self.root)
+        self.client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+        self.addCleanup(self.client.close)
+        self.token = self.client.get("/api/session").json()["token"]
+        self.headers = {"Origin": "http://127.0.0.1", "X-Studio-Token": self.token}
+
+    def snapshot(self):
+        response = self.client.get("/api/project", params={"project": self.id})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def action(self, action, **fields):
+        body = {"type": action, "revision": self.snapshot()["revision"], **fields}
+        response = self.client.post("/api/action", params={"project": self.id}, json=body, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_read_only_projects_and_protected_media_ranges(self):
+        # Only synthetic, in-project media; no generated HTML or JSON is served as executable content.
+        (self.comic / "refs").mkdir()
+        (self.comic / "refs" / "hero.png").write_bytes(self.fx.data)
+        (self.comic / "refs" / "evil.html").write_text("<script>alert(1)</script>")
+        before = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        response = self.client.get("/api/projects")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual({x["id"] for x in response.json()["projects"]}, {self.id, "mv/测试"})
+        snapshot = self.snapshot()
+        self.assertIsInstance(snapshot["state_revision"], str)
+        self.assertIn("refs/hero.png", {m["path"] for m in snapshot["media"]})
+        after = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        self.assertEqual(before, after, "GET requests must not write approval/plan records")
+        params = {"project": self.id, "path": "refs/hero.png"}
+        r = self.client.get("/api/media", params=params)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.content, self.fx.data)
+        correct = self.client.get("/api/media", params={**params, "sha256": hashlib.sha256(self.fx.data).hexdigest()})
+        self.assertEqual(correct.content, self.fx.data)
+        self.assertEqual(self.client.get("/api/media", params={**params, "sha256": "0" * 64}).status_code, 409)
+        self.assertEqual(r.headers["content-type"], "image/png")
+        self.assertEqual(r.headers["x-content-type-options"], "nosniff")
+        range_response = self.client.get("/api/media", params=params, headers={"Range": "bytes=0-7"})
+        self.assertEqual(range_response.status_code, 206)
+        self.assertEqual(range_response.content, self.fx.data[:8])
+        self.assertEqual(range_response.headers["content-range"], f"bytes 0-7/{len(self.fx.data)}")
+        self.assertEqual(self.client.head("/api/media", params=params).status_code, 200)
+        self.assertEqual(self.client.get("/api/media", params=params, headers={"Range": "bytes=999999-"}).status_code, 416)
+        for bad in ("refs/evil.html", "project.json", "../project.json", "C:/secret.png", "/etc/passwd"):
+            self.assertEqual(self.client.get("/api/media", params={"project":self.id,"path":bad}).status_code, 404, bad)
+        self.assertEqual(self.client.get("/api/project", params={"project":"../outside"}).status_code, 404)
+
+    def test_csrf_origin_host_and_revision(self):
+        payload = {"type":"edit_shot", "revision":self.snapshot()["revision"],
+                   "shot_id":1,"fields":{"keyframe_t2i_prompt":"A changed scene"}}
+        route = "/api/action"
+        params = {"project":self.id}
+        original=(self.comic/"project.json").read_bytes()
+        for headers in ({}, {"Origin":"http://evil.invalid","X-Studio-Token":self.token},
+                        {"Origin":"http://127.0.0.1","X-Studio-Token":"wrong"},
+                        {**self.headers,"Host":"attacker.invalid"}):
+            self.assertEqual(self.client.post(route,params=params,json=payload,headers=headers).status_code,403)
+        self.assertEqual(self.client.get("/api/session",headers={"Host":"attacker.invalid"}).status_code,403)
+        self.assertEqual(self.client.get("/api/session",headers={"Sec-Fetch-Site":"cross-site"}).status_code,403)
+        stale={**payload,"revision":"0"*64}
+        self.assertIn(self.client.post(route,params=params,json=stale,headers=self.headers).status_code,(400,409))
+        self.assertEqual((self.comic/"project.json").read_bytes(),original)
+        self.assertEqual(self.client.post(route,params=params,content=b'{"type":"edit_shot","type":"anything"}',
+                                         headers={**self.headers,"Content-Type":"application/json"}).status_code,400)
+
+    def test_asset_agent_ui_approval_and_next_step(self):
+        ids=self.fx.ids()
+        hero=ids["hero"]
+        candidate=self.fx.render(hero,"#446688")
+        aid=candidate["attempt_id"]
+        pending=self.snapshot()
+        # Explicit review, then approve: neither action implicitly promotes.
+        review=self.action("asset_review",task_id=hero,attempt_id=aid)
+        ap=review["approval_id"]
+        approval=self.action("asset_approve",task_id=hero,attempt_id=aid,approval_id=ap)
+        self.assertNotIn("visual_assets",self.fx.recover())
+        reviewed=self.snapshot()
+        self.assertNotEqual(reviewed["state_revision"],pending["state_revision"])
+        wait = subprocess.run([sys.executable, "-m", "cli.workbench_status", str(self.comic),
+                               "wait", "--since", pending["state_revision"], "--timeout", "0"],
+                              capture_output=True, text=True, timeout=10, check=True)
+        self.assertEqual(json.loads(wait.stdout)["status"], "changed")
+        # Explicit promotion uses the original asset ledger and registry gate.
+        self.action("asset_promote",task_id=hero,attempt_id=aid,approval_id=ap,apply=True)
+        self.assertTrue(self.fx.recover()["visual_assets"]["characters"]["hero"]["references"][0]["approved"])
+        from core.asset_tasks.render import plan_asset_render
+        self.assertEqual(plan_asset_render(self.comic,ids["book"])["status"],"ready")
+        latest=self.snapshot()
+        self.assertNotEqual(latest["revision"],reviewed["revision"])
+        next_result = subprocess.run([sys.executable, "-m", "cli.workbench_status", str(self.comic), "next"],
+                                     capture_output=True, text=True, timeout=10, check=True)
+        current = json.loads(next_result.stdout)
+        self.assertEqual(current["state_revision"], latest["state_revision"])
+        self.assertTrue(current.get("next_actions"), current)
+        api_next=self.client.get("/api/next",params={"project":self.id}).json()
+        self.assertEqual(api_next["next_actions"], current["next_actions"])
+        self.assertEqual(latest["next_actions"], api_next["next_actions"])
+
+    def test_job_and_monitor_read_only(self):
+        with patch("web.app.monitor", return_value={"status":"unavailable","queue":{"running":None,"pending":None}}):
+            self.assertEqual(self.client.get("/api/monitor").json()["status"],"unavailable")
+        self.assertEqual(self.client.get("/api/jobs",params={"project":self.id}).json()["jobs"],[])
+        body={"type":"arbitrary_shell","revision":self.snapshot()["revision"],"state_revision":self.snapshot()["state_revision"]}
+        r=self.client.post("/api/jobs",params={"project":self.id},json=body,headers=self.headers)
+        self.assertIn(r.status_code,(400,409),r.text)
+
+    def test_home_and_no_external_assets(self):
+        page=self.client.get("/")
+        self.assertEqual(page.status_code,200)
+        self.assertIn("script-src 'self'",page.headers["content-security-policy"])
+        self.assertEqual(self.client.get("/static/app.js").status_code,200)
+
+
+if __name__ == "__main__":
+    unittest.main()

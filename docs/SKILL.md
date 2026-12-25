@@ -9,6 +9,15 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 ---
 
 
+# 0.10.0 可选本机制作控制台与 Agent 交接
+
+- **工作台不替代你作为创作 Agent 的工作**：仍通过自然对话收集创意、明确剧本/歌词、音源、人物、分镜和作者提示。用户可在本机网页查看与编辑项目、试听自己已有授权音源、比较候选、批准素材、观察生产状态；无需额外 LLM API。
+- 通过 `python -m cli.workbench` 启用可选工作台（安装 `requirements-web.txt`，只在本机使用）。现有 MV 与 comic 目录和账本不搬迁、不复制，不使用项目外数据库。
+- 先运行 `python -m cli.workbench_status <工程> status`，取得原始项目 revision 和 state_revision；通过 `next` 确认可执行建议。建议不是自动执行命令；仅在用户授权且所有现行审批均满足时调用确切的 CLI。
+- 待人工审批时，将最新 state_revision 交给 `python -m cli.workbench_status <工程> wait --since <state_revision> --timeout 60`。该只读等待会在项目证据变化或超时返回；之后重读 status/next，核对具体审批 ID 和候选摘要、上游依赖闸门。不要无界循环等待或重复生成候选。如果会话停止，保存项目路径即可，下次启动读取同一账本继续；不能保证自动唤醒豆包或 ChatGPT。
+- 用户在界面选择候选，仅按原机制选择/审批；素材晋升需要显式登记，过期审批不能直接重新使用。禁止绕过正式计划、自动同意或使用已损坏素材。修改信息需绑定项目修订，正在运行的工作台任务或审批写入时不要并发修改工程。工作台掉线/退出不是 GPU 作业已取消，应先查持久 receipt 和现有恢复接口，不重复 POST。
+- 工作台使用说明与安全边界见 [WORKBENCH.md](WORKBENCH.md)。不提供内置语言模型、在线协同、任意命令或公共服务；仍须以真实硬件和候选人工验收为准。
+
 # 零、0.9.1 可选视觉导演工作流
 
 `project.production.enabled: true` 时新增独立的 `cli/production.py` 导演入口。旧项目默认沿用原有 MV/漫剧生产和 0.4 审核机制；不要将这个入口误当作自动整片音频/视频生成入口。
@@ -324,11 +333,11 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
 # 六、异常处理
 
 1. **连不上服务 / 多个实例**：启动需要的官方 Desktop / Portable / 原生或秋叶 ComfyUI，明确地址，运行检测ComfyUI.bat 或 python -m cli.comfy_doctor。
-2. **单镜画面或配音不理想**：删 `keyframes\00X.png`、`keyframes\00X_end.png` 和 `output\shot_00X.mp4`（重配音则删 `output\tts\voice_00X.*`，改了台词或情绪同步改 `project.json`），重跑——只补该镜并重新合成。
+2. **单镜画面或配音不理想**：优先使用现有质量候选 retry 或正式 production new-take，保留原图和视频；仅在明确核验、授权并备份旧文件后采用旧项目手工重做流程。改台词或情绪后重新核对批准音轨绑定，不删除已批准素材。
 3. **二采 OOM**：先把 `config.json` 的 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、`refine.steps` 降到 4、`denoise` 降到 0.4。
 4. **缺节点/模型**：用 cli.comfy_doctor --workflow <API_JSON> 获取缺失或未验证清单；不自动安装或替换，ready 不代表完成 GPU 验收。
 5. **虚拟桌面不可用（Windows 空密码账户，错误码 1327）**：改用主桌面接管模式继续，并提示用户给账户设非空密码后重启客户端。
-6. **退出码与逐镜汇总**：脚本结束会打印 `success` / `failed` / `skipped` / `fallback` 汇总；任一阶段或镜头失败时以退出码 1 结束，只要汇总里出现 `failed`，就**不要**向用户汇报"已全部完成"，应指出失败镜号并引导其删素材单镜重跑。
+6. **退出码与逐镜汇总**：脚本结束会打印 `success` / `failed` / `skipped` / `fallback` 汇总；任一阶段或镜头失败时以退出码 1 结束，只要汇总里出现 `failed`，就**不要**向用户汇报"已全部完成"，应指出失败镜号，建议按现有账本定向恢复/重试并保留旧素材。
 
 ---
 

@@ -36,7 +36,7 @@ class ShotPlan:
 def plan_shot(shot, *, project, dur, video_mode, keyframes_dir, out_dir, quality_store,
               character_anchor, character_ref_path, identity_image_sig, wf_sig, refine_sig,
               reference_audio_path, reference_audio_relation, shot_audio_offset, mv_soundtrack_signature="",
-              mv_frame_proof=None):
+              mv_frame_proof=None, quiet=False):
   """Build the shot before any upload or queue submission."""
   require_legacy_dialogue_safe([shot])
   from core.asset_tasks.gate import require_legacy_asset_tasks_safe
@@ -80,11 +80,11 @@ def plan_shot(shot, *, project, dur, video_mode, keyframes_dir, out_dir, quality
   ):
     raise RuntimeError(f"第 {sid:03d} 镜缺少 TTS 音频，Pika 无法用它驱动口型")
   native_dialogue = fl2va and not visual_only and bool(narration) and voice_mode == "r2v" and subject_visible
-  if native_dialogue and voice_file is not None:
+  if not quiet and native_dialogue and voice_file is not None:
     print(
         f"  -> 第 {sid:03d} 镜使用 H3 原生对白与口型；TTS 文件只作时长参考，不进入成片混音。"
     )
-  elif voice_file is not None and not use_pika_audio_ref:
+  elif not quiet and voice_file is not None and not use_pika_audio_ref:
     print(
         f"  [提示] 第 {sid:03d} 镜使用后期 TTS 配音（{speaker or '未标注'}），"
         "不驱动画面内口型。"

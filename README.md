@@ -2,7 +2,9 @@
 
 本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
 
-> **当前版本 0.9.1**：官方 Desktop / Portable / 原生 / 秋叶环境检测、已批准对白音轨独立镜头绑定与口型质检修复凭据、Apache-2.0 许可。云端 771 项离线回归（770 通过、1 可选依赖跳过），Astra Ultra 独立终审 73/73 通过。Windows 启动器、真实 H3/MuseTalk 口型与性能仍待实机验收，正式 DAG 自动提交保持原有审批边界。
+> **0.9.1 基线**：官方 Desktop / Portable / 原生 / 秋叶环境检测、已批准对白音轨独立镜头绑定与口型质检修复凭据、Apache-2.0 许可。云端 771 项离线回归（770 通过、1 可选依赖跳过），Astra Ultra 独立终审 73/73 通过。Windows 启动器、真实 H3/MuseTalk 口型与性能仍待实机验收，正式 DAG 自动提交保持原有审批边界。
+
+> **当前版本 0.10.0**：可选本机 SKILL 制作控制台。原始 MV/comic 工程、审批账本与 CLI 保持唯一业务来源；无需 LLM API，无云服务或重复数据库。不自动开始渲染或审批。842 项云端离线回归（841 通过、1 项可选依赖跳过），独立高推理终审 GO；Windows/GPU/真实浏览器尚待实机验收。见 [工作台使用指南](docs/WORKBENCH.md)。
 
 > **0.8.0 基线**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。原有入口和既有项目审批保持不变；使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
 
@@ -27,6 +29,15 @@
 ## 素材任务与 MV / 动画双流程（0.8.0）
 
 `python -m cli.asset_tasks <项目> plan/status/flow` 规划共享资产库、独立任务依赖、批准引用和两种生产流程。明确 `render-plan` ID 后逐任务生成静帧，独立候选审核与批准，`promote --apply` 显式登记并保留原项目备份。未批准或失效的必要素材阻断正式镜头，MV 还须验证已授权现有音轨，动画核对场次及对白意图。看板只建议下一步，绝不自动批准、渲染、合成或上传发布。详见 [素材任务指南](docs/ASSET_TASKS_PLAN.md)、[MV 示例](examples/asset-flow-mv/project.json)、[动画示例](examples/asset-flow-animation/project.json)。
+
+## 可选本地制作控制台（0.10.0）
+
+```powershell
+python -m pip install -r requirements-web.txt
+python -m cli.workbench
+```
+
+在本机浏览器打开终端显示的 `http://127.0.0.1:8765`，或用 Windows 的 `启动制作控制台.bat`。项目发现、图片/音视频预览、提示词编辑、已有候选审核与显式登记、真实队列及工作台任务状态共用原有业务层。Agent 使用 `python -m cli.workbench_status <工程> status/next/wait` 查询共享持久状态，不需要记住之前聊天里的选片结果。界面只处理受支持的显式动作，专业工作流保留 CLI；不支持公网暴露，不自动唤醒已退出的 Agent，也不构造虚假采样进度。
 
 ## 功能一览
 
@@ -85,7 +96,8 @@
 
 ```text
 AI_Studio/
-├── cli/                      # 漫剧、MV、导演、审核与分镜命令入口
+├── cli/                      # 漫剧、MV、导演、审核、分镜与工作台命令入口
+├── web/                      # 可选本机制作控制台（无内置 LLM）
 ├── core/
 │   ├── comfy/                # ComfyUI 客户端、模板、H3 后端与帧网格
 │   │   └── runner/           # 工作流执行、节点绑定及批量任务

@@ -1,0 +1,236 @@
+"""Current formal production review and immutable attempt receipts."""
+
+from collections import Counter
+from pathlib import Path
+import re
+
+from . import read_paths as paths
+from .read_states import _ERRORS, _blocked, _hash, _path_value
+
+
+def _production_review(root, plan, pipeline):
+    if plan["status"] != "ready":
+        return "unchecked", []
+    try:
+        pipeline._review(root, plan, "check")
+        return "approved", []
+    except _ERRORS as exc:
+        if str(exc) == "尚未明确批准本计划":
+            return "awaiting_approval", [str(exc)]
+        return "review_required", [str(exc)]
+
+
+def _production_card(row):
+    route = row.get("route", {})
+    assets = row.get("assets", {})
+    review_assets = {
+        key: assets.get(key) for key in ("source", "refs", "controls", "mask", "tail")
+        if key in assets
+    }
+    return {"shot_id": row["shot_id"], "status": row["status"],
+            "blocked_reasons": row.get("blocked_reasons", []),
+            "media_type": route.get("media_type"), "workflow_id": route.get("workflow_id"),
+            "route_id": route.get("route_id"),
+            "timing": route.get("timing"), "review_assets": review_assets}
+
+
+def _production_evidence(plan, media):
+    assets = {}
+    facts = []
+    for shot in plan["shots"]:
+        inputs = shot["assets"]
+        facts.append({key: shot[key] for key in ("shot_id", "shot_sha256", "shot", "route",
+                                               "formal_storyboard", "dialogue") if key in shot})
+        for item in [inputs.get("source"), *inputs.get("refs", []),
+                     *inputs.get("controls", {}).values(), inputs.get("mask"), inputs.get("tail")]:
+            if item:
+                rel, sha = item["path"], item["sha256"]
+                assets[(rel, sha)] = {"path": rel, "sha256": sha, "kind": "image", "name": Path(rel).name,
+                                      "binding": item.get("binding")}
+    return {
+        "complete": all(_path_value(media, rel, sha) for rel, sha in assets),
+        "media": [assets[key] for key in sorted(assets) if _path_value(media, *key)],
+        "facts": {"plan_id": plan["plan_id"], "project_sha256": plan["project_sha256"],
+                  "shots": facts, "source_media_count": len(assets),
+                  **{key: plan[key] for key in ("camera_sequence_review", "continuity_review",
+                      "dialogue_review", "asset_task_review", "production_flow") if key in plan}},
+    }
+
+
+def _frozen_production(root, pid, revision, pipeline):
+    try:
+        rel = f"output/production/reviews/{pid}/plan.json"
+        plan, _ = paths.document(root, rel)
+        if (pid != plan.get("plan_id") or plan.get("project_sha256") != revision or
+            pipeline._sha(pipeline._bytes({key: val for key, val in plan.items() if key != "plan_id"})) != pid):
+            return None
+        return plan
+    except _ERRORS:
+        return None
+
+
+def _production_history(root, pid, sid, media, pipeline, current_pid):
+    folder = pipeline._attempt_dir(root, pid, sid)
+    if folder.is_dir():
+        paths.children(folder, limit=32)
+    receipts = pipeline._receipts(root, pid, sid)
+    candidates = []
+    for receipt in receipts:
+        if receipt["status"] != "rendered":
+            continue
+        artifact = receipt["artifact"]
+        sha = artifact.get("sha256")
+        rel = _path_value(media, artifact.get("path"), sha)
+        try:
+            if rel and paths.file_digest(root, rel) != sha:
+                rel = None
+        except _ERRORS:
+            rel = None
+        state = ("needs_human_qc" if current_pid == pid else "stale") if rel else "invalid_or_unavailable"
+        candidates.append({
+            "type": "production", "id": receipt["render_id"], "stage": artifact.get("kind"),
+            "attempt_id": receipt["attempt_id"], "shot_id": sid, "plan_id": pid,
+            "status": state, "path": rel, "sha256": sha, "route_id": receipt.get("route_id"),
+        })
+    return receipts, candidates
+
+
+def production_view(root, data, shots, media, flow, storyboard, revision, problems):
+    from core.production import durable, pipeline
+
+    blocked = _blocked("production", "authored", "asset_tasks", "quality", "storyboard", "legacy_refs", problems=problems)
+    result = {"status": "disabled", "plan_id": None, "approval_status": "unchecked",
+              "shots": [], "scope": "durable-receipts"}
+    if blocked:
+        return {**result, **blocked}, []
+    visual = flow.get("visual") or {}
+    spec = data.get("production")
+    if isinstance(spec, dict) and spec.get("enabled") is True:
+        try:
+            authored_shots = data.get("shots")
+            if (not isinstance(authored_shots, list) or len(authored_shots) != len(shots) or len(shots) > 2048
+                    or not all(type(row.get("shot_id")) is int and 0 < row["shot_id"] < 2**63 for row in shots)):
+                raise ValueError("正式生产镜头结构无效或超限")
+            if _hash(visual.get("plan_id")):
+                pid = visual["plan_id"]
+                frozen = _frozen_production(root, pid, revision, pipeline)
+                cards = list(visual.get("shots") or [])
+                if frozen:
+                    merged = {row["shot_id"]: _production_card(row) for row in frozen["shots"]}
+                    cards = [{**merged.get(card["shot_id"], {}), **card} for card in cards]
+                    result["evidence"] = _production_evidence(frozen, media)
+                result.update(status=visual["status"], plan_id=pid,
+                              approval_status=visual.get("approval_status", "unchecked"),
+                              blocked_reasons=visual.get("blocked_reasons", []), shots=cards)
+            elif spec.get("flow") and flow.get("status") != "disabled":
+                result.update(status=visual.get("status", "blocked"), shots=visual.get("shots", []),
+                              blocked_reasons=visual.get("blocked_reasons", flow.get("blocked_reasons", [])))
+            else:
+                plan = pipeline.plan_project(root)
+                if plan["project_sha256"] != revision:
+                    raise ValueError("工程在正式计划读取期间已经变化")
+                approval, reasons = _production_review(root, plan, pipeline)
+                result.update(status="needs_review" if plan["status"] == "ready" and approval != "approved" else plan["status"],
+                              plan_id=plan["plan_id"], approval_status=approval, blocked_reasons=reasons,
+                              shots=[_production_card(row) for row in plan["shots"]])
+                result["evidence"] = _production_evidence(plan, media)
+        except _ERRORS as exc:
+            result.update(status="blocked", blocked_reasons=[str(exc)])
+    cards = {row["shot_id"]: row for row in result["shots"]}
+    pid = result["plan_id"]
+    candidates = []
+    unresolved = []
+    inspection_budget = 128
+    attempt_counts = Counter()
+    root_rel = "output/production/attempts"
+    try:
+        folder, _ = paths.checked(root, root_rel, directory=True)
+        plans = [entry for entry in paths.children(folder, limit=128) if _hash(entry.name)]
+    except FileNotFoundError:
+        plans = []
+    except _ERRORS:
+        plans = []
+        result["history_status"] = "blocked"
+    def recent_order(entry):
+        try:
+            _, info = paths.checked(root, entry.relative_to(root).as_posix(), directory=True)
+            return entry.name != pid, -info.st_mtime_ns
+        except _ERRORS:
+            return entry.name != pid, 0
+    plans.sort(key=recent_order)
+    for attempt_plan in plans:
+        if inspection_budget <= 0:
+            result["history_status"] = "truncated"
+            break
+        try:
+            planned_shots = paths.children(attempt_plan, limit=2048)
+        except _ERRORS:
+            result["history_status"] = "blocked"
+            continue
+        for entry in planned_shots:
+            if not re.fullmatch(r"[1-9][0-9]{0,17}", entry.name):
+                continue
+            if inspection_budget <= 0:
+                result["history_status"] = "truncated"
+                break
+            inspection_budget -= 1
+            sid = int(entry.name)
+            shot = cards.get(sid) if attempt_plan.name == pid else None
+            try:
+                receipts, rows = _production_history(root, attempt_plan.name, sid, media, pipeline, pid if result["approval_status"] == "approved" else None)
+                for row in receipts:
+                    if row["status"] in {"submitted", "unconfirmed", "interrupted_before_dispatch"} and (
+                        attempt_plan.name == pid or
+                        row["status"] != "interrupted_before_dispatch" and
+                        cards.get(sid, {}).get("route_id") == row.get("route_id")
+                    ):
+                        unresolved.append({**{key: row[key] for key in ("attempt_id", "status", "plan_id", "shot_id")
+                                              if key in row},
+                                           "current_plan": attempt_plan.name == pid,
+                                           "job_id": row.get("job_id"), "route_id": row.get("route_id")})
+                if shot is not None:
+                    for row in rows:
+                        if (shot.get("route_id") and row.get("route_id") != shot["route_id"]
+                                or shot.get("media_type") and row["stage"] != shot["media_type"]):
+                            row.update(status="invalid_or_unavailable", path=None)
+                    for row in receipts:
+                        attempt_counts[row["status"]] += 1
+                    shot["attempt_count"] = len(receipts)
+                    latest = rows[-1] if rows else None
+                    shot["candidate_status"] = latest["status"] if latest else (
+                        receipts[-1]["status"] if receipts else "not_generated"
+                    )
+                    shot["recoverable"] = False
+                    if receipts:
+                        last = receipts[-1]
+                        shot["latest_attempt"] = {key: last[key] for key in ("attempt_id", "status", "plan_id")}
+                        quality = data.get("quality") or {}
+                        needs_storyboard = (shot.get("media_type") == "video" and isinstance(quality, dict)
+                                            and quality.get("enabled") and quality.get("storyboard_review"))
+                        if (last["status"] == "submitted" and last.get("route_id") == shot.get("route_id")
+                                and result["approval_status"] == "approved"
+                                and (not needs_storyboard or storyboard.get("status") == "approved")):
+                            base = (entry / last["attempt_id"]).relative_to(root).as_posix()
+                            started, _ = paths.document(root, base + "/started.json")
+                            _, submitted = durable.read_dispatch(root, base, started)
+                            output = spec["workflows"][shot["workflow_id"]]["output"]
+                            shot["recoverable"] = bool(submitted and
+                                (submitted["output_node"], submitted["media_type"], submitted["output_key"]) ==
+                                (output["node"], output["media_type"], output["key"]))
+                candidates.extend(rows)
+            except _ERRORS as exc:
+                if shot is not None:
+                    shot.update(candidate_status="invalid_or_unchecked", candidate_reason=str(exc))
+                result["history_status"] = "partially_unchecked"
+    for shot in result["shots"]:
+        if "candidate_status" not in shot:
+            shot["candidate_status"] = ("not_generated" if not result.get("history_status")
+                                        else "unchecked")
+    result["unresolved_attempts"] = unresolved
+    for item in unresolved:
+        shot = cards.get(item.get("shot_id")) or {}
+        item["recoverable"] = bool(item["current_plan"] and shot.get("recoverable")
+                                   and (shot.get("latest_attempt") or {}).get("attempt_id") == item["attempt_id"])
+    result["candidate_count"] = len(candidates)
+    result["attempt_counts"] = dict(attempt_counts)
+    return result, candidates

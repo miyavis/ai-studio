@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from core.cache.render import fingerprint, stable_seed
+from core.asset_tasks.ledger import storage
 
 STAGES = ("anchor", "preview", "image", "tail", "video")
 REASONS = ("identity", "composition", "motion", "lip_sync", "artifact", "other")
@@ -24,6 +25,10 @@ VIDEO_EXTS = {".mp4", ".webm", ".mov", ".mkv"}
 
 class QualityPending(RuntimeError):
     """A normal review checkpoint; no subsequent render is authorized."""
+
+
+class QualityConflict(ValueError):
+    """A concurrent quality mutation is in progress."""
 
 
 def enabled(project):
@@ -124,6 +129,10 @@ class CandidateStore:
             raise ValueError("审核记录路径超出指定目录")
         return path
 
+    def claim(self):
+        """Serialize selection, retry and context changes with command-line callers."""
+        return storage.claim(self.root, "output/review/quality", create=True)
+
     def stage_dir(self, stage, sid):
         _stage_id(stage, sid)
         path = self.directory / stage / f"{sid:03d}"
@@ -146,15 +155,36 @@ class CandidateStore:
         dependents = {"anchor": ("preview", "image", "tail", "video"),
                       "preview": ("image", "tail", "video"),
                       "image": ("tail", "video"), "tail": ("video",), "video": ()}
+        targets = []
         for dest in dependents[stage]:
             paths = (self.directory / dest).glob("*/context.json") if stage == "anchor" else [
                 self.stage_dir(dest, sid) / "context.json"]
-            for path in paths:
-                self.checked(path)
-                if path.is_file():
-                    _json(path, {"context": f"invalidated-{time.time_ns()}"})
+            targets.extend(storage.checked(self.root, path.relative_to(self.root).as_posix()) for path in paths)
+        for path in targets:
+            if path.is_file():
+                _json(path, {"context": f"invalidated-{time.time_ns()}"})
 
-    def retry(self, stage, sid, reason, count=1, seed=None):
+    def clear_edits(self, stages, *, storyboard=False):
+        """Invalidate exact source stages while the caller holds claim()."""
+        paths = [self.stage_dir(stage, sid) / name for stage, sid in sorted(set(stages))
+                 for name in ("context.json", "selected.json")]
+        if storyboard:
+            paths += [self.directory / name for name in ("storyboard.json", "storyboard-preview.json")]
+        paths = [storage.checked(self.root, path.relative_to(self.root).as_posix()) for path in paths]
+        for path in paths:
+            if path.is_file():
+                _json(path, {"context": f"invalidated-{time.time_ns()}"} if path.name == "context.json"
+                      else {"invalidated": True})
+
+    def retry(self, stage, sid, reason, count=1, seed=None, *, guard=None):
+        with self.claim() as acquired:
+            if not acquired:
+                raise QualityConflict("候选状态正在更新，请刷新后重试")
+            if guard is not None:
+                guard()
+            return self._retry(stage, sid, reason, count, seed)
+
+    def _retry(self, stage, sid, reason, count, seed):
         if reason not in REASONS:
             raise ValueError("未知重试原因")
         _count(count)
@@ -220,6 +250,12 @@ class CandidateStore:
         return None
 
     def plan(self, stage, sid, context, base_seed):
+        with self.claim() as acquired:
+            if not acquired:
+                raise QualityPending("候选状态正在更新，请重试生产")
+            return self._plan(stage, sid, context, base_seed)
+
+    def _plan(self, stage, sid, context, base_seed):
         base = self.stage_dir(stage, sid)
         req = self.request(stage, sid)
         _json(base / "context.json", {"context": context})
@@ -266,13 +302,21 @@ class CandidateStore:
         _json(folder / "candidate.json", row)
         return {**row, "path": folder / filename}
 
-    def select(self, stage, sid, ident, *, from_history=False):
+    def select(self, stage, sid, ident, *, from_history=False, guard=None):
+        with self.claim() as acquired:
+            if not acquired:
+                raise QualityConflict("候选状态正在更新，请刷新后重试")
+            return self._select(stage, sid, ident, from_history=from_history, guard=guard)
+
+    def _select(self, stage, sid, ident, *, from_history, guard):
         req = self.request(stage, sid)
         active = self.current(stage, sid)
         row = next(iter(self.candidates(stage, sid, ident=ident)), None)
-        if (not row or not active or row["context"] != active["context"]
+        if (not row or not isinstance(active, dict) or row["context"] != active.get("context")
                 or (row["attempt"] != req["attempt"] and not (from_history and row["attempt"] < req["attempt"]))):
             raise ValueError("候选不存在、已损坏或不属于当前请求，请重新生成/选择当前版本")
+        if guard is not None:
+            guard(row, active, req)
         marker = self.checked(self.stage_dir(stage, sid) / "selected.json")
         selection = {"id": ident, "sha256": row["sha256"]}
         if row["attempt"] < req["attempt"]:
@@ -283,16 +327,35 @@ class CandidateStore:
             _json(marker, selection)
         return row
 
-    def approve_reference(self, path):
+    def approve_reference(self, path, *, guard=None, reset_selections=False):
+        with self.claim() as acquired:
+            if not acquired:
+                raise QualityConflict("候选状态正在更新，请刷新后重试")
+            return self._approve_reference(path, guard, reset_selections)
+
+    def _approve_reference(self, path, guard, reset_selections):
         path = Path(path)
         if not path.is_file() or path.suffix.lower() not in IMAGE_EXTS:
             raise ValueError("定妆参考图不存在或格式无效")
         marker = self.checked(self.directory / "anchor" / "approved-reference.json")
         previous = _read(marker)
         current = {"sha256": digest(path), "path": str(path.resolve())}
+        if guard is not None:
+            guard(current)
+        if previous and previous != current and reset_selections:
+            stages = set()
+            for stage in STAGES[1:]:
+                folder = self.directory / stage
+                self.checked(folder)
+                for name in ("context.json", "selected.json"):
+                    for item in folder.glob(f"*/{name}"):
+                        if item.parent.name.isdigit() and int(item.parent.name) > 0:
+                            stages.add((stage, int(item.parent.name)))
+            self.clear_edits(stages, storyboard=True)
         _json(marker, current)
-        if previous and previous != current:
+        if previous and previous != current and not reset_selections:
             self.invalidate_after("anchor", 0)
+        return current
 
     def reference_approved(self, path):
         path = Path(path)
@@ -302,14 +365,27 @@ class CandidateStore:
 
     def promote(self, row, destination, marker=None):
         """Copy only an explicitly selected candidate. Archive any old canonical file."""
+        with self.claim() as acquired:
+            if not acquired:
+                raise QualityPending("候选状态正在更新，请重试生产")
+            return self._promote(row, destination, marker)
+
+    def _promote(self, row, destination, marker):
+        def safe_output(path):
+            path = Path(path).absolute()
+            if not path.is_relative_to(self.root):
+                raise ValueError("正式素材或审批记录路径超出工程")
+            checked = storage.checked(self.root, path.relative_to(self.root).as_posix())
+            if checked.is_file() and checked.lstat().st_nlink != 1:
+                raise ValueError("正式素材或审批记录不可使用硬链接")
+            return checked
+
         selected = self.selected(row["stage"], row["shot_id"])
         if not selected or selected["id"] != row["id"] or selected["sha256"] != row["sha256"]:
             raise ValueError("只有当前已选择且校验通过的候选可以晋升")
-        src, dst = selected["path"], Path(destination)
-        if not dst.resolve().is_relative_to(self.root):
-            raise ValueError("正式素材路径超出工程")
-        if marker is not None and not Path(marker).resolve().is_relative_to(self.root):
-            raise ValueError("审批记录路径超出工程")
+        src, dst = selected["path"], safe_output(destination)
+        if marker is not None:
+            marker = safe_output(marker)
         if src.suffix.lower() != dst.suffix.lower():
             raise ValueError(f"候选格式 {src.suffix} 不适合正式输出 {dst.suffix}")
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -331,9 +407,16 @@ class CandidateStore:
             finally:
                 Path(name).unlink(missing_ok=True)
         if marker is not None:
-            marker = Path(marker)
             marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text(row["sha256"], encoding="ascii")
+            fd, name = tempfile.mkstemp(prefix=".quality-", dir=marker.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="ascii") as stream:
+                    stream.write(row["sha256"])
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(name, safe_output(marker))
+            finally:
+                Path(name).unlink(missing_ok=True)
         return dst
 
 
@@ -417,75 +500,85 @@ def approved_opening(store, project, shot, frame):
     return chosen
 
 
+def _frame_context(project, shot, keyframes_dir, mode, stage, store, wf_sig, anchor_ref):
+    """Derive the renderer's exact still inputs without building or submitting a graph."""
+    from core.prompts.h3 import resolve_shot_cast, tailframe_prompt
+
+    root = store.root
+    anchor = str(project.get("character_anchor") or "").strip()
+    style = str(project.get("style_suffix") or "")
+    neg = str(project.get("negative_prompt") or "")
+    sid = 0 if stage == "anchor" else shot["shot_id"]
+    if stage == "anchor":
+        refs, override = [], str(project.get("quality", {}).get("anchor_prompt") or
+                                  shot.get("keyframe_t2i_prompt") or anchor)
+    elif stage == "tail":
+        refs, override = [keyframes_dir / f"{sid:03d}.png"], tailframe_prompt(shot, project)
+        if not override:
+            raise ValueError(f"第 {sid} 镜缺失尾帧提示词")
+        approved_opening(store, project, shot, refs[0])
+    else:
+        refs, override = _shot_refs(project, shot, root, anchor_ref), None
+        if stage == "image":
+            preview = store.selected("preview", sid)
+            if not preview:
+                raise wait_message("preview", [sid])
+            # Guide the full render by the reviewed composition plus asset references.
+            refs = [preview["path"], *refs]
+    asset_notes = []
+    asset_defs = project.get("visual_assets") or {}
+    casting = resolve_shot_cast(project, shot)
+    explicit_cast = stage != "anchor" and casting.members is not None
+    effective_anchor = "" if explicit_cast else anchor
+    if explicit_cast:
+        asset_notes.append(casting.frame_clause().rstrip("."))
+    if shot.get("scene_id"):
+        scene_id = shot["scene_id"]
+        asset = asset_defs.get("scenes", {}).get(scene_id, {})
+        notes = [str(asset.get(k) or "").strip() for k in ("name", "description", "outfit")]
+        if any(notes):
+            asset_notes.append(f"{scene_id}: " + "; ".join(v for v in notes if v))
+    if asset_notes and stage != "anchor":
+        override = (override if override is not None else str(shot.get("keyframe_t2i_prompt") or "")) + (
+            ". Approved asset details: " + ". ".join(asset_notes))
+    for ref in refs:
+        if not Path(ref).is_file():
+            raise FileNotFoundError(f"参考图不存在：{ref}")
+    refs = list(dict.fromkeys(Path(p).resolve() for p in refs))
+    cfg = preview_settings(project) if stage == "preview" else None
+    visual_inputs = {k: shot.get(k) for k in (
+        "shot_id", "keyframe_t2i_prompt", "endframe_t2i_prompt", "no_anchor",
+        "visual_ref_image", "cast", "scene_id", "negative_prompt")}
+    params = {"shot": visual_inputs, "prompt_override": override, "style": style,
+              "negative": shot.get("negative_prompt") or neg, "anchor": effective_anchor,
+              "workflow": wf_sig, "mode": mode, "preview": cfg,
+              "refs": [{"path": str(p), "sha256": digest(p)} for p in refs]}
+    if stage in ("preview", "image"):
+        from .storyboard import visual_review_key
+        params["visual_review_key"] = visual_review_key(project, shot, stage)
+    ctx = context_id(params)
+    requested_seeds = shot.get("quality_seeds") or {}
+    if not isinstance(requested_seeds, dict):
+        raise ValueError("quality_seeds 必须为阶段 → seed 的对象")
+    seed = _valid_seed(requested_seeds[stage]) if stage in requested_seeds else stable_seed("quality-image", mode, stage, sid)
+    ctx = context_id(ctx, seed)
+    return sid, ctx, seed, params, refs, override, effective_anchor
+
+
 def _frame_jobs(wf_path, project, shots, keyframes_dir, mode, stage, anchor_ref=None):
     from core.comfy import client as comfy
     from core.comfy.runner import image_plan
     from core.comfy.runner.common import TASK_TIMEOUT_SEC
     from core.cache.render import workflow_signature
-    from core.prompts.h3 import resolve_shot_cast, tailframe_prompt
     root = Path(keyframes_dir).parent
     store = CandidateStore(root)
     wf_sig = workflow_signature(wf_path)
     wf_base = comfy.load_json_tolerant(wf_path)
-    anchor = str(project.get("character_anchor") or "").strip()
     style = str(project.get("style_suffix") or "")
-    neg = str(project.get("negative_prompt") or "")
     tasks, pending, selected_rows = [], [], {}
     for shot in shots:
-        sid = 0 if stage == "anchor" else shot["shot_id"]
-        if stage == "anchor":
-            refs, override = [], str(project.get("quality", {}).get("anchor_prompt") or
-                                      shot.get("keyframe_t2i_prompt") or anchor)
-        elif stage == "tail":
-            refs, override = [keyframes_dir / f"{sid:03d}.png"], tailframe_prompt(shot, project)
-            if not override:
-                raise ValueError(f"第 {sid} 镜缺失尾帧提示词")
-            approved_opening(store, project, shot, refs[0])
-        else:
-            refs, override = _shot_refs(project, shot, root, anchor_ref), None
-            if stage == "image":
-                preview = store.selected("preview", sid)
-                if not preview:
-                    raise wait_message("preview", [sid])
-                # Guide the full render by the reviewed composition plus asset references.
-                refs = [preview["path"], *refs]
-        asset_notes = []
-        asset_defs = project.get("visual_assets") or {}
-        casting = resolve_shot_cast(project, shot)
-        explicit_cast = stage != "anchor" and casting.members is not None
-        effective_anchor = "" if explicit_cast else anchor
-        if explicit_cast:
-            asset_notes.append(casting.frame_clause().rstrip("."))
-        if shot.get("scene_id"):
-            scene_id = shot["scene_id"]
-            asset = asset_defs.get("scenes", {}).get(scene_id, {})
-            notes = [str(asset.get(k) or "").strip() for k in ("name", "description", "outfit")]
-            if any(notes):
-                asset_notes.append(f"{scene_id}: " + "; ".join(v for v in notes if v))
-        if asset_notes and stage != "anchor":
-            override = (override if override is not None else str(shot.get("keyframe_t2i_prompt") or "")) + (
-                ". Approved asset details: " + ". ".join(asset_notes))
-        for ref in refs:
-            if not Path(ref).is_file():
-                raise FileNotFoundError(f"参考图不存在：{ref}")
-        refs = list(dict.fromkeys(Path(p).resolve() for p in refs))
-        cfg = preview_settings(project) if stage == "preview" else None
-        visual_inputs = {k: shot.get(k) for k in (
-            "shot_id", "keyframe_t2i_prompt", "endframe_t2i_prompt", "no_anchor",
-            "visual_ref_image", "cast", "scene_id", "negative_prompt")}
-        params = {"shot": visual_inputs, "prompt_override": override, "style": style,
-                  "negative": shot.get("negative_prompt") or neg, "anchor": effective_anchor,
-                  "workflow": wf_sig, "mode": mode, "preview": cfg,
-                  "refs": [{"path": str(p), "sha256": digest(p)} for p in refs]}
-        if stage in ("preview", "image"):
-            from .storyboard import visual_review_key
-            params["visual_review_key"] = visual_review_key(project, shot, stage)
-        ctx = context_id(params)
-        requested_seeds = shot.get("quality_seeds") or {}
-        if not isinstance(requested_seeds, dict):
-            raise ValueError("quality_seeds 必须为阶段 → seed 的对象")
-        seed = _valid_seed(requested_seeds[stage]) if stage in requested_seeds else stable_seed("quality-image", mode, stage, sid)
-        ctx = context_id(ctx, seed)
+        sid, ctx, seed, params, refs, override, effective_anchor = _frame_context(
+            project, shot, keyframes_dir, mode, stage, store, wf_sig, anchor_ref)
         row, plans = store.plan(stage, sid, ctx, seed)
         if row:
             selected_rows[sid] = row
@@ -643,16 +736,26 @@ def storyboard_durations(root):
     return _read(path) if path.is_file() else None
 
 
-def ensure_storyboard_review(project, root, durations=None):
+def ensure_storyboard_review(project, root, durations=None, *, guard=None):
     if not enabled(project) or not (project.get("quality") or {}).get("storyboard_review", False):
         return
-    from .storyboard import prepare_formal_storyboard
     store = CandidateStore(root)
+    with store.claim() as acquired:
+        if not acquired:
+            raise QualityPending("候选状态正在更新，请重试生产")
+        return _ensure_storyboard_review(project, store, durations, guard)
+
+
+def _ensure_storyboard_review(project, store, durations, guard):
+    from .storyboard import prepare_formal_storyboard
+    root = store.root
     approved = store.checked(store.directory / "storyboard.json")
     pending = store.checked(store.directory / "storyboard-preview.json")
     durations = storyboard_durations(root) if durations is None else durations
     snapshot = prepare_formal_storyboard(project, root, durations)
     record = snapshot.record
+    if guard is not None:
+        guard(snapshot)
     # Even a previously approved review must still exist exactly as presented.
     if _read(approved) == record and _read(pending) == record:
         snapshot.verify()
@@ -667,17 +770,27 @@ def ensure_storyboard_review(project, root, durations=None):
                          f"python -m cli.review_shots <工程目录> approve-storyboard {snapshot.review_id}")
 
 
-def approve_storyboard(project, root, review_id):
+def approve_storyboard(project, root, review_id, *, guard=None):
+    store = CandidateStore(root)
+    with store.claim() as acquired:
+        if not acquired:
+            raise QualityConflict("候选状态正在更新，请刷新后重试")
+        return _approve_storyboard(project, store, review_id, guard)
+
+
+def _approve_storyboard(project, store, review_id, guard):
     from .storyboard import prepare_formal_storyboard
     if (not isinstance(review_id, str) or len(review_id) != 64 or
             any(c not in "0123456789abcdef" for c in review_id)):
         raise ValueError("请打开正式分镜审核页，复制含完整版本 ID 的批准命令")
     if not enabled(project) or not (project.get("quality") or {}).get("storyboard_review", False):
         raise ValueError("本工程未启用正式分镜版本审核")
-    store = CandidateStore(root)
+    root = store.root
     snapshot = prepare_formal_storyboard(project, root, storyboard_durations(root))
     if (review_id != snapshot.review_id or
             _read(store.checked(store.directory / "storyboard-preview.json")) != snapshot.record):
         raise ValueError("正式分镜版本已变化或尚未生成，请重新运行生产线并审核当前版本")
     snapshot.verify()
+    if guard is not None:
+        guard()
     _json(store.checked(store.directory / "storyboard.json"), snapshot.record)

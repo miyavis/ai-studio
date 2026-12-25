@@ -35,11 +35,18 @@ def _context(project_dir, task_id):
     return root,project,raw,task,pins
 
 
-def candidate_action(project_dir, task_id, attempt_id, action, approval_id=None, *, apply=False, supersede=False):
+def candidate_action(project_dir, task_id, attempt_id, action, approval_id=None, *, apply=False, supersede=False,
+                     expected_project_sha256=None):
     root,project,raw,task,pins=_context(project_dir,task_id)
+    def check_revision(current):
+        if expected_project_sha256 is not None:
+            storage.fail(storage.sha(current)==expected_project_sha256,
+                         'project.json 已变化，请刷新工程重试')
+    check_revision(raw)
     if supersede and not apply: raise ValueError('--supersede 必须和 --apply 一起使用')
     def validate_current():
-        _,_,_,fresh,now=_context(root,task_id)
+        _,_,fresh_raw,fresh,now=_context(root,task_id)
+        check_revision(fresh_raw)
         storage.fail(fresh['fingerprint']==task['fingerprint'] and now==pins,
                      '素材任务或上游批准已变化，请重新规划')
         return True

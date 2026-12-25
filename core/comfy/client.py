@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 import http.client
 import json
 import os
@@ -51,10 +53,27 @@ _DEFAULT_URL = "http://127.0.0.1:8188"
 _EXPLICIT_URL = os.environ.get("COMFY_URL") or CFG.get("comfy_url")
 COMFY_URL = (_EXPLICIT_URL or _DEFAULT_URL).rstrip("/")
 _endpoint_selected = False
+_scoped_transport = ContextVar("ai_studio_comfy_transport", default=None)
+
+
+@contextmanager
+def scoped_transport(base_url, read_response):
+  """Opt in to a caller-managed local transport without changing other callers."""
+  from .environment import loopback
+  if not isinstance(base_url, str) or not loopback(base_url) or not callable(read_response):
+    raise ValueError("Scoped ComfyUI transport requires an explicit loopback endpoint")
+  token = _scoped_transport.set((base_url.rstrip("/"), read_response))
+  try:
+    yield
+  finally:
+    _scoped_transport.reset(token)
 
 
 def endpoint():
   """Bind a single endpoint for this process before any upload or submission."""
+  scoped = _scoped_transport.get()
+  if scoped is not None:
+    return scoped[0]
   global COMFY_URL, _endpoint_selected
   if _EXPLICIT_URL or COMFY_URL != _DEFAULT_URL or _endpoint_selected:
     return COMFY_URL
@@ -187,6 +206,9 @@ def batched(items: Iterable, size: Optional[int] = None):
 
 def _read_response(req: urllib.request.Request, timeout: int, operation: str) -> bytes:
   """Read a response, classifying failures instead of relying on message parsing."""
+  scoped = _scoped_transport.get()
+  if scoped is not None:
+    return scoped[1](req, timeout, operation)
   try:
     with urllib.request.urlopen(req, timeout=timeout) as resp:
       return resp.read()
@@ -318,6 +340,9 @@ def resolve_target_dir(argv: list, sub_root: Path, hint_example: str) -> Path:
 
 
 def free_vram():
+  # A scoped workbench job owns only its own effects, not server-wide cache.
+  if _scoped_transport.get() is not None:
+    return
   try:
     data = json.dumps({"unload_models": True, "free_memory": True}).encode("utf-8")
     req = urllib.request.Request(
