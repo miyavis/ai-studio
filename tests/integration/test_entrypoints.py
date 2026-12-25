@@ -1,4 +1,4 @@
-"""Smoke tests: both entry points validate and orchestrate stages without GPU."""
+"""Archive regressions for 0.10 media orchestration; current launchers tested separately."""
 import json
 import tempfile
 import unittest
@@ -47,7 +47,7 @@ class EntryPointSmokeTests(unittest.TestCase):
                  patch.object(run_mv, "render_keyframes") as frames, \
                  patch.object(run_mv, "render_h3_videos") as videos, \
                  patch.object(run_mv, "step4_compose") as compose:
-                run_mv.main()
+                run_mv._legacy_main()
             gen.assert_called_once()
             qc.assert_called_once()
             prep.assert_called_once()
@@ -72,7 +72,7 @@ class EntryPointSmokeTests(unittest.TestCase):
                  patch.object(run_comic, "render_h3_videos") as videos, \
                  patch.object(run_comic, "_write_comic_subtitles") as subs, \
                  patch.object(run_comic, "step4_compose") as compose:
-                run_comic.main()
+                run_comic._legacy_main()
             bgm.assert_called_once()
             voices.assert_called_once()
             frames.assert_called_once()
@@ -90,7 +90,7 @@ class EntryPointSmokeTests(unittest.TestCase):
                  patch("builtins.input", return_value=""), \
                  patch.object(run_mv, "step1_generate_song") as gen:
                 with self.assertRaises(SystemExit) as ctx:
-                    run_mv.main()
+                    run_mv._legacy_main()
             self.assertEqual(ctx.exception.code, 1)
             gen.assert_not_called()
 
@@ -112,7 +112,7 @@ class EntryPointSmokeTests(unittest.TestCase):
                  patch.object(run_mv, "render_h3_videos", return_value={1: "failed", 2: "success"}), \
                  patch.object(run_mv, "step4_compose"):
                 with self.assertRaises(SystemExit) as ctx:
-                    run_mv.main()
+                    run_mv._legacy_main()
             self.assertEqual(ctx.exception.code, 1)
 
     def test_compose_missing_material_raises_instead_of_silent_skip(self):

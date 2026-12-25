@@ -2,6 +2,7 @@ import {button, element as e, empty, endpoint, eq, list, status, val} from "./st
 import {editorModel, renderMedia, renderShots} from "./studio-views.js";
 import {renderCandidates} from "./studio-review.js";
 import {renderMonitor} from "./studio-monitor.js";
+import {renderMusic} from "./studio-music.js";
 
 const byId = id => document.getElementById(id);
 const state = {
@@ -9,7 +10,7 @@ const state = {
   editorKind:"shot", editorId:null, drafts:new Map(), candidateGroup:null, candidatePair:new Map(),
   jobs:null, monitor:null, source:null, live:false, writePending:false, projectMessage:null,
 };
-const renders = {media:renderMedia, shots:renderShots, candidates:renderCandidates, monitor:renderMonitor};
+const renders = {media:renderMedia, music:renderMusic, shots:renderShots, candidates:renderCandidates, monitor:renderMonitor};
 const nav = byId("studio-nav");
 const notice = byId("notice");
 const dialog = byId("studio-dialog");
@@ -355,7 +356,7 @@ async function run(route, data, options = {}) {
   }
 }
 
-const ctx = {state, render, notify, run, refreshNow, openDialog, closeDialog, ask, getDraft, dropDraft, rebaseDraft};
+const ctx = {state, api, render, notify, run, refreshNow, openDialog, closeDialog, ask, getDraft, dropDraft, rebaseDraft};
 
 nav.addEventListener("click", event => {
   const view = event.target.closest("button[data-view]")?.dataset.view;

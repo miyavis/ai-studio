@@ -1,12 +1,14 @@
-# AI 漫剧 / 音乐 MV 全自动生产线
+# AI 漫剧 / 音乐 MV 导演生产工作室
 
-本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的批量出片脚本：从 `project.json` 分镜出发，自动完成配乐/编曲、配音、关键帧绘制、H3 视频渲染、字幕与成片合成。
+本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责人机审批；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
+
+> **0.11.0 开发验收**：8 条音乐路线与定稿、音乐分析及 LoRA、自由音乐分镜、双流程统一导演、声音 Cue 与视频后期。云端最终回归 947 项（946 通过、1 可选跳过），独立 GPT-6.2 Astra Ultra 完整复验 GO，真实本机模型和产出质量仍须实机核验。
 
 > **0.9.1 基线**：官方 Desktop / Portable / 原生 / 秋叶环境检测、已批准对白音轨独立镜头绑定与口型质检修复凭据、Apache-2.0 许可。云端 771 项离线回归（770 通过、1 可选依赖跳过），Astra Ultra 独立终审 73/73 通过。Windows 启动器、真实 H3/MuseTalk 口型与性能仍待实机验收，正式 DAG 自动提交保持原有审批边界。
 
-> **当前版本 0.10.0**：可选本机 SKILL 制作控制台。原始 MV/comic 工程、审批账本与 CLI 保持唯一业务来源；无需 LLM API，无云服务或重复数据库。不自动开始渲染或审批。842 项云端离线回归（841 通过、1 项可选依赖跳过），独立高推理终审 GO；Windows/GPU/真实浏览器尚待实机验收。见 [工作台使用指南](docs/WORKBENCH.md)。
+> **0.10.0 基线**：可选本机 SKILL 制作控制台。原始 MV/comic 工程、审批账本与 CLI 保持唯一业务来源；无需 LLM API，无云服务或重复数据库。不自动开始渲染或审批。842 项云端离线回归（841 通过、1 项可选依赖跳过），独立高推理终审 GO；Windows/GPU/真实浏览器尚待实机验收。见 [工作台使用指南](docs/WORKBENCH.md)。
 
-> **0.8.0 基线**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。原有入口和既有项目审批保持不变；使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
+> **0.8.0 基线**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。既有素材与审核记录保持；使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
 
 > **0.9.0 可靠性修复**（整合原计划 0.8.1，未独立发布）：静帧候选按实际批准画布验收，错尺寸不入库；所有局部修复按原图/遮罩逐像素核验；实际应用锁定画风和可用负词。素材任务保存提交作业凭据、支持显式恢复，并复用同配方已成功的候选。看板显示可核验的下一步，规划仅在当次调用复用 DAG。详细使用见 [素材指南](docs/ASSET_TASKS_PLAN.md) 与 [视觉导演指南](docs/PRODUCTION_GUIDE.md)。
 
@@ -16,11 +18,11 @@
 
 ## 生图模型策略（0.8.0）
 
-新建正式视觉项目默认采用 **Z-Image-Turbo + Fun 2602**，优先使用已安装的 Lite 8 步权重（12GB 显存）；文生图、已批准 pose/depth/canny 控制和原生遮罩修复都使用 Z-Image。新项目从 [主力模板](examples/production-zimage/project.json) 起步，素材任务示例的独立任务亦采用该文生图。多参考图/身份锁定尚无等效 Z-Image 路由，Qwen Image 2.1 + Fun 明确作为研究备用，需独立注册和批准；不得因为主力失败自动回退或牺牲已批准的参考图。**Krea 2 Turbo FP8 美术路线已接入**：新工程的示例镜头 5 明确选 `krea-art`；MV/动画独立素材任务可以选择 `asset-art`，用于概念、封面、氛围和风格探索。Krea 不替换主力，不自动回退，不支持未验证的多参考图或结构控制；商业使用须满足社区许可条件。旧项目及已固定 SHA 的旧入口保持不变。Z-Image 和 Fun 2602 官方标注 Apache-2.0；Qwen 2.1 研究许可不自动允许商用，实际使用的全部权重、素材和模型另核验。**实机（RTX 5070 12GB，432×768）**：三模型文生图均成功，Z-Image 12.0s、Krea 8.0s、Qwen 38.6s；Fun 控制和遮罩修复均能输出，但高强度深度/姿态出现人脸缺陷，需逐镜视觉验收。精准遮罩修复黑区像素完全不变。参见 [模型接入说明及实测记录](docs/PRODUCTION_GUIDE.md)。
+新建正式视觉项目默认采用 **Z-Image-Turbo + Fun 2602**，优先使用已安装的 Lite 8 步权重（12GB 显存）；文生图、已批准 pose/depth/canny 控制和原生遮罩修复都使用 Z-Image。新项目从 [主力模板](examples/production-zimage/project.json) 起步，素材任务示例的独立任务亦采用该文生图。多参考图/身份锁定尚无等效 Z-Image 路由，Qwen Image 2.1 + Fun 明确作为研究备用，需独立注册和批准；不得因为主力失败自动回退或牺牲已批准的参考图。**Krea 2 Turbo FP8 美术路线已接入**：新工程的示例镜头 5 明确选 `krea-art`；MV/动画独立素材任务可以选择 `asset-art`，用于概念、封面、氛围和风格探索。Krea 不替换主力，不自动回退，不支持未验证的多参考图或结构控制；商业使用须满足社区许可条件。旧项目数据及已固定 SHA 的历史凭据保留，正式生产统一使用当前导演入口；旧工作流不静默替代新路线。Z-Image 和 Fun 2602 官方标注 Apache-2.0；Qwen 2.1 研究许可不自动允许商用，实际使用的全部权重、素材和模型另核验。**实机（RTX 5070 12GB，432×768）**：三模型文生图均成功，Z-Image 12.0s、Krea 8.0s、Qwen 38.6s；Fun 控制和遮罩修复均能输出，但高强度深度/姿态出现人脸缺陷，需逐镜视觉验收。精准遮罩修复黑区像素完全不变。参见 [模型接入说明及实测记录](docs/PRODUCTION_GUIDE.md)。
 
 ## 镜头导演、构图预演与跨镜质检（0.8.0）
 
-显式 production.camera 可以规划景别、机位、视角、焦距、主体位置和轴线；运行 python -m cli.director <项目目录> previs <镜号> 从三维代理场景导出布局、姿态、深度控制图和审核清单。见 [导演预演示例](examples/director-previs/project.json) 和 [导演指南](docs/PRODUCTION_GUIDE.md)。改机位或场景后的旧图不得继续作为已批准控制图。第 3/4 项新增跨镜参考锁、1/2 张参考与结构控制同图、人工分镜质检清单，以及 `python -m cli.production <项目目录> repair-plan <镜号> <attempt_id> <缺陷>` 只读修复规划。需要实际素材、审核与新计划批准，不能自动保证角色一致性，也不会自动重抽。0.8.0 第 5–8 项增加 `python -m cli.director <项目> dialogue <镜号>` 的对白导演预检，以及 `cli.production` 的 `lip-qc`、`video-qc`、`mouth-repair-plan` / `mouth-repair-apply`。仅分析已批准的现有素材；没有可信嘴部证据时须人工查看；定向合成仅处理已存在的静音修复图像序列，不自动生成口型、音轨或覆盖原候选。H3 原生音画路线仍需实际验收，不能用参考音频宣称原声逐采样复现。本节能力已随 0.8.0 提供，需明确启用，不替代已有项目的默认入口。
+显式 production.camera 可以规划景别、机位、视角、焦距、主体位置和轴线；运行 python -m cli.director <项目目录> previs <镜号> 从三维代理场景导出布局、姿态、深度控制图和审核清单。见 [导演预演示例](examples/director-previs/project.json) 和 [导演指南](docs/PRODUCTION_GUIDE.md)。改机位或场景后的旧图不得继续作为已批准控制图。第 3/4 项新增跨镜参考锁、1/2 张参考与结构控制同图、人工分镜质检清单，以及 `python -m cli.production <项目目录> repair-plan <镜号> <attempt_id> <缺陷>` 只读修复规划。需要实际素材、审核与新计划批准，不能自动保证角色一致性，也不会自动重抽。0.8.0 第 5–8 项增加 `python -m cli.director <项目> dialogue <镜号>` 的对白导演预检，以及 `cli.production` 的 `lip-qc`、`video-qc`、`mouth-repair-plan` / `mouth-repair-apply`。仅分析已批准的现有素材；没有可信嘴部证据时须人工查看；定向合成仅处理已存在的静音修复图像序列，不自动生成口型、音轨或覆盖原候选。H3 原生音画路线仍需实际验收，不能用参考音频宣称原声逐采样复现。本节能力已随 0.8.0 提供，0.11.0 统一入口后仍需明确选用可证明的实际路线。
 
 ## 已有对白音轨的独立镜头闭环（0.9.1）
 
@@ -39,14 +41,117 @@ python -m cli.workbench
 
 在本机浏览器打开终端显示的 `http://127.0.0.1:8765`，或用 Windows 的 `启动制作控制台.bat`。项目发现、图片/音视频预览、提示词编辑、已有候选审核与显式登记、真实队列及工作台任务状态共用原有业务层。Agent 使用 `python -m cli.workbench_status <工程> status/next/wait` 查询共享持久状态，不需要记住之前聊天里的选片结果。界面只处理受支持的显式动作，专业工作流保留 CLI；不支持公网暴露，不自动唤醒已退出的 Agent，也不构造虚假采样进度。
 
-## 功能一览
+## 0.11.0 导演生产流程
 
-| 流水线 | 入口 | 主要阶段 |
-|---|---|---|
-| 横屏音乐 MV | `cli/run_mv.py` | 原生编曲一次直出 → ASR 智能掐头去尾 + 音画对轴 → 首帧 → Pika H3 Ref2VA（按镜裁切歌曲音频作口型参考）→ SRT/LRC/切点表 → 合成 `成片.mp4`；可选 pi-H3 |
-| 竖屏漫剧 | `cli/run_comic.py` | 器乐 BGM → Qwen3-TTS / Edge-TTS 配音 → 参考帧 → Pika H3 Ref2VA（TTS 参考驱动画内口型）→ 台词/字幕 → 混音 + 硬字幕烧录成片；可选 pi-H3 FL2VA |
+| 项目类型 | 阶段 |
+|---|---|
+| MV | 原创词曲企划 → 显式音乐路线/候选试听 → 定稿 → 音乐段落/节拍与独立字幕 → 素材与首帧 → 视频 → 质检、成片 |
+| 漫剧 | 剧本、角色和场次 → 素材审批、已有授权对白/配乐 → 首帧 → 视频 → 质检、成片 |
 
-两条流水线都支持**断点续跑**：已存在的 `song.*` / `bgm.*`、`keyframes\*.png`、`output\shot_*.mp4` 会自动跳过；已有漫剧配音只有在台词、说话人、声线配置与文件内容绑定一致时才能复用。关键帧、pi-H3 尾帧与视频按**内容指纹**续跑（提示词、时长、seed、参考图或工作流变化后会自动重做该镜），指纹记录在输出目录的 `.render_fingerprints.json`；删掉单镜素材后重跑只补该镜再重新合成。关键帧、尾帧、视频与本地 Qwen3-TTS 按镜**批量提交**（大小见 `config.json` 的 `batch_size`），结果按镜号映射回对应文件，单镜失败不影响其他镜；Edge-TTS 仍逐镜串行作为兜底。二采精修范围由 `config.json` 的 `refine.apply_to` 控制：`all` 为全部镜头，`climax` 为仅高潮镜。Pika 后端只需关键帧，不生成 pi-H3 FL2VA 尾帧。
+工程始终保存在原目录，不自动搬迁、擦除或覆盖旧作品。普通启动器与工作台应使用同一导演状态及审批证据；首次处理未初始化项目时先明确迁移。旧产物可读取核验，但不能被当成新流程已经批准的候选。
+
+### 音乐候选与定稿
+
+在工程 `music` 字段写入原创歌词/器乐描述、时长、曲风、人声信息等。模型和参数显式选择，不自动下载权重、切换模型、生成或批准。先运行：
+
+```powershell
+python -m cli.music <工程> routes
+python -m cli.music <工程> preflight ace-step-turbo --mode song --seed 123
+python -m cli.music <工程> render ace-step-turbo --mode song --seed 123 --confirm-original --accept-license
+python -m cli.music <工程> status
+```
+
+试听实际候选后，以其 ID 和 SHA-256 明确批准：`python -m cli.music <工程> approve <candidate_id> <sha256>`。
+已有授权工程内 WAV/FLAC/MP3 可用 `import <相对路径> <sha256> --authorized --mode song` 导入；器乐选 instrumental。
+换定稿时必须显式 `--replace --expected-approval-id <当前ID>`，旧审批与素材不被删除，但不再满足当前时间轴。未确认的音乐作业应先 recover；确实查过原队列和历史后才能通过 `abandon <candidate_id> <pending_sha256> --checked-queue-history --reason <原因>` 停止本地跟踪，不表示远端取消，也不自动重投。
+
+| 路线 | 使用方向 |
+|---|---|
+| `ace-step-turbo` | 原有主力歌曲/纯器乐 |
+| `ace-step-xl-turbo` / `ace-step-xl-sft` | 高规格候选，显存和速度需实机核验 |
+| `ace-music-flash` | 新歌曲/器乐候选，[ACE Music](https://acemusic.ai) 社区许可（[权重与条款](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash)） |
+| `minimax-music-3` | 歌曲候选，[MiniMax-Music3](https://huggingface.co/MiniMaxAI/MiniMax-Music3) 社区许可 |
+| `stable-audio-3-medium` / `stable-audio-3-small-music` | 器乐配乐 |
+| `stable-audio-3-small-sfx` | 独立音效候选 |
+
+节点、实际权重文件与许可链接由 `routes` 显示；`preflight` 检验本机真实签名/权重组合，实现支持不意味着本机已安装或已达到成片质量。
+[ACE-Step](https://huggingface.co/ACE-Music/Ace-Step1.5)、[Stable Audio 3](https://github.com/Stability-AI/stable-audio-3) 以及以上所有模型适用各自上游许可；社区许可可能要求收入门槛、用途限制及显著署名/AI 披露。Apache-2.0 仓库许可不替代模型许可。请仅使用本人原创或已获完整授权的音频及歌词。
+
+### 音乐时间轴
+
+`production.timeline.mode = "music"`，工程有固定歌曲定稿后用 `production.flow.sections` 划分歌曲段落；`production.timeline.markers` 用于节拍/小节/乐句标记，`phrases`、`captions` 单独声明，歌词与镜头不强制一对一。按实际定稿的时长编排 shots；24fps、当前 H3 镜头 4–15s，按半开帧区间统一计算切点，不自动变速或补全音轨。可使用下面的受控本地分析生成待核听的节拍/歌词草案，不自动批准。
+
+```powershell
+python -m cli.mv_timeline <工程> plan
+python -m cli.mv_timeline <工程> approve <timeline_id>
+python -m cli.mv_timeline <工程> status
+```
+
+改变所选音轨、音频字节、分镜时槽或字幕后，必须复验并重新批准；重新选回同一旧歌曲也不会自动复活旧审批。
+
+### 自动音乐分析与原生 LoRA
+
+```powershell
+python -m cli.music_analysis <工程> analyze
+python -m cli.music_analysis <工程> analyze --local-asr-model <已安装模型目录>
+python -m cli.music_analysis <工程> show <analysis_id>
+python -m cli.music_analysis <工程> apply <analysis_id> <project_revision> --fields sections markers phrases captions
+```
+
+真实波形计算 onset/节拍候选和估计 BPM，不虚构缺失拍点；仅在证据充分时输出标记。歌词字幕可选已安装的本地 faster-whisper CTranslate2 模型（需独立安装依赖，不自动下载或上传）或 `--transcript <工程内JSON>`，JSON 包含 schema_version:1、audio_sha256、approval_id、segments 的 start_seconds/end_seconds/text。实际重复歌词匹配只采用有证据的识别区间，不编造歌词或语义小节。MediaKit 不自动调用。结果只填空白作者字段，保留人工改稿，需独立试听和 `cli.mv_timeline` 审批；换歌、改变工程修订或来源导致旧分析不能应用。
+
+ACE-Step 三条明确基座可显式设置：
+
+```json
+"lora": {
+  "name": "original-style.safetensors",
+  "sha256": "<真实LoRA文件64位SHA256>",
+  "strength": 0.6,
+  "base_route": "ace-step-turbo",
+  "authorize_original_style": true,
+  "accept_adapter_license": true
+}
+```
+
+将 lora 放在 music 中；仅支持原生 ACE decoder PEFT 浮点 A/B 矩阵，所有目标与实际基座形状匹配。只接受本人原创风格、有权使用训练材料及适用许可的已安装权重，拒绝不明来源、艺人模仿用途、非匹配基座、歧义模型目录及 SHA 错误，不自动下载或静默忽略。强度 (0,1]；删除或设 null 为明确关闭，修改 LoRA 或选择不兼容基座会阻断旧配方候选和批准。不支持跨不同项目配方同时定稿；不要修改同名模型文件后继续使用缓存，改用新文件名并重启 ComfyUI 再验。实际模型输出、显存及听感仍须本机小样验证。
+
+### 漫剧声音导演
+
+在原工程内复用声音素材，不新增全局数据库。系列共用音乐可存入 `projects/comic/<剧名>/audio/`，显式导入复制到具体分集，独立试听批准和固定 SHA：
+```powershell
+python -m cli.soundtrack <分集> import <asset_id> <工程内授权音频相对路径> <sha256> --confirm-authorized
+python -m cli.soundtrack <分集> import <asset_id> audio/theme.flac <sha256> --confirm-authorized --series-source
+python -m cli.soundtrack <分集> import-candidate <asset_id> <音乐候选ID> <SHA> --confirm-authorized
+python -m cli.soundtrack <分集> approve-asset <asset_id> <sha256>
+python -m cli.soundtrack <分集> plan
+python -m cli.soundtrack <分集> approve <plan_id>
+python -m cli.soundtrack <分集> mix <plan_id>
+```
+
+作者设置 `production.soundtrack.enabled:true`，添加 cue 时间窗与经批准源：`op`、`ed`、`theme`、`character`、`bgm`、`ambience`、`sfx`、`silence`。按场次/镜头、原音偏移、增益、淡入淡出与重叠渐变设置；依据已批准对白时窗降低音乐/环境声，静默时保留对白。使用 48kHz 精确采样混音，检查峰值和响度，过载不发布。原声与 Cue 绑定摘要，混音批准后统一导演成片只使用这一混音，避免再混一遍对白或旧通用 BGM。具体字段与例子见 [制作指南](docs/PRODUCTION_GUIDE.md)。仅使用本地原创或已授权源，不能以模型许可代替音源授权。
+
+### 视频后期交付
+
+从正式导演导出记录中选择 export_id，执行：
+
+```powershell
+python -m cli.postprocess <工程> plan <export_id> --profile 1080p --fps 60 --method motion --destination output/成片_1080p60.mp4
+python -m cli.postprocess <工程> render <export_id> --profile 1080p --fps 60 --method motion --destination output/成片_1080p60.mp4 --plan-id <plan_id>
+```
+
+传统 Lanczos 放大（横/竖屏 source、1080p、2k、4k）+ FFmpeg 逐镜运动补帧（48/60fps），显式选择方式；原画幅按比例保留、原音轨逐包复制校验、镜头切点不跨镜插值。CPU 路径并非神经网络超分，补帧有可能出现光流伪影，必须审片。真实 1080p 与 48/60fps 编码已小样验证；2K/4K 配置已验证，真实高分辨率编码、速度和实际 GPU 尚待实机。衍生文件不覆盖正式母版，旧无确定切点成片不自动接入。
+
+#### 实验性神经网络 SeedVR2 视频增强
+
+另有显式、受限的 `cli.video_sr` 原生 SeedVR2 技术候选。使用官方 [ComfyUI SeedVR2 指南](https://github.com/Comfy-Org/docs/blob/main/tutorials/utility/seedvr2.mdx) 和 [官方权重](https://huggingface.co/Comfy-Org/SeedVR2)：`models/diffusion_models/seedvr2_3b_int8_convrot.safetensors`（约3.5GB）与 `models/vae/seedvr2_ema_vae_fp16.safetensors`（约0.5GB），本机节点与权重独立预检，不自动下载。
+
+```powershell
+python -m cli.video_sr <工程> preflight <export_id> <shot_id> <width> <height> --offset 0 --frames 48
+python -m cli.video_sr <工程> prepare <export_id> <shot_id> <width> <height> --offset 0 --frames 48 --plan-id <ID>
+python -m cli.video_sr <工程> import <plan_id> <actual_prompt_id> <output_sha256>
+```
+
+单次同一批准镜头的 5～96 帧，保持比例、目标像素及像素帧上限、原帧率；准备原生时间分块 API 图和受控输入，但不自动提交，明确运行原图后仅接受匹配成功 history、原输入、实际文件 SHA/帧数/画幅的候选。原生 H264 无 SAR 标记时仅对精确绑定的静音候选规范方像素元数据，解码像素 SHA 必须保持一致；明确非方像素拒绝。完整短源可保留原 AAC；镜内局部候选静音、记录范围，不能直接当作整片批准的输出。暂不自动批量拼接。官方已有 INT8 黑帧及 [周期性卡顿报告](https://github.com/Comfy-Org/ComfyUI/issues/16591)，因此仍属研究验收路线，必须逐帧、逐镜人工观看，不宣称 RTX5070 12GB 实机已通过。RIFE 等神经补帧需要额外独立工作流和实际权重验收，目前保留已验证的传统逐镜补帧。
 
 ## 前置条件
 
@@ -61,36 +166,13 @@ python -m cli.workbench
 
 ## 快速开始
 
-1. 建立工程目录与 `project.json`：
+1. 创建/继续实际工程 `projects/mv/<歌曲名>/project.json` 或 `projects/comic/<剧名>/<集>/project.json`，由 Agent 根据创意、剧本/原创音乐企划和已知素材写入；禁止猜测已批准状态。详见 [SKILL](docs/SKILL.md)。
+2. 通过 `python -m cli.production <工程> init --kind mv`（漫剧 `comic`）只读预览，确认后以返回 revision 增加 `--project-revision <SHA>` 初始化。保留原工程、旧素材和备份，不自动批准。
+3. 音乐定稿、MV 时间轴审批或动画场次对白确认 → `cli.asset_tasks` 素材任务和审批晋升 → `cli.production <工程> plan`、`review <plan_id>`、`approve <plan_id>`。
+4. 用 `render <shot_id> <plan_id>` 明确渲染单镜，`recover` 仅恢复原作业；核对候选并明确选择首帧、视频，随后由导演台合成。不同阶段修改内容需要按现行计划重新审批。首帧选择：`advance <plan_id> --selection '<镜号到候选ID的JSON对象>'`；进入视频阶段后重新 plan/review/approve。成片：`compose <视频plan_id> --selection '<镜号到视频候选ID的JSON对象>' --destination output/成片.mp4`；目标必须是新文件。Pika H3 可在导演计划中使用已批准的首帧与对应原音频片段，正式 render/recover 走原作业收据；`take-plan / take-prepare / take-stage / take-review / take-import` 保留替代的严格历史核验流程。pi-H3 I2V/FL2VA 需显式选择；FL2VA 需批准真实尾帧，不自动忽略首尾约束。口型效果仍需听看实机小样。
+5. `启动MV生产.bat`、`启动漫剧生产.bat`、`python -m cli.run_mv <工程>`、`python -m cli.run_comic <工程>` 使用导演流程的状态和下一步；动画本地 Qwen3-TTS 预阶段或已授权录音的核听绑定见 [生产指南](docs/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)，可选浏览器工作台见 [WORKBENCH](docs/WORKBENCH.md)。
 
-   ```text
-   projects/
-     mv/<歌曲名>/project.json
-     comic/<漫剧名>/<第1集>/project.json
-   ```
-
-   字段规范、创作铁律与示例见 `docs/SKILL.md`。脚本会在渲染前校验工程结构：`shot_id` 正整数且唯一、每个镜头 `h3_motion_prompt` 非空、`music.duration` 与镜头 `duration` 为有限正数；对含真实歌词的 MV 还会校验带词镜头数等于歌词行数、镜头时长总和等于 `music.duration`（漫剧 `lyrics: "[Instrumental]"` 跳过后两项）。
-
-2. 双击对应启动器（`.bat` 自动设置 UTF-8 并调用 `.ps1`）：
-
-   - `启动MV生产.bat`
-   - `启动漫剧生产.bat`
-
-   没有参数时，若根目录只有一个 `project.json` 直接使用；有多个则在终端中选择序号（非交互环境必须传入 `project.json` 或目录）。也可把 `project.json` 或其所在目录拖到 `.bat` 上，或传参给 `.ps1`：
-
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\启动MV生产.ps1 "D:\ai-studio\projects\mv\示例歌曲\project.json"
-   ```
-
-3. 在仓库根目录用 Python 模块运行：`python -m cli.run_mv <project.json 或目录>`、`python -m cli.run_comic <project.json 或目录>`。
-
-   0.7.1 起，原来的根目录 Python 脚本移至 `cli/`，请把旧的 `python <入口>.py` 改为 `python -m cli.<入口>`；PowerShell 启动器移至 `scripts/`，根目录两个 `.bat` 文件仍可双击或拖拽绝对工程路径，用户的 `projects/` 及现有素材和配置不迁移。
-
-   0.7.1 起，内置 ComfyUI 模板按图像、视频、音频分类，提示词离线预检改为 `python -m core.prompts.lint`。仓库旧路径不再提供兼容副本。工程自定义工作流仍按工程相对路径注册，已有工程无需搬迁。
-
-   继续旧工程时，如正式分镜审批或视觉计划提示过期，按新入口重新审核即可；Pika 模板指纹变化也可能要求重新选择或生成该镜候选。既有成片和素材不会因代码迁移被删除。
-
-产物在工程的 `output\`：`成片.mp4`、`shot_*.mp4`、`字幕.srt`，MV 另有 `MV同步歌词.lrc` / `分镜切点表.txt`，漫剧另有 `tts\voice_*`。重出成片时旧版自动归档为 `成片_旧版_HHMMSS.mp4`；合成临时目录 `_compose\_run_*` 只在成功时清理、失败时保留供诊断，用户素材与成片永不清理。完整保留与单镜重做规则见 `docs/SKILL.md`「素材保留硬规矩」。
+`projects/`、模型权重、生成媒体和私人配置不纳入版本管理。保留所有历史候选；只在明确选择新候选时启动新作业，未确认作业先查原服务，不盲目重发。
 
 ## 仓库目录结构
 
@@ -107,6 +189,8 @@ AI_Studio/
 │   │   ├── h3/               # H3 提示词构造
 │   │   └── lint/             # 提示词规则与参数门禁
 │   ├── review/               # 质量审批、Storyboard 与 MV 审核
+│   ├── music/                # 音乐路由、候选、预检及定稿账本
+│   ├── music_timeline/       # MV 节拍、乐句、字幕与固定帧窗
 │   ├── media/                # 媒体工具与标签
 │   └── cache/                # 渲染和声线缓存
 ├── workflows/

@@ -31,22 +31,33 @@ def _production_card(row):
             "blocked_reasons": row.get("blocked_reasons", []),
             "media_type": route.get("media_type"), "workflow_id": route.get("workflow_id"),
             "route_id": route.get("route_id"),
-            "timing": route.get("timing"), "review_assets": review_assets}
+            "timing": route.get("timing"), "render_mode": route.get("render_mode"),
+            "director_source_bound": bool(route.get("director_source")), "review_assets": review_assets}
+
+
+def production_inputs(shot):
+    """Carry forward the director phase's real selected image/tail/audio pins."""
+    assets, route = shot["assets"], shot.get("route", {})
+    for pin in [route.get("director_source") or assets.get("source"), *assets.get("refs", []),
+                *assets.get("controls", {}).values(), assets.get("mask"),
+                route.get("director_tail") or assets.get("tail")]:
+        if pin:
+            yield "image", pin
+    guide = route.get("audio_guide")
+    if isinstance(guide, dict) and guide.get("audio"):
+        yield "audio", guide["audio"]
 
 
 def _production_evidence(plan, media):
     assets = {}
     facts = []
     for shot in plan["shots"]:
-        inputs = shot["assets"]
         facts.append({key: shot[key] for key in ("shot_id", "shot_sha256", "shot", "route",
                                                "formal_storyboard", "dialogue") if key in shot})
-        for item in [inputs.get("source"), *inputs.get("refs", []),
-                     *inputs.get("controls", {}).values(), inputs.get("mask"), inputs.get("tail")]:
-            if item:
-                rel, sha = item["path"], item["sha256"]
-                assets[(rel, sha)] = {"path": rel, "sha256": sha, "kind": "image", "name": Path(rel).name,
-                                      "binding": item.get("binding")}
+        for kind, item in production_inputs(shot):
+            rel, sha = item["path"], item["sha256"]
+            assets[(rel, sha)] = {"path": rel, "sha256": sha, "kind": kind, "name": Path(rel).name,
+                                  "binding": item.get("binding")}
     return {
         "complete": all(_path_value(media, rel, sha) for rel, sha in assets),
         "media": [assets[key] for key in sorted(assets) if _path_value(media, *key)],
@@ -206,14 +217,18 @@ def production_view(root, data, shots, media, flow, storyboard, revision, proble
                         shot["latest_attempt"] = {key: last[key] for key in ("attempt_id", "status", "plan_id")}
                         quality = data.get("quality") or {}
                         needs_storyboard = (shot.get("media_type") == "video" and isinstance(quality, dict)
-                                            and quality.get("enabled") and quality.get("storyboard_review"))
+                                            and quality.get("enabled") and quality.get("storyboard_review")
+                                            and not shot.get("director_source_bound"))
                         if (last["status"] == "submitted" and last.get("route_id") == shot.get("route_id")
                                 and result["approval_status"] == "approved"
                                 and (not needs_storyboard or storyboard.get("status") == "approved")):
                             base = (entry / last["attempt_id"]).relative_to(root).as_posix()
                             started, _ = paths.document(root, base + "/started.json")
                             _, submitted = durable.read_dispatch(root, base, started)
-                            output = spec["workflows"][shot["workflow_id"]]["output"]
+                            if shot.get("render_mode") == "pika-dialogue-take":
+                                from core.production.director_take import OUTPUT as output
+                            else:
+                                output = spec["workflows"][shot["workflow_id"]]["output"]
                             shot["recoverable"] = bool(submitted and
                                 (submitted["output_node"], submitted["media_type"], submitted["output_key"]) ==
                                 (output["node"], output["media_type"], output["key"]))

@@ -145,6 +145,6 @@ def view(root, start):
         "result": _public_result(receipt.get("result")),
         "error": public_error(receipt.get("error")),
         "progress": dict(_UNAVAILABLE),
-        "target": {k: action[k] for k in ("shot_id", "plan_id", "task_id", "render_plan_id", "attempt_id", "mode")
+        "target": {k: action[k] for k in ("shot_id", "plan_id", "task_id", "render_plan_id", "attempt_id", "mode", "candidate_id", "route_id")
                    if k in action},
     }

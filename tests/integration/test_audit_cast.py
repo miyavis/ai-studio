@@ -226,14 +226,14 @@ class ShotCastPreflightTests(unittest.TestCase):
             ):
                 mocks[name] = stack.enter_context(patch.object(run_comic, name, return_value=result))
             with redirect_stdout(io.StringIO()):
-                run_comic.main()
+                run_comic._legacy_main()
             mocks["render_h3_videos"].assert_called_once()
             mocks["step4_compose"].assert_not_called()
             for mock in mocks.values():
                 mock.reset_mock()
             project_file.write_text(json.dumps(self.project(cast=[])), encoding="utf-8")
             with redirect_stdout(io.StringIO()) as log, self.assertRaises(SystemExit) as exc:
-                run_comic.main()
+                run_comic._legacy_main()
             self.assertEqual(exc.exception.code, 1)
             self.assertIn("cast=[]", log.getvalue())
             for mock in mocks.values():

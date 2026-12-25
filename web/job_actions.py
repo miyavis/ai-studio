@@ -14,18 +14,26 @@ FIELDS = {
     "asset_render_plan": {"task_id"},
     "asset_render": {"task_id", "render_plan_id"},
     "asset_recover": {"task_id", "attempt_id", "render_plan_id"},
-    "quality_render_images": {"mode"},
+    "quality_render_images": {"mode"},  # historical starts are readable, never dispatch
+    "postprocess_render": {"export_id", "profile", "fps", "method", "destination", "plan_id"},
+    "soundtrack_mix": {"plan_id"},
+    "analysis_create": {"transcript"},
+    "music_preflight": {"route_id", "mode", "seed"},
+    "music_render": {"route_id", "mode", "seed", "confirm_original", "accept_license"},
+    "music_recover": {"candidate_id"},
+    "director_compose": {"plan_id", "selection", "destination"},
 }
 _BASE = {"type", "revision", "state_revision"}
 _STRICT_IDS = {"revision": 64, "state_revision": 64, "plan_id": 64, "task_id": 64,
-               "render_plan_id": 64, "attempt_id": 32, "render_id": 32}
+               "render_plan_id": 64, "attempt_id": 32, "render_id": 32, "candidate_id": 32, "analysis_id": 64, "export_id": 64}
 _BACKEND_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}\Z")
 _RESULTS = {
     "ready": "succeeded", "rendered": "succeeded", "candidate": "succeeded",
     "success": "succeeded", "needs_review": "needs_review",
     "blocked": "blocked", "disabled": "blocked", "interrupted_before_dispatch": "blocked",
     "failed": "failed", "submitted": "submitted", "unconfirmed": "uncertain",
-    "pending": "uncertain", "uncertain": "uncertain",
+    "pending": "uncertain", "uncertain": "uncertain", "interrupted": "uncertain",
+    "mixed": "succeeded", "derived": "succeeded", "composed": "succeeded", "completed": "succeeded",
 }
 _MESSAGES = {
     "stale_revision": "工程或现有审批状态已变化。刷新工作台后核对并重试。",
@@ -52,8 +60,22 @@ def validate_action(action):
             storage.ident(action[key], size, key)
     if "shot_id" in action:
         _shot_id(action["shot_id"])
-    if "mode" in action and action["mode"] not in ("mv", "comic"):
+    if action["type"] == "quality_render_images" and action["mode"] not in ("mv", "comic"):
         raise ValueError("mode 必须是 mv 或 comic")
+    if action["type"].startswith("music_"):
+        from .job_music import validate
+        validate(action)
+    if action["type"] == "postprocess_render":
+        from .action_postprocess import validate
+        validate(action)
+    if action["type"] == "analysis_create":
+        from .action_analysis import transcript_path
+        transcript_path(action["transcript"])
+    if action["type"] == "director_compose":
+        from .action_director import selection_map
+        from .read_paths import relative
+        selection_map(action["selection"])
+        relative(action["destination"])
     return dict(action)
 
 
@@ -70,6 +92,14 @@ def public_result(raw):
         value = raw.get(key)
         if key not in _BASE and isinstance(value, str) and len(value) == size and re.fullmatch("[a-f0-9]+", value):
             result[key] = value
+    route = raw.get("route_id")
+    if isinstance(route, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", route):
+        result["route_id"] = route
+    reason = raw.get("preflight_reason")
+    if isinstance(reason, str) and len(reason) <= 350 and route is not None:
+        from .read_model import _ABS_PATH
+        if not _ABS_PATH.search(reason):
+            result["preflight_reason"] = reason
     status = raw.get("status")
     if isinstance(status, str) and status in _RESULTS:
         result["status"] = status
@@ -85,6 +115,14 @@ def public_result(raw):
     sid = raw.get("shot_id")
     if type(sid) is int and 1 <= sid < 2**31:
         result["shot_id"] = sid
+    destination = raw.get("destination")
+    if status in {"composed", "derived"} and isinstance(destination, str):
+        from .read_paths import ReadBoundary, relative
+        try:
+            if relative(destination) == destination and destination.startswith("output/") and destination.count("/") == 1:
+                result["destination"] = destination
+        except ReadBoundary:
+            pass
     elapsed = raw.get("wall_seconds")
     if type(elapsed) in (int, float) and 0 <= elapsed <= 86400 and math.isfinite(elapsed):
         result["wall_seconds"] = round(elapsed, 3)

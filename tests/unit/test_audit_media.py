@@ -90,7 +90,7 @@ class SourceProtectionTests(unittest.TestCase):
             patch.object(mv, "render_keyframes") as render,
             contextlib.redirect_stdout(io.StringIO()) as log):
         with self.assertRaises(SystemExit) as failure:
-          mv.main()
+          mv._legacy_main()
       self.assertEqual(failure.exception.code, 1)
       self.assertIn(str(project), log.getvalue())  # external path printed successfully
       self.assertIn("尾部静音", log.getvalue())
@@ -186,7 +186,7 @@ class DialogueBindingTests(unittest.TestCase):
           patch.object(comic.sys, "argv", ["cli.run_comic", str(self.project_dir), "--confirm-voice", "1"]),
           patch.object(comic, "media_dur", return_value=4),
           patch.object(comic, "run_pipeline", side_effect=AssertionError) as pipeline):
-      comic.main()
+      comic._legacy_main()
     pipeline.assert_not_called()
     self.assertEqual(self.asset.read_bytes(), orig)
     self.assertEqual(matching_voice(self.tts, self.project, self.shot), self.asset)
@@ -196,7 +196,7 @@ class DialogueBindingTests(unittest.TestCase):
     with (patch.object(comic.sys, "stdin", io.StringIO()),
           patch.object(comic.sys, "argv", ["cli.run_comic", str(self.project_dir / "project.json")]),
           patch.object(comic, "run_pipeline") as pipeline, contextlib.redirect_stdout(io.StringIO()) as log):
-      comic.main()
+      comic._legacy_main()
     pipeline.assert_called_once()
     self.assertIn(str(self.project_dir), log.getvalue())
 
@@ -208,12 +208,11 @@ class StrictEntrypointArgsTests(unittest.TestCase):
       (path / "project.json").write_text("{}")
       argv = [entry.__name__ + ".py", *(str(path) if a == "PROJECT" else a for a in args)]
       with (patch.object(entry.sys, "argv", argv),
-            patch.object(entry, "resolve_target_dir") as resolver,
+            patch("core.comfy.client.resolve_target_dir") as resolver,
             patch.object(entry, "run_pipeline") as pipeline,
             contextlib.redirect_stdout(io.StringIO()) as log):
-        with self.assertRaises(SystemExit) as failure:
-          entry.main()
-      self.assertNotEqual(failure.exception.code, 0)
+        failure = entry.main()
+      self.assertNotEqual(failure, 0)
       self.assertIn("用法", log.getvalue())
       resolver.assert_not_called()
       pipeline.assert_not_called()

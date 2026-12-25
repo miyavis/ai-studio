@@ -472,7 +472,7 @@ def step4_compose(project: dict, shots: list, out_dir: Path, durations: list,
   _write_subtitles(project, shots, durations, out_dir)
 
 
-def main():
+def _legacy_main():
   # MV accepts only an optional project path. Never silently ignore a typo or
   # a command intended for the comic tool and launch production instead.
   if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1].startswith("-")):
@@ -639,5 +639,11 @@ def main():
     sys.exit(exit_code)
 
 
+def main():
+  """Compatibility launcher: discover the project, then use the director entry."""
+  from core.production.director_job import launcher
+  return launcher("mv")
+
+
 if __name__ == "__main__":
-  main()
+  raise SystemExit(main())

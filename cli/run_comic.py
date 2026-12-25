@@ -614,7 +614,7 @@ def _parse_comic_args(argv: list[str]) -> int | None:
   return sid
 
 
-def main():
+def _legacy_main():
   try:
     confirm_sid = _parse_comic_args(sys.argv)
   except ValueError as exc:
@@ -738,5 +738,11 @@ def main():
     sys.exit(exit_code)
 
 
+def main():
+  """Compatibility launcher: discover the project, then use the director entry."""
+  from core.production.director_job import launcher
+  return launcher("comic")
+
+
 if __name__ == "__main__":
-  main()
+  raise SystemExit(main())

@@ -31,6 +31,7 @@ _MEDIA_DIRS = {
     "references", "refs", "素材", "音频", "参考图",
 }
 _OUTPUT_DIRS = {
+    ("output", "soundtrack", "assets"), ("output", "soundtrack", "mixes"),
     ("output", "tts"), ("output", "storyboard", "assets"),
     ("output", "review", "storyboards"), ("output", "review", "quality"),
     ("output", "asset_tasks"), ("output", "production", "candidates"),
@@ -248,6 +249,9 @@ def _scope(rel, declared):
     if parts[0] == "output":
         if len(parts) == 2:
             return True
+        if parts[1:3] in (["soundtrack", "assets"], ["soundtrack", "mixes"]):
+            from .read_soundtrack import is_soundtrack_media
+            return is_soundtrack_media(rel)
         if parts[1:3] == ["review", "quality"]:
             return (
                 len(parts) == 7 and parts[3] in {"anchor", "preview", "image", "tail", "video"}

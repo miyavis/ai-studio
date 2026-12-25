@@ -444,60 +444,15 @@ class BoundaryTests(_JobFixture, unittest.TestCase):
 
 
 class LegacyRealEntryTests(_JobFixture, unittest.TestCase):
-    def test_legacy_worker_fixed_command_performs_preview_only_without_free_global(self):
-        from core.comfy.client import BASE_DIR
-        from PIL import Image
-
-        self.write({"kind":"comic","quality":{"enabled":True},
-                    "shots":[{"shot_id":1,"keyframe_t2i_prompt":"garden"}]})
-        storage_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(storage_dir.cleanup)
-        comfy_output = Path(storage_dir.name)
-        template = json.loads((BASE_DIR/"workflows/image/t2i_comic_api.json").read_text(encoding="utf-8-sig"))
-        requests, history = [], {}
-        class Backend(BaseHTTPRequestHandler):
-            def send(self, data):
-                payload=json.dumps(data).encode()
-                self.send_response(200)
-                self.send_header("Content-Length",str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-            def do_GET(self):
-                requests.append(("GET", self.path))
-                if self.path == "/object_info":
-                    self.send({node["class_type"]:{"input":{}} for node in template.values()})
-                elif self.path == "/system_stats":
-                    self.send({"system":{"comfyui_version":"0.50.0","argv":[]}})
-                else:
-                    self.send(history)
-            def do_POST(self):
-                requests.append(("POST",self.path))
-                if self.path != "/prompt":
-                    self.send_error(400)
-                    return
-                data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                prefix=next(node["inputs"]["filename_prefix"] for node in data["prompt"].values()
-                            if node["class_type"] == "SaveImage")
-                output=comfy_output/(prefix+"00001_.png")
-                output.parent.mkdir(exist_ok=True)
-                Image.new("RGB",(64,64),"green").save(output)
-                history["legacy-one"]={"status":{"status_str":"success","completed":True},"outputs":{
-                    "8":{"images":[{"filename":output.name,"subfolder":"quality","type":"output"}]}}}
-                self.send({"prompt_id":"legacy-one"})
-            def log_message(self,*_):
-                pass
-        server=ThreadingHTTPServer(("127.0.0.1",0),Backend)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        threading.Thread(target=server.serve_forever,daemon=True).start()
-        env={"COMFY_URL":f"http://127.0.0.1:{server.server_port}","COMFY_OUTPUT":str(comfy_output)}
-        with patch.dict(os.environ,env):
-            ack=self.manager.start(self.root,self.request("quality_render_images",mode="comic"))
-            result=self.wait_done(ack["job_id"],seconds=8)
-        self.assertEqual(result["state"],"needs_review",result)
-        self.assertEqual([route for method,route in requests if method=="POST"],["/prompt"])
-        self.assertEqual(len(list(self.root.glob("output/review/quality/preview/*/*/candidate.json"))),1)
-        self.assertFalse((self.root/"keyframes/001.png").exists(), "unreviewed still should not be promoted")
+    def test_legacy_worker_cannot_submit_or_mint_candidate(self):
+        self.write({"kind": "comic", "quality": {"enabled": True},
+                    "shots": [{"shot_id": 1, "keyframe_t2i_prompt": "garden"}]})
+        action = self.request("quality_render_images", mode="comic")
+        with patch("core.comfy.client.queue_prompt", side_effect=AssertionError("legacy POST")):
+            with self.assertRaisesRegex(ValueError, "导演台"):
+                self.manager.start(self.root, action)
+        self.assertEqual(self.manager.status(self.root), [])
+        self.assertFalse((self.root / "keyframes").exists())
 
 
 class AgentTests(unittest.TestCase):

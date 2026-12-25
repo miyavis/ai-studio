@@ -70,7 +70,7 @@ def _legacy_quality_next(snapshot):
                and row.get("status") == "not_generated"]
     if missing:
         return [_action("quality", "inspect_missing_images", shot_ids=sorted(set(missing))[:30],
-                        note="核对定妆参考、正式/素材闸门后，才明确请求适用的首帧操作。")]
+                        note="旧入口只保留审核；请先初始化导演台，再走正式计划与预检。")]
     return [_action("quality", "inspect_quality", "cli.review_shots", "status")]
 
 
@@ -113,7 +113,7 @@ def _formal_without_flow(snapshot, production, pending_shots):
                                        "--attempt", candidates[sid], shot_id=sid, plan_id=pid,
                                        attempt_id=candidates[sid], note="仍需人工检查画面。"))
         elif (shot.get("status") == "ready" and candidate_status == "not_generated" and not latest):
-            if (shot.get("media_type") == "video" and quality.get("enabled") is True
+            if (shot.get("media_type") == "video" and not shot.get("director_source_bound") and quality.get("enabled") is True
                     and quality.get("storyboard_review") is True
                     and (snapshot.get("storyboard") or {}).get("status") != "approved"):
                 suggestions.append(_action("storyboard", "review_storyboard", shot_id=sid))
@@ -124,19 +124,101 @@ def _formal_without_flow(snapshot, production, pending_shots):
     return suggestions
 
 
+def _music_steps(snapshot, phase):
+    music = snapshot.get("music") or {}
+    timeline = snapshot.get("music_timeline") or {}
+    if not phase or snapshot.get("kind") != "mv" or timeline.get("status") == "disabled":
+        return []
+    if not music.get("selected"):
+        review = [row for row in music.get("candidates", [])
+                  if row.get("state") == "ready" and row.get("mode") != "sfx" and row.get("sha256") and row.get("stale") is not True]
+        pending = [row for row in music.get("candidates", []) if row.get("state") in {"submitted", "unconfirmed"}]
+        if review:
+            return [_action("music", "review_music_candidate", candidate_id=row["candidate_id"],
+                            note="试听这个确切版本；不能通过 Agent 状态命令替代人工批准。")
+                    for row in review[:10]]
+        if pending:
+            return [_action("music", "recover_music_candidate", "cli.music", "recover", row["candidate_id"],
+                            candidate_id=row["candidate_id"], note="只核对原作业，不再提交。") for row in pending[:10]]
+        return [_action("music", "prepare_music", "cli.music", "status",
+                        note="先准备原创候选或导入授权音频，显式定稿后再锁定分镜。")]
+    state = timeline.get("status")
+    draft = (snapshot.get("music_analysis") or {}).get("analyses") or []
+    if state != "approved" and any(
+        any(rows and key not in set(item.get("preserved_fields", []))
+            for key, rows in (item.get("proposed") or {}).items()) for item in draft
+    ):
+        return [_action("editorial", "review_analysis_draft", "cli.music_analysis", "status",
+                        note="核对真实分析建议，仅显式应用未编排字段，不能自动批准时间轴。")]
+    if state == "approved":
+        return []
+    if state == "needs_approval":
+        return [_action("editorial", "review_music_timeline", "cli.mv_timeline", "plan",
+                        timeline_id=(timeline.get("timeline") or {}).get("timeline_id"),
+                        note="核对聆听、章节、乐句、字幕和镜头时间；明确批准后才继续生产。")]
+    return [_action("editorial", "edit_music_timeline", "cli.mv_timeline", "status",
+                    note=timeline.get("reason") or "需要有效的歌曲时间轴。")]
+
+
+def _director_steps(snapshot, phase, production):
+    pid = production.get("plan_id")
+    if not phase or not pid or production.get("approval_status") != "approved":
+        return []
+    if production.get("unresolved_attempts"):
+        return []
+    expected = {row["shot_id"] for row in production.get("shots", [])}
+    kind = "image" if phase == "stills" else "video"
+    ready = {row.get("shot_id") for row in snapshot.get("candidates", [])
+             if row.get("type") == "production" and row.get("status") == "needs_human_qc"
+             and row.get("plan_id") == pid and row.get("stage") == kind and row.get("path")}
+    if not expected or ready != expected:
+        return []
+    if phase == "stills":
+        return [_action("visual", "director_select_stills", plan_id=pid,
+                        note="逐镜选定并核验静帧后，明确切换到视频阶段。")]
+    if (snapshot.get("project") or {}).get("compose", True) is not True:
+        return []
+    return [_action("visual", "director_select_final", plan_id=pid,
+                    note="逐镜核对视频候选，之后以已批准音轨合成独立交付文件。")]
+
+
+def _additional_steps(snapshot):
+    timeline = (snapshot.get("soundtrack") or {}).get("timeline") or {}
+    steps = []
+    if timeline.get("status") == "needs_approval":
+        steps.append(_action("sound", "review_soundtrack", "cli.soundtrack", "plan",
+                             note="核对批准的 Cue 音源、时段和混音参数，不自动批准。"))
+    elif timeline.get("status") == "approved":
+        steps.append(_action("sound", "mix_soundtrack", "cli.soundtrack", "status",
+                             note="确认当前获批的混音计划，明确请求后才混音。"))
+    if (snapshot.get("postprocess") or {}).get("exports"):
+        steps.append(_action("delivery", "prepare_derivative", "cli.postprocess", "status",
+                             note="成片历史可用于独立分辨率和补帧计划；真实摘要和帧率仍需预检。"))
+    return steps
+
+
 def next_actions(snapshot, root):
     flow = snapshot.get("flow") or {}
     production = snapshot.get("production") or {}
     pending_shots = _production_pending(production)
+    authored = (snapshot.get("project") or {}).get("production") or {}
+    director = authored.get("director") if isinstance(authored, dict) else None
+    phase = director.get("phase") if isinstance(director, dict) else None
+    music = _music_steps(snapshot, phase)
+    if music:
+        return music + list(pending_shots.values())
+    editorial = _director_steps(snapshot, phase, production) + _additional_steps(snapshot)
     owned = flow.get("next_actions") or []
     if owned:
         # Older flow summaries may suggest render even with outstanding
         # receipts. Replace such actions with exact recovery/manual inspection.
-        result = list(pending_shots.values())
-        result.extend(row for row in owned if row.get("shot_id") not in pending_shots
-                      or row["stage"] != "visual")
+        result = list(pending_shots.values()) + editorial
+        for row in owned:
+            if row.get("shot_id") in pending_shots and row["stage"] == "visual":
+                continue
+            result.append(row)
         return result[:100]
-    result = list(pending_shots.values())
+    result = list(pending_shots.values()) + editorial
     if flow.get("status") == "blocked":
         result.append(_action("editorial", "inspect_flow", "cli.asset_tasks", "flow"))
     result.extend(_formal_without_flow(snapshot, production, pending_shots))
@@ -153,4 +235,9 @@ def next_actions(snapshot, root):
             if row:
                 result.append(_scrub(row, root))
     result.extend(_legacy_quality_next(snapshot))
+    if (not phase and snapshot.get("kind") in {"mv", "comic"}
+            and production.get("status") == "disabled"):
+        kind = snapshot["kind"]
+        result.append(_action("visual", "director_initialize", "cli.production", "init", "--kind", kind,
+                              note="先预览旧工程迁移；确认后才写入导演台配置。历史候选不删除。"))
     return result[:100]

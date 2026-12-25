@@ -185,8 +185,11 @@ def _verify_audio(project_dir, audio):
     before = _file_version(path)
     if not 0 < before[2] <= 1024 ** 3:
         raise ValueError("approved audio must be nonempty and no larger than 1 GiB")
+    digest = hashlib.sha256()
     with path.open("rb") as handle:
-        sha = hashlib.file_digest(handle, "sha256").hexdigest()
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    sha = digest.hexdigest()
     if sha != audio["sha256"]:
         raise ValueError("approved audio SHA-256 differs; re-approve before review")
     duration = _probe_audio_seconds(path)
@@ -250,6 +253,11 @@ def plan_dialogue(project, shot, project_dir=None):
         else:
             try:
                 plan["audio"] = _verify_audio(project_dir, plan["audio"])
+                # Managed director voice candidates carry author/approval scope.
+                # User-provided legacy paths retain their existing audio checks.
+                if plan["audio"]["path"].casefold().startswith("output/tts/director/"):
+                    from core.project.director_voice import require_voice_binding
+                    require_voice_binding(project_dir, project, shot, plan)
             except (OSError, RuntimeError, ValueError) as exc:
                 findings.append({"severity": "blocked", "code": "audio_unverified", "message": str(exc)})
     status = ("blocked" if any(f["severity"] == "blocked" for f in findings)

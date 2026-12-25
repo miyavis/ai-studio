@@ -44,11 +44,10 @@ def production_evidence(root, pid, revision):
                  and plan['status'] == 'ready', '冻结生产计划与当前审批不匹配')
     media, shots = [], []
     for row in plan['shots']:
-        sid, assets = row['shot_id'], row['assets']
-        own = [assets.get('source'), *assets.get('refs', []), *assets.get('controls', {}).values(),
-               assets.get('mask'), assets.get('tail')]
-        media += [_image(pin, f'镜头 {sid} · {pin.get("binding", "参考")}')
-                  for pin in own if pin is not None]
+        from .read_production import production_inputs
+        sid = row['shot_id']
+        media += [{**_image(pin, f'镜头 {sid} · {pin.get("binding", "参考")}'), 'kind': kind}
+                  for kind, pin in production_inputs(row)]
         shots.append({key: row[key] for key in ('shot_id', 'shot_sha256', 'shot', 'route',
                                                 'formal_storyboard', 'dialogue') if key in row})
     # Public media pins may repeat across shots, but the UI need only fetch bytes once.

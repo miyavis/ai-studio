@@ -4,7 +4,6 @@ from __future__ import annotations
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 import threading
-from subprocess import SubprocessError
 from uuid import uuid4
 
 from core.asset_tasks.ledger import storage
@@ -26,22 +25,6 @@ def _current(root, action):
     records.require_revision(root, action)
 
 
-def _launch_legacy(root, start):
-    import subprocess
-    import sys
-    from .job_legacy import LEGACY_CHILD_LIMIT, launch_marker
-
-    launch_marker(root, start)
-    # Dedicated interpreter isolates transport restrictions from other work;
-    # no user-supplied executable, argv fragments, shell, stdout or stderr.
-    module_root = Path(__file__).resolve().parent.parent
-    subprocess.run([sys.executable, "-m", "web.job_legacy", str(root), start["job_id"]],
-                   cwd=module_root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, timeout=LEGACY_CHILD_LIMIT, check=False)
-    if records.read_result(root, start) is None:
-        records.write_result(root, start, "uncertain", error=actions.error_for("dispatch_uncertain"))
-
-
 def _run(root, start, leases):
     with leases:
         try:
@@ -52,18 +35,30 @@ def _run(root, start, leases):
         except (OSError, ValueError, KeyError, TypeError):
             records.write_result(root, start, "blocked", error=actions.error_for("blocked"))
             return
-        if start["type"] == "quality_render_images":
-            try:
-                _launch_legacy(root, start)
-            except (OSError, RuntimeError, SubprocessError, ValueError):
-                if records.read_result(root, start) is None:
-                    records.write_result(root, start, "uncertain", error=actions.error_for("dispatch_uncertain"))
-            return
         try:
             from .job_transport import native_loopback_transport
-            local = nullcontext() if start["type"] == "asset_render_plan" else native_loopback_transport()
+            from .job_music import MUSIC_JOBS, execute as execute_music
+
+            kind = start["type"]
+            local = nullcontext() if kind in {"asset_render_plan", "director_compose", "analysis_create", "soundtrack_mix", "postprocess_render"} else native_loopback_transport()
             with local:
-                state, result, error = actions.classify(actions.execute(root, start["action"]))
+                if kind in MUSIC_JOBS:
+                    raw = execute_music(root, start)
+                elif kind == "analysis_create":
+                    from .action_analysis import analyze_job
+                    raw = analyze_job(root, start["action"])
+                elif kind == "postprocess_render":
+                    from .action_postprocess import render_job
+                    raw = render_job(root, start["action"])
+                elif kind == "soundtrack_mix":
+                    from .action_soundtrack import mix_job
+                    raw = mix_job(root, start["action"])
+                elif kind == "director_compose":
+                    from .action_director import compose_job
+                    raw = compose_job(root, start["action"])
+                else:
+                    raw = actions.execute(root, start["action"])
+                state, result, error = actions.classify(raw)
         except actions.StaleJob:
             state, result, error = "blocked", None, actions.error_for("stale_revision")
         except ValueError:
@@ -83,6 +78,8 @@ class JobManager:
 
     def start(self, project: Path, action: dict) -> dict:
         action = actions.validate_action(action)
+        if action["type"] == "quality_render_images":
+            raise ValueError("旧版图片生成已停用，历史回执仍可查看；请通过导演台初始化并继续，不会重投。")
         from .read_paths import root_dir
         root = root_dir(project)
         _current(root, action)
@@ -95,11 +92,7 @@ class JobManager:
             if not held.enter_context(storage.claim(root, records.PROJECT_CLAIM, create=True)):
                 raise JobConflict("conflict: 工程已有工作台任务或审批写入")
             _current(root, action)
-            starts = records.receipt_starts(root)
-            if action["type"] == "quality_render_images":
-                from .job_legacy import require_legacy, check_no_ambiguous_legacy
-                require_legacy(root, action)
-                check_no_ambiguous_legacy(root, starts)
+            records.receipt_starts(root)  # bound and validate historical receipts before starting
             job_id = uuid4().hex
             if not held.enter_context(storage.claim(root, records.job_prefix(job_id), create=True)):
                 raise JobConflict("conflict: 工作台任务 ID 已占用")

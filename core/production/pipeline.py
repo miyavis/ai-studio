@@ -121,6 +121,9 @@ def _context(project_dir, *, _image_contracts=None, _reuse_asset_snapshot=False)
     shots = project.get('shots')
     if not isinstance(shots, list) or not shots or any(not isinstance(s, dict) for s in shots):
         raise Blocked('shots 必须是非空镜头对象列表')
+    from . import director_phase
+    director = director_phase.settings(project)
+    director_snapshot = director_phase.frame_snapshot(root, project, director) if director else None
     ids = [_shot_id(s.get('shot_id')) for s in shots]
     if len(ids) != len(set(ids)):
         raise Blocked('镜号重复')
@@ -143,16 +146,20 @@ def _context(project_dir, *, _image_contracts=None, _reuse_asset_snapshot=False)
             planning["_flow_snapshot"] = flow_review
         if _image_contracts is not None:
             planning["_image_contracts"] = _image_contracts
+        if director_snapshot is not None:
+            planning["_director_snapshot"] = director_snapshot
         route = plan_route(project, shot, root, assets, **planning)
         reasons = [*assets.get('blocked_reasons', []), *assets.get('warnings', []),
                    *route.get('blocked_reasons', [])]
         if assets.get('status') != 'ready' or route.get('status') != 'ready':
             reasons.append('素材或路由尚未就绪')
-        if route.get('media_type') == 'video' and (assets.get('source') or {}).get('role') != 'storyboard_frame':
+        video_source = route.get('director_source') or assets.get('source') or {}
+        if route.get('media_type') == 'video' and video_source.get('role') != 'storyboard_frame':
             reasons.append('视频必须显式绑定本镜头待审分镜帧（source），不能用角色参考图代替')
         formal = None
         quality = project.get('quality') or {}
-        if route.get('media_type') == 'video' and isinstance(quality, dict) and quality.get('enabled') and quality.get('storyboard_review'):
+        if (route.get('media_type') == 'video' and not route.get('director_source')
+                and isinstance(quality, dict) and quality.get('enabled') and quality.get('storyboard_review')):
             if formal_rows is None and formal_error is None:
                 try:
                     formal_rows = _formal_rows(project, root)
@@ -185,6 +192,11 @@ def _context(project_dir, *, _image_contracts=None, _reuse_asset_snapshot=False)
     plan = {'schema_version': 1, 'scope': 'local-visual-only', 'project_sha256': _sha(raw),
             'status': 'ready' if all(r['status'] == 'ready' for r in records) else 'blocked',
             'shots': records}
+    if director:
+        plan['director_phase'] = director['phase']
+        if director_snapshot is not None:
+            plan['director_storyboard'] = {'frames_id': director_snapshot['id'],
+                                           'still_plan_id': director_snapshot['plan']['plan_id']}
     if any('director_camera' in r['route'] for r in records):
         from core.director.sequence import review_sequence
         plan['camera_sequence_review'] = review_sequence(
@@ -286,7 +298,9 @@ def _page(root, plan):
                 page.append('<p>运镜意图（仅复核，不改变视频）：' + esc(movement) + '</p>')
             if director['approved_prompt'] is not None:
                 page.append('<h3>已绑定的静帧正向提示词</h3><pre>' + esc(director['approved_prompt']) + '</pre>')
-        for asset in [assets.get('source'), *assets.get('refs', []), *assets.get('controls', {}).values(), assets.get('mask')]:
+        for asset in [record['route'].get('director_source') or assets.get('source'),
+                      record['route'].get('director_tail'), *assets.get('refs', []),
+                      *assets.get('controls', {}).values(), assets.get('mask')]:
             if asset:
                 key = (asset['path'], asset['sha256'])
                 if key not in cache:
@@ -472,11 +486,17 @@ def render_shot(project_dir, sid, pid, *, client=None, new_take=False, acknowled
         t0 = time.monotonic()
         guarded=None
         try:
-            output = project['production']['workflows'][route['workflow_id']]['output']
+            audio_guided = route.get('render_mode') == 'pika-dialogue-take'
+            if audio_guided:
+                from . import director_take
+                output = director_take.OUTPUT
+            else:
+                output = project['production']['workflows'][route['workflow_id']]['output']
             guarded = durable.DispatchClient(LocalVisualClient() if client is None else client,
                                              root, prefix, start, output, still_approved)
-            result = execute_route(project, record['shot'], root, record['assets'],
-                                   client=guarded, expected_route_id=route['route_id'])
+            result = (director_take.render_take(root, record, pid, guarded, still_approved) if audio_guided else
+                      execute_route(project, record['shot'], root, record['assets'],
+                                    client=guarded, expected_route_id=route['route_id']))
             receipt['status'] = result.get('status')
             if receipt['status'] not in ('rendered', 'failed', 'blocked'):
                 raise ValueError('渲染器返回了未知状态')
@@ -529,7 +549,13 @@ def _inspect(root, project, row, attempts, candidate, image_contract=None):
     else:
         metrics.pop('actual_cost', None)
     entry = [{**candidate['artifact'], **metrics}] if candidate else []
-    result = inspect_shot(project, row['shot'], root, entry, route=row['route'], image_contract=image_contract)
+    route = row['route']
+    if route.get('render_mode') in ('h3-director-i2v', 'h3-director-fl2va', 'pika-dialogue-take'):
+        timing = route['timing']
+        # This raw visual candidate uses H3's 17k+5 render length, not
+        # the approved delivery cut. Composition trims it without retiming.
+        route = {**route, 'timing': {**timing, 'duration': route['render_frames'] / timing['fps']}}
+    result = inspect_shot(project, row['shot'], root, entry, route=route, image_contract=image_contract)
     # Attempts without an artifact (e.g. all submissions blocked) still consumed
     # wall time. Keep that observation in the same summary as other shots.
     if not candidate:
@@ -702,7 +728,7 @@ def finish_candidate(project_dir, sid, aid, destination, *, accept_review=False,
         _, current_project, current = _context(root)
         _match(current, plan['plan_id'])
         _review(root, current, 'check')
-        if row['route']['media_type'] == 'video':
+        if row['route']['media_type'] == 'video' and not row['route'].get('director_source'):
             from core.review.quality import ensure_storyboard_review
             ensure_storyboard_review(current_project, root)
         dst.parent.mkdir(parents=True, exist_ok=True)

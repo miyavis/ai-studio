@@ -109,7 +109,7 @@ class HistoryClient(routing.LocalVisualClient):
     def lookup(self, job):
         job = job_id(job)
         c = routing.comfy_client
-        response = c._get_json(c.COMFY_URL + "/history/" + job, timeout=10,
+        response = c._get_json(c.endpoint() + "/history/" + job, timeout=10,
                                operation="Recover local visual job", retries=0)
         storage.fail(isinstance(response, dict) and set(response) <= {job}, "unexpected job history response")
         return response.get(job)
@@ -178,6 +178,23 @@ def save_result(root, prefix, result, *, guard=None):
 
 def validate_terminal(root, prefix, start, result, *, is_shot=False):
     """New protocol terminal records require their actual accepted dispatch proof."""
+    if start.get("submission_protocol") == 2:
+        storage.fail(is_shot and result.get("status") == "rendered", "invalid director take import")
+        pin = start.get("take_import")
+        storage.fail(isinstance(pin, dict) and set(pin) == {"take_plan_id", "source_job_id", "source_video_sha256"},
+                     "strict take import lacks provenance")
+        storage.ident(pin["take_plan_id"], 64, "take_plan_id")
+        storage.ident(pin["source_video_sha256"], 64, "source_video_sha256")
+        storage.fail(bool(re.fullmatch(r"[A-Za-z0-9_-]{1,96}", pin["source_job_id"])),
+                     "invalid source job in take import")
+        identity = {"plan_id": start["plan_id"], "shot_id": start["shot_id"], "route_id": start["route_id"], "take": pin}
+        from .pipeline import _bytes
+        ident = storage.sha(_bytes(identity))[:32]
+        storage.fail(start["attempt_id"] == result.get("render_id") == ident
+                     and result.get("workflow_id") == "pika-dialogue-take"
+                     and result.get("artifact", {}).get("kind") == "video",
+                     "strict take import does not match sealed plan/route/history")
+        return
     if start.get("submission_protocol")!=1:
         return
     status=result.get("status")

@@ -1,0 +1,355 @@
+"""0.11 actual CLI and FFmpeg; only ComfyUI inference/history are synthetic."""
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import wave
+
+from PIL import Image
+
+from cli import production
+from core.comfy.runner import video_dialogue as dialogue_take
+from core.media.utils import ffmpeg_bin, ffprobe_bin, run_ffmpeg
+from core.music import approve, import_audio
+from core.music_timeline import approve_timeline, plan_timeline
+
+
+def bytes_sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def dump(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _caps(graph):
+    """Fake object_info with literal sockets matching the actual requested graph."""
+    caps = {}
+    for node in graph.values():
+        cls = node["class_type"]
+        config = caps.setdefault(cls, {"input": {"required": {}, "optional": {}}, "output": ["*"] * 5,
+                                        "output_node": cls in {"SaveImage", "SaveVideo"}})
+        if cls == "LoadImage":
+            config["output"] = ["IMAGE", "MASK"]
+        for name, value in node["inputs"].items():
+            if cls == "LoadImage" and name == "image":
+                schema = [["placeholder.png"]]
+            elif name == "images" and isinstance(value, dict) or name.startswith("images."):
+                name = "images"
+                schema = ["COMFY_AUTOGROW_V3", {"template": {"names": [f"image_{i}" for i in range(1, 9)],
+                           "min": 1, "input": {"required": {"image": ["IMAGE"]}}}}]
+            elif isinstance(value, list):
+                schema = ["*"]
+            elif name.endswith("_name") and name != "cache_name":
+                previous = config["input"]["optional"].get(name, [[]])
+                schema = [list(dict.fromkeys([*previous[0], value]))]
+            else:
+                schema = [{bool: "BOOLEAN", int: "INT", float: "FLOAT", str: "STRING"}[type(value)]]
+            config["input"]["optional"][name] = schema
+    # The V2 SaveVideo test server uses top-level codec, not the legacy alias.
+    if "SaveVideo" in caps:
+        caps["SaveVideo"]["input"]["optional"].pop("format.codec", None)
+    return caps
+
+
+class FakeComfy:
+    def __init__(self, template, png, movie=None):
+        self.template = template
+        self.png, self.movie = png, movie
+        self.jobs = []
+        self.uploaded = []
+
+    def capabilities(self):
+        return _caps(self.template)
+
+    def upload_image(self, path):
+        self.uploaded.append(Path(path).read_bytes())
+        return "locked-frame.png"
+
+    def submit(self, graph):
+        self.jobs.append(graph)
+        return f"job{len(self.jobs)}"
+
+    def wait(self, job):
+        graph = self.jobs[-1]
+        node = next(key for key, val in graph.items() if val["class_type"] in ("SaveImage", "SaveVideo"))
+        ext = ".mp4" if self.movie is not None else ".png"
+        return {"prompt": [0, job, graph], "status": {"status_str": "success", "completed": True},
+                "outputs": {node: {"images": [{"filename": graph[node]["inputs"]["filename_prefix"] + "_00001_" + ext,
+                                               "subfolder": "", "type": "output"}]}}}
+
+    def read_output(self, entry):
+        return self.movie if self.movie is not None else self.png
+
+
+class DirectorToolsTests(unittest.TestCase):
+    def test_old_public_launchers_are_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.json"
+            path.write_text(dump({"shots": []}))
+            original = path.read_bytes()
+            for cmd in (["cli.run_mv", str(root)], ["cli.run_comic", str(root)],
+                        ["cli.review_shots", str(root), "render-images", "--mode", "mv"]):
+                with self.subTest(cmd=cmd):
+                    completed = subprocess.run([sys.executable, "-m", *cmd], capture_output=True, timeout=20)
+                    self.assertEqual(completed.returncode, 2, completed.stderr)
+                    self.assertEqual(json.loads(completed.stdout)["status"], "migration_required")
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertFalse((root / "output").exists())
+
+
+@unittest.skipUnless(ffmpeg_bin() and ffprobe_bin(), "需要 FFmpeg+ffprobe")
+class DirectorEndToEnd(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.path = self.root / "project.json"
+        self.png = io.BytesIO()
+        Image.new("RGB", (320, 256), "#8199cf").save(self.png, format="PNG")
+
+    def cli(self, *arguments, success=True):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            ret = production.main([str(self.root), *map(str, arguments)])
+        response = json.loads(output.getvalue())
+        self.assertEqual(ret == 0, success, response)
+        return response
+
+    def save(self, doc):
+        self.path.write_text(dump(doc), encoding="utf-8")
+
+    def audio(self, name, seconds, *, mode=None, replace=None):
+        path = self.root / name
+        with wave.open(str(path), "wb") as out:
+            out.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            out.writeframes(bytes(round(seconds * 8000) * 2))
+        if mode is None:
+            return path
+        candidate = import_audio(self.root, name, bytes_sha(path), authorized=True, mode=mode)
+        args = {"replace": True, "expected_approval_id": replace} if replace else {}
+        return approve(self.root, candidate["candidate_id"], candidate["sha256"], **args)
+
+    def shot(self, sid):
+        return {"shot_id": sid, "duration": 4,
+                "keyframe_t2i_prompt": "A stylized angular stone courtyard in muted daylight",
+                "h3_motion_prompt": "The camera holds steady as a leaf drifts across the courtyard."}
+
+    def init(self, kind, project):
+        project["delivery_size"] = [320, 256]
+        project["production"].update(width=320, height=256, fps=24)
+        if not project.get("h3_backend"):
+            project["production"].setdefault("director", {}).setdefault("video_workflow", "h3-director-i2v")
+        self.save(project)
+        preview = self.cli("init", "--kind", kind)
+        self.assertEqual(preview["status"], "preview")
+        self.cli("init", "--kind", kind, "--project-revision", preview["project_revision"])
+
+    def plan_and_approve(self):
+        plan = self.cli("plan")
+        self.assertEqual(plan["status"], "ready")
+        aid = plan["plan_id"]
+        self.cli("review", aid)
+        self.cli("approve", aid)
+        return plan
+
+    def fake(self, workflow_path, movie=None):
+        graph = json.loads((self.root / workflow_path).read_bytes())
+        return FakeComfy(graph, self.png.getvalue(), movie)
+
+    def old_video_fixture(self, count):
+        path = self.root / "original_fixture.mp4"
+        run_ffmpeg(["-v","error","-y","-f","lavfi","-i","testsrc2=size=320x256:rate=24",
+                    "-frames:v",str(count),"-an","-c:v","libx264","-threads","1","-pix_fmt","yuv420p",path])
+        return path
+
+    def render_stills_then_advance(self):
+        still_plan = self.plan_and_approve()
+        still_p = still_plan["plan_id"]
+        service = self.fake("workflows/production_zimage_t2i_api.json")
+        with patch("core.production.routing.LocalVisualClient", return_value=service):
+            selections = {}
+            for row in still_plan["shots"]:
+                sid = row["shot_id"]
+                selections[str(sid)] = self.cli("render", sid, still_p)["attempt_id"]
+        self.cli("advance", still_p, "--selection", "{}" , success=False)
+        advanced = self.cli("advance", still_p, "--selection", dump(selections))
+        self.assertEqual(advanced["phase"], "video")
+        self.assertTrue((self.root / advanced["project_backup"]).is_file())
+        return still_plan
+
+    def render_videos(self):
+        plan = self.plan_and_approve()
+        video = self.old_video_fixture(plan["shots"][0]["route"]["render_frames"])
+        mode = plan["shots"][0]["route"]["render_mode"]
+        template = ("workflows/production_mv_fl2va_api.json" if mode == "h3-director-fl2va"
+                    else "workflows/production_director_i2v_api.json")
+        vid_service = self.fake(template, movie=video.read_bytes())
+        targets = {}
+        with patch("core.production.routing.LocalVisualClient", return_value=vid_service):
+            for item in plan["shots"]:
+                sid = item["shot_id"]
+                targets[str(sid)] = self.cli("render", sid, plan["plan_id"])["attempt_id"]
+        self.assertEqual(vid_service.uploaded[0], self.png.getvalue())
+        if mode == "h3-director-fl2va":
+            self.assertEqual(vid_service.jobs[0]["11"]["inputs"]["last_frame"], ["18", 0])
+        else:
+            self.assertEqual(vid_service.uploaded, [self.png.getvalue()] * len(targets))
+        self.assertNotIn("audio", vid_service.jobs[0]["13"]["inputs"])
+        self.assertEqual(vid_service.jobs[0]["11"]["inputs"]["first_frame"], ["10", 0])
+        return plan, targets
+
+    def test_mv_shots_compose_exact_cuts_and_independent_lyrics(self):
+        self.init("mv", {"title":"Fixture", "music":{"lyrics":"First\nSecond\nFirst","duration":8},
+                         "production":{"flow":{"sections":[{"id":"a","start_seconds":0,"end_seconds":5},
+                                                              {"id":"b","start_seconds":5,"end_seconds":8}]},
+                                       "timeline":{"markers":[{"time":2.25,"label":"beat","kind":"beat"}],
+                                                   "captions":[{"start_seconds":2,"end_seconds":5,"text":"跨镜歌词"}]}},
+                         "shots":[self.shot(1),self.shot(2)],
+                         "quality":{"enabled":True,"storyboard_review":True}})
+        self.audio("music.wav", 8, mode="song")
+        timeline = plan_timeline(self.root)
+        approve_timeline(self.root, timeline["timeline_id"])
+        self.render_stills_then_advance()
+        plan, targets = self.render_videos()
+        self.assertEqual(plan["shots"][1]["route"]["timing"]["start_frame"], 96)
+        self.assertEqual(plan["production_flow"]["timeline_id"], timeline["timeline_id"])
+        args = ("compose", plan["plan_id"], "--selection", dump(targets), "--destination", "output/成片.mp4")
+        receipt = self.cli(*args)
+        self.assertEqual(receipt["frames"], 192)
+        self.assertEqual(bytes_sha(self.root / receipt["destination"]), receipt["sha256"])
+        self.assertIn("00:00:02,000 --> 00:00:05,000",
+                      (self.root / receipt["sidecars"]["字幕.srt"]).read_text())
+        self.cli(*args, success=False)
+        self.audio("new.wav", 8.01, mode="song", replace=receipt["soundtrack"]["approval_id"])
+        self.cli("render", 1, plan["plan_id"], success=False)
+        self.cli("compose", plan["plan_id"], "--selection", dump(targets),
+                 "--destination", "output/not-published.mp4", success=False)
+        self.assertFalse((self.root / "output/not-published.mp4").exists())
+
+    def test_animation_voiceover_and_authorized_bgm_mix(self):
+        wav = self.audio("voice.wav", 5)
+        shot = self.shot(1) | {"narration":"原创旁白", "no_anchor":True,
+                              "production":{"dialogue":{"mode":"voiceover","speaker":"narrator","mouth_visible":False,
+                                  "audio":{"path":wav.name,"sha256":bytes_sha(wav),"offset_seconds":0.5,
+                                           "duration_seconds":2,"approved":True},
+                                  "windows":[{"start_seconds":0.25,"end_seconds":1.5}]}}}
+        self.init("comic", {"title":"Comic","music":{"duration":4,"lyrics":"[Instrumental]"},
+                            "production":{"flow":{"scenes":[{"id":"s","shot_ids":[1]}]}},"shots":[shot]})
+        self.audio("bgm.wav", 4, mode="instrumental")
+        self.render_stills_then_advance()
+        plan, targets = self.render_videos()
+        out = self.cli("compose", plan["plan_id"], "--selection", dump(targets), "--destination", "output/comic.mp4")
+        self.assertEqual(out["frames"], 96)
+        self.assertIn("原创旁白", (self.root / out["sidecars"]["字幕.srt"]).read_text())
+        self.assertEqual(out["soundtrack"]["mode"], "instrumental")
+
+    def test_explicit_pi_fl2va_uses_approved_tail_and_preserves_complete_delivery(self):
+        tail = self.root / "tail.png"
+        Image.new("RGB", (320, 256), "#cf4f69").save(tail)
+        shot = self.shot(1) | {"production": {"tail_frame": {"path": tail.name,
+                            "approved": True, "sha256": bytes_sha(tail)}}}
+        self.init("comic", {"title": "Endpoint", "h3_backend": "fl2va",
+                            "production": {"flow": {"scenes": [{"id": "s", "shot_ids": [1]}]}},
+                            "shots": [shot]})
+        self.render_stills_then_advance()
+        plan, targets = self.render_videos()
+        self.assertEqual(plan["shots"][0]["route"]["workflow_id"], "h3-director-fl2va")
+        self.assertEqual(plan["shots"][0]["route"]["director_tail"]["sha256"], bytes_sha(tail))
+        out = self.cli("compose", plan["plan_id"], "--selection", dump(targets), "--destination", "output/fl2va.mp4")
+        self.assertEqual(out["frames"], 96)
+        Image.new("RGB", (320, 256), "#bfc361").save(tail)
+        self.cli("render", 1, plan["plan_id"], success=False)
+
+    def test_native_pika_original_audio_single_dispatch_and_manual_import(self):
+        # Explicit authorized silent WAV fixture. No music or speech model.
+        wav = self.audio("scene.wav", 4)
+        shot = self.shot(1) | {"cast": ["mira"], "narration": "示例台词", "lip_sync": True,
+                              "production": {"workflow": "qwen-ref-1-research",
+                              "assets": {"characters": {"mira": {"view": "front"}}},
+                              "dialogue": {"mode": "dialogue", "speaker": "mira", "mouth_visible": True,
+                                           "audio": {"path": wav.name, "sha256": bytes_sha(wav), "approved": True,
+                                                     "offset_seconds": 0, "duration_seconds": 3.5},
+                                           "windows": [{"start_seconds": 0.25, "end_seconds": 3.0}]}}}
+        ref = self.root / "ref.png"
+        ref.write_bytes(self.png.getvalue())
+        self.init("comic", {"title": "Pika", "h3_backend": "pika",
+                            "production": {"director": {"qwen_research_only": True},
+                                           "flow": {"scenes": [{"id": "s", "shot_ids": [1]}]}},
+                            "visual_assets": {"characters": {"mira": {"references": [
+                                {"path": "ref.png", "view": "front", "approved": True, "sha256": bytes_sha(ref)}]}}},
+                            "shots": [shot]})
+        still = self.plan_and_approve()
+        fake_stills = self.fake("workflows/production_qwen_ref_api.json")
+        with patch("core.production.routing.LocalVisualClient", return_value=fake_stills):
+            attempt = self.cli("render", 1, still["plan_id"])
+        self.cli("advance", still["plan_id"], "--selection", dump({"1": attempt["attempt_id"]}))
+        plan = self.plan_and_approve()
+        self.assertEqual(plan["shots"][0]["route"]["render_mode"], "pika-dialogue-take")
+        self.assertEqual(plan["shots"][0]["route"]["audio_guide"]["audio"]["sha256"], bytes_sha(wav))
+        pack = self.cli("take-plan", 1)
+        clip = self.old_video_fixture(pack["render_frames"])
+        target = self.root / "comfy-input"
+        target.mkdir()
+        remote = self.root / "comfy-output" / "dialogue_take"
+        remote.mkdir(parents=True)
+        graph = json.loads(dialogue_take._LANDSCAPE.read_bytes())
+        service = FakeComfy(graph, self.png.getvalue(), clip.read_bytes())
+        with (patch("core.comfy.client.input_dir", return_value=target),
+              patch("core.comfy.client.output_dir", return_value=remote.parent),
+              patch("core.comfy.client.endpoint", return_value="http://127.0.0.1:8188"),
+              patch("core.comfy.client.object_info", return_value=_caps(graph)),
+              patch("core.production.routing.LocalVisualClient", return_value=service)):
+            rendition = self.cli("render", 1, plan["plan_id"])
+            self.assertEqual(rendition["status"], "rendered")
+            self.assertEqual(self.cli("render", 1, plan["plan_id"])["attempt_id"], rendition["attempt_id"])
+            self.assertEqual(len(service.jobs), 1)
+            d = json.loads(service.jobs[0]["12"]["inputs"]["timeline_data"])
+            self.assertEqual(len(d["segments"][0]["refAudios"]), 1)
+            self.assertNotIn("audio", service.jobs[0]["6"]["inputs"])
+            with patch.object(service, "wait", side_effect=RuntimeError("client timed out")):
+                pending = self.cli("new-take", 1, plan["plan_id"], success=False)
+            self.assertEqual(pending["status"], "submitted")
+            self.assertEqual(len(service.jobs), 2)
+            with (patch("core.production.durable.HistoryClient", return_value=service),
+                  patch.object(service, "lookup", service.wait, create=True)):
+                recovered = self.cli("recover", 1, pending["attempt_id"], plan["plan_id"])
+            self.assertEqual(recovered["status"], "rendered")
+            self.assertEqual(len(service.jobs), 2, "recover must never submit a third job")
+            staged = self.cli("take-stage", 1, "--take-plan-id", pack["plan_id"])
+            manual_graph = json.loads(Path(staged["graph"]).read_bytes())
+            name = manual_graph["7"]["inputs"]["filename_prefix"].split("/")[-1] + "_00001_.mp4"
+            source = remote / name
+            shutil.copyfile(clip, source)
+            history = {"observed": {"prompt": [0, "observed", manual_graph],
+                       "status": {"completed": True, "status_str": "success"},
+                       "outputs": {"7": {"images": [{"type": "output", "subfolder": "dialogue_take", "filename": name}]}}}}
+            with patch("core.comfy.client._get_json", return_value=history):
+                imported = self.cli("take-import", 1, plan["plan_id"], "--take-plan-id", pack["plan_id"],
+                                    "--prompt-id", "observed", "--video-sha256", bytes_sha(source))
+        self.assertEqual(imported["provenance"], "EXACT_LOCAL_HISTORY_AND_APPROVED_INPUTS")
+        delivered = self.cli("compose", plan["plan_id"], "--selection", dump({"1": imported["attempt_id"]}),
+                             "--destination", "output/speaking.mp4")
+        self.assertEqual(delivered["frames"], 96)
+        self.assertIn("示例台词", (self.root / delivered["sidecars"]["字幕.srt"]).read_text())
+
+    def test_explicit_pika_visual_only_is_not_swapped_to_pi(self):
+        self.init("comic", {"title":"Pika visual only", "h3_backend":"pika_h3_ref2va",
+                            "production":{"flow":{"scenes":[{"id":"s","shot_ids":[1]}]}},
+                            "shots":[self.shot(1)]})
+        self.render_stills_then_advance()
+        plan = self.plan_and_approve()
+        route = plan["shots"][0]["route"]
+        self.assertEqual(route["workflow_id"], "pika-dialogue-take")
+        self.assertIsNone(route["audio_guide"])
+        take_plan = self.cli("take-plan", 1)
+        self.assertEqual(take_plan["mode"], "none")
+        self.assertIsNone(take_plan["mouth_audio_input"])

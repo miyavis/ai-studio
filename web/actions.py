@@ -34,6 +34,22 @@ _ACTIONS = {
     'production_approve': ({'plan_id'}, set()),
     'storyboard_review': (set(), set()),
     'storyboard_approve': ({'review_id'}, set()),
+    'postprocess_plan': ({'export_id', 'profile', 'fps', 'method', 'destination'}, set()),
+    'soundtrack_import_asset': ({'asset_id', 'path', 'sha256', 'authorized', 'series'}, set()),
+    'soundtrack_import_candidate': ({'asset_id', 'candidate_id', 'sha256', 'authorized'}, set()),
+    'soundtrack_approve_asset': ({'asset_id', 'sha256'}, set()),
+    'soundtrack_approve': ({'plan_id'}, set()),
+    'edit_soundtrack': ({'settings'}, set()),
+    'analysis_apply': ({'analysis_id', 'fields'}, set()),
+    'music_import': ({'path', 'sha256', 'mode', 'authorized'}, set()),
+    'music_abandon': ({'candidate_id', 'pending_sha256', 'checked_queue_history', 'reason'}, set()),
+    'music_approve': ({'candidate_id', 'sha256', 'replace', 'expected_approval_id'}, set()),
+    'music_timeline_approve': ({'timeline_id'}, set()),
+    'edit_music_recipe': ({'fields', 'route_id', 'mode'}, set()),
+    'edit_music_timeline': ({'fields', 'approval_id'}, set()),
+    'director_init': ({'kind'}, set()),
+    'director_advance': ({'plan_id', 'selection'}, set()),
+    'director_reopen': (set(), set()),
 }
 
 
@@ -56,6 +72,18 @@ def _asset(root, action):
 
 def _dispatch(root, project, raw, action):
     kind = action['type']
+    if kind in {'music_import', 'music_abandon', 'music_approve', 'music_timeline_approve', 'edit_music_timeline', 'edit_music_recipe'}:
+        from .action_music import execute
+        return execute(root, project, raw, action)
+    if kind == 'postprocess_plan':
+        from .action_postprocess import plan_action
+        return plan_action(root, action)
+    if kind.startswith('soundtrack_') or kind == 'edit_soundtrack':
+        from .action_soundtrack import execute
+        return execute(root, project, raw, action)
+    if kind == 'analysis_apply':
+        from .action_analysis import apply
+        return apply(root, action)
     if kind == 'edit_shot':
         return edit_shot(root, project, raw, action)
     if kind == 'edit_asset_task':
@@ -100,6 +128,13 @@ def execute_action(project: Path, action: dict) -> dict:
     root = storage.root_path(project)
     assert_revision(root, revision)
     checked_optional(root, PROJECT_CLAIM + '/claim.lock')
+    if kind.startswith('director_'):
+        # Native director operations claim both Project and Registry and recheck
+        # the applicable plan/revision; never nest either lock in Web.
+        from .action_director import execute
+        preflight_mutation(root, kind, project=parse_project(assert_revision(root, revision)))
+        result = execute(root, action)
+        return {**result, 'revision': storage.sha(project_bytes(root))}
     with storage.claim(root, PROJECT_CLAIM, create=True) as idle:
         if not idle:
             raise ActionConflict('本工程有作业或操作正在运行，请刷新并稍后重试')
@@ -121,7 +156,7 @@ def execute_action(project: Path, action: dict) -> dict:
                 result = _dispatch(root, current, raw, action)
             except quality.QualityConflict as exc:
                 raise ActionConflict(str(exc)) from exc
-            if kind not in ('edit_shot', 'edit_asset_task'):
+            if kind not in ('edit_shot', 'edit_asset_task', 'edit_music_timeline', 'edit_music_recipe', 'analysis_apply', 'edit_soundtrack'):
                 assert_revision(root, revision)
                 return {**result, 'revision': revision}
             return {**result, 'revision': storage.sha(project_bytes(root))}

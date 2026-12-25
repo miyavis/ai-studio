@@ -1,11 +1,15 @@
 import {button, details, element as e, empty, fact, list, record, same, sectionTitle, status, val} from "./studio-dom.js";
 import {shotLabel, taskRows} from "./studio-views.js";
 import {formalReviewActions, validPlan, validTake} from "./studio-review.js";
+import {postprocessControls} from "./studio-postprocess.js";
+import {directorControls} from "./studio-director.js";
 
 const JOB = {
   production_render:"生成正式镜头", production_new_take:"生成另一条正式候选", production_recover:"恢复已提交的正式镜头",
   asset_render_plan:"准备素材渲染计划", asset_render:"生成素材", asset_recover:"恢复已提交的素材",
-  quality_render_images:"执行旧版图片阶段",
+  quality_render_images:"旧版图片阶段（历史）", music_preflight:"只读音乐预检",
+  postprocess_render:"成片放大／运动插帧", soundtrack_mix:"本机 Cue 混音", analysis_create:"本机音乐分析草稿", music_render:"生成音乐候选", music_recover:"恢复原音乐候选",
+  director_compose:"合成正式成片",
 };
 const NEXT = {
   resolve_flow_intent:"补全流程、镜头或音轨资料", resolve_requirements:"补全素材需求", inspect_plan:"检查正式计划",
@@ -17,6 +21,13 @@ const NEXT = {
   inspect_candidate_history:"检查候选历史", render_plan:"准备渲染计划",
   review_plan:"查看正式生产计划", review_candidates:"复核当前候选", review_storyboard:"查看正式分镜",
   inspect_asset_dag:"检查素材依赖", inspect_quality:"核对质量闸门", inspect_missing_images:"检查待生成首帧",
+  review_music_candidate:"试听并人工选定歌曲", recover_music_candidate:"恢复原音乐作业",
+  prepare_music:"生成原创候选或导入授权音频", review_music_timeline:"审核歌曲时间轴",
+  edit_music_timeline:"编排章节、乐句、字幕与镜头", director_select_stills:"逐镜选择正式首帧",
+  director_select_final:"逐镜选择正式视频并导出", director_initialize:"初始化统一导演台",
+  review_analysis_draft:"核对本机音频分析草稿", review_soundtrack:"复核声音 Cue 计划",
+  mix_soundtrack:"显式混音", prepare_derivative:"从已交付成片规划派生",
+  director_strict_take:"为演唱／对白准备严格 take",
   inspect_flow:"检查当前流程", inspect_ledger:"检查真实任务回执", render_plan_blocked:"素材渲染计划受阻",
 };
 
@@ -125,6 +136,7 @@ function productionOps(ctx, shot, production) {
     ["recover_attempt","inspect_submission"].includes(row.action) && row.stage === "visual");
   const unresolved = list(production.unresolved_attempts).some(row => same(row.shot_id, shot.shot_id));
   const recoveryId = advisory?.action === "recover_attempt" && advisory.plan_id === planId ? advisory.attempt_id : null;
+  const strictTake = shot.render_mode === "pika-dialogue-take";
   if (approved && validPlan(planId) && shot.status === "ready") {
     if (validTake(recoveryId) || (!advisory && durablePending(latest) && shot.recoverable === true)) {
       buttons.push(button("恢复已提交镜头", launch(ctx, "恢复这个镜头的已有作业？", {
@@ -147,6 +159,7 @@ function productionOps(ctx, shot, production) {
     latest ? e("p", {className:"path-label"}, `最近尝试：${val(latest.attempt_id)}`) : null,
     latest && !buttons.length && ["pending","submitted","uncertain","unconfirmed"].includes(latest.status) ?
       e("small", {}, "未确认可恢复。请先核对原提交，不要重发。") : null,
+    strictTake ? e("p", {className:"muted"}, "Pika 严格导演路线。按已审批的音频参考计划渲染，静音视频候选留待最终混音；需要实际验收口型，不能保证精确同步。") : null,
     list(shot.blocked_reasons).length ? e("p", {className:"muted"}, shot.blocked_reasons.map(value => val(value)).join("；")) : null,
     buttons.length ? e("div", {className:"actions"}, buttons) : null,
   );
@@ -173,14 +186,11 @@ export function renderMonitor(ctx) {
     monitorPanel(state.monitor, () => ctx.refreshNow()),
     jobPanel(ctx),
     nextActions(ctx),
+    directorControls(ctx),
+    postprocessControls(ctx,state.snapshot),
     formalReviewActions(ctx),
     e("section", {className:"panel section-gap"}, sectionTitle("正式镜头", "先批准正式计划；恢复和新候选都绑定确切尝试。"),
       shots.length ? shots.map(shot => productionOps(ctx, shot, formal)) : empty("暂无可以操作的正式镜头")),
     e("section", {className:"panel section-gap"}, sectionTitle("素材任务", "生成只产生候选，不会自动审批或登记。"),
-      tasks.length ? tasks.map(task => assetTask(ctx, task)) : empty("暂无素材任务")),
-    state.snapshot.quality?.enabled && state.snapshot.project?.production?.enabled !== true ?
-      e("section", {className:"panel section-gap"}, sectionTitle("旧版质量图片阶段", "执行项目已有的图片阶段和审核停点，不生成音频或正式视频。"),
-        button("执行已有图片待办", launch(ctx, "执行项目中已有的图片待办？",
-          {type:"quality_render_images", mode:state.snapshot.kind === "mv" ? "mv" : "comic"},
-          "这一命令执行旧版图片阶段，不指定单镜直跑；按已有候选和重试请求继续。"))) : null);
+      tasks.length ? tasks.map(task => assetTask(ctx, task)) : empty("暂无素材任务")));
 }

@@ -11,4 +11,17 @@ licenses and terms. The project license does not grant rights in those materials
 or in user-provided or generated project assets. See the upstream documentation
 and docs/PRODUCTION_GUIDE.md for model and workflow information.
 
+Music routing acknowledges the model authors and ComfyUI's upstream workflow
+documentation. Model weights are not included in AI Studio:
+- ACE-Step: https://github.com/ACE-Music/ACE-Step-1.5
+- ACE Music: https://acemusic.ai (https://huggingface.co/ACE-Music/ACE-Music-V1-Flash)
+- MiniMax-Music3: https://huggingface.co/MiniMaxAI/MiniMax-Music3
+- Stability AI Stable Audio 3: https://github.com/Stability-AI/stable-audio-3
+- ComfyUI workflow templates: https://github.com/Comfy-Org/workflow_templates
+
+Review model-specific licensing, mandatory attribution/disclosure and usage
+restrictions before selecting a route. This repository does not grant model or
+training-data rights and does not claim that any generated audio is cleared
+for every intended use.
+
 This NOTICE is informational and does not modify the Apache License.

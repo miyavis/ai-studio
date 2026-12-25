@@ -378,7 +378,13 @@ def validate_project(project: Any, source: str = "project.json",
 
     # MV 铁律（docs/SKILL.md:163）：带词镜头一一对应歌词行，镜头时长总和等于
     # music.duration。漫剧 music.lyrics 通常为 "[Instrumental]"，无歌词行时跳过。
-    if lyric_lines:
+    prod = project.get("production")
+    timeline = prod.get("timeline") if isinstance(prod, dict) else None
+    # Only the distinct, explicitly opted-in director timeline decouples lyric
+    # cues from visual shot cuts. The historical legacy CLI remains strict.
+    independent_timing = (video_mode is None and isinstance(timeline, dict)
+                          and timeline.get("mode") == "music")
+    if lyric_lines and not independent_timing:
       if narrated != len(lyric_lines):
         raise ValueError(
             f"{source}: 带词 narration 条数 {narrated} 与歌词行数 {len(lyric_lines)} 不一致"

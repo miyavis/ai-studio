@@ -105,6 +105,10 @@ def dispatch_after_error(root, start):
     """If native dispatch evidence exists, never convert a post-POST error into a clean block."""
     kind = start["type"]
     try:
+        if kind in {"music_render", "music_recover"}:
+            from .job_music import accepted
+            binding = accepted(root, start)
+            return {**binding, "status": "submitted"} if binding else {"status": "uncertain"}
         if kind in {"production_render", "production_new_take"}:
             result = _production(root, {}, start)
         elif kind == "asset_render":
@@ -133,6 +137,12 @@ def add_queue_progress(root, starts, views):
         kind = view["type"]
         inspected += 1
         try:
+            if kind in {"music_render", "music_recover"}:
+                from .job_music import accepted
+                binding = accepted(root, start)
+                if binding is not None:
+                    bindings[view["job_id"]] = binding
+                continue
             if kind.startswith("production_"):
                 receipt = _production(root, view, start)
             elif kind in {"asset_render", "asset_recover"}:

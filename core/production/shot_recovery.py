@@ -14,7 +14,7 @@ def approved_context(project_dir, sid, pid, contracts=None):
     row = p._select(plan, sid)
     p._match(plan, pid)
     p._review(root, plan, 'check')
-    if row['route']['media_type'] == 'video':
+    if row['route']['media_type'] == 'video' and not row['route'].get('director_source'):
         from core.review.quality import ensure_storyboard_review
         ensure_storyboard_review(project, root)
     return root, project, plan, row
@@ -48,7 +48,12 @@ def recover_shot(project_dir, sid, aid, pid, *, client=None):
         _, submitted = durable.read_dispatch(root, prefix, start)
         if submitted is None:
             raise p.Blocked("无已确认的 job ID；请人工检查本机任务，不要重新发单")
-        output = project["production"]["workflows"][row["route"]["workflow_id"]]["output"]
+        audio_guided = row["route"].get("render_mode") == "pika-dialogue-take"
+        if audio_guided:
+            from . import director_take
+            output = director_take.OUTPUT
+        else:
+            output = project["production"]["workflows"][row["route"]["workflow_id"]]["output"]
         if (submitted["output_node"], submitted["media_type"], submitted["output_key"]) != (
                 output["node"], output["media_type"], output["key"]):
             raise p.Blocked("提交记录与当前审定图不符")
@@ -78,7 +83,12 @@ def recover_shot(project_dir, sid, aid, pid, *, client=None):
                 with tempfile.TemporaryDirectory(prefix="recovered-visual-") as tmp:
                     video = Path(tmp) / ("candidate" + suffix)
                     video.write_bytes(data)
-                    routing._silent_video(video, suffix)
+                    if audio_guided:
+                        if suffix != ".mp4":
+                            raise p.Blocked("严格口型路线必须恢复原 MP4")
+                        director_take.verify_picture(video, row)
+                    else:
+                        routing._silent_video(video, suffix)
             current()
             # Recovery never overwrites a possibly partial original candidate.
             rid = storage.sha(storage.encoded({"recover": aid, "prefix": submitted["output_prefix"]}))[:32]

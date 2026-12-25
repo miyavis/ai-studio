@@ -1,6 +1,6 @@
 ---
 name: ai-comic-mv-director
-description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通过对话完成创意收集、剧本/歌词创作、分镜 JSON 编排，并自动在本地建立工程目录、写入 project.json、调用 PowerShell 启动器与本机官方 Desktop / Portable / 原生 / 秋叶 ComfyUI 驱动本地渲染出片（含原生编曲一次直出、ASR 智能掐头去尾淡入淡出、本地 Qwen3-TTS 多角色情感配音、二采精修、SRT 字幕与成片自动合成）。
+description: AI 漫剧与音乐 MV 导演生产。Agent 负责创意、剧本、原创歌词与分镜，工作台负责人工试听、素材及候选审批，统一导演 CLI 驱动本地 ComfyUI（Desktop / Portable / 原生 / 秋叶）生成和合成；基于真实文件、定稿、时间轴和审核凭据，不自动批准或换模型。
 ---
 
 # 角色与总目标
@@ -8,6 +8,26 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 ---
 
+
+# 0.11.0 统一导演生产（新项目及迁移后的实际执行规范）
+
+**优先遵循本节。** 下文 0.10.0 及更早版本的参数知识、提示词样例、历史工程复盘仍可参考，不得照搬旧一键生产、绕开导演审批或强制歌词与镜头一一对应。
+
+1. 在 `projects/mv/<歌曲名称>` 或 `projects/comic/<剧名>/<集>` 创建作者工程 `project.json`。已存在项目继续使用原目录。先运行 `python -m cli.production <工程> init --kind mv`（漫剧为 `comic`）预览初始化/迁移；只在用户明确授权后增加 `--project-revision <返回的SHA>` 应用。原内容和文件保留，模板按真实摘要登记；没有作者输入的段落、场次、引用和审批不得凭空创建。
+2. **MV 先定稿音乐。** 从创意到原创歌词、曲风、人声、乐器、BPM/调式与目标时长；展示方案并确认。用 `cli.music <工程> routes/preflight` 查询路线及本机节点/权重，明确选择歌曲模型，如 ACE-Step Turbo、XL、[ACE Music](https://acemusic.ai) Flash、[MiniMax-Music3](https://huggingface.co/MiniMaxAI/MiniMax-Music3)。选择器乐或独立音效时用对应路线，不能丢弃歌词而偷偷改为器乐。仅在用户明确授权原创生成并核对相应模型许可后执行 `render <route_id> --mode song --seed <整数> --confirm-original --accept-license`。已有授权音频用 `import <工程相对路径> <文件SHA> --authorized`，不是复制或重建受保护作品。用 status 查真实候选，用户试听确认后 approve <candidate_id> <sha256>。更换定稿须引用当前 approval_id，旧审批不会自动复活。模型许可与名单见 README；预检不能代替实机。
+3. **MV 按实际定稿编排。** `production.timeline.mode:"music"`；`production.flow.sections` 是歌曲段落连续区间（id、label、start_seconds、end_seconds），`production.timeline.markers` 为 time/label/kind（beat/bar/phrase/cue），独立 phrases 区间以及 captions（start_seconds/end_seconds/text）。镜头依情绪、叙事和乐句切分，允许多镜同句、数句同镜、无歌词段、重复副歌。字幕不是镜头 narration 的副产物。标记可通过 `cli.music_analysis analyze` 实际波形估测和本地 ASR/授权时间字幕导入生成草稿，低置信度拒绝猜测，`apply` 只填空白字段且须再次核听正式审批。不要虚构 ASR、BPM 或节拍数据。24fps，当前 H3 单镜 4～15秒，镜头/段落覆盖实际音轨的同一末帧，不能自动补齐或变速。用 `cli.mv_timeline <工程> plan` 供人工核对，再 `approve <完整timeline_id>`。歌词和镜头数不再要求相等。
+4. **动画**先明确场次/人物/对白意图，并使用经过授权、已批准、可核验文件和时窗的录音。可使用 `cli.director_voice` 准备本地 Qwen3-TTS VoiceDesign/CustomVoice 图，明确运行后用确切 history 导入，或直接导入授权录音；核听批准、绑定台词及发声窗口后才进入正式计划。命令及本地权重条件见 [生产指南](PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)。器乐配乐通过明确音乐路线生成候选或导入现有授权文件、试听确认。不用无声图冒充口型，不把角色音轨混入未声明的镜头。
+5. **双方统一素材与导演计划。** 按 asset_tasks plan/status 管理共享人物、服装、表情、场景、道具、风格，明确候选审核/批准及晋升；导演制作入口 `cli.production <工程> status/plan`，然后 review/approve，逐镜 render；已提交任务仅 recover 原 ID，不重复 POST。新视觉路线 Z-Image 优先，Krea 显式美术候选，Qwen 2.1 仅明确研究使用，不自动回退或忽略必需参考。首帧逐镜人工择优，使用 `advance <plan_id> --selection <镜号到attempt_id的JSON对象>` 锁定并进入视频阶段；重新 plan/review/approve。视频逐镜择优，用 `compose <plan_id> --selection <镜号到视频attempt_id的JSON对象> --destination output/<新成片.mp4>` 交付。最终合成前核对实际音乐/对白、画面和时长。需要参考音频的口型镜头在正式 Pika 路由绑定批准原声、实际首帧和时槽，持久记录提交与恢复，不能静默走纯视觉路线；pi-H3 FL2VA 仅在绑定批准尾帧时可用。严格 take-* 历史核验仍可用于确切原作业。
+6. 通过工作台或同一组 CLI 操作，而非另建数据库、自动批准或旧脚本直出。用户在工作台审批时 Agent 按 `cli.workbench_status` 检查/等待可信状态变化，不猜测采样进度。启动脚本使用统一入口；历史分镜和成片可读，但不会继承为新候选批准。
+
+实际操作以当前 CLI --help 和返回的 plan_id、approval_id、候选摘要为准；不执行未获授权的下一步。
+
+## 0.11.0 追加声音与后期导演
+
+- 用 `cli.music_analysis PROJECT analyze [--local-asr-model <完整本地faster-whisper目录> | --transcript <授权工程内timed JSON>]` 创建定稿 SHA/审批绑定的草稿，show 查看、apply <analysis_id> <project_revision> --fields ... 明确填入空白字段。低置信度/缺失识别无标记，不自动批准、不上传音频或下载 ASR 模型。
+- ACE-Step LoRA 为 `music.lora` 完整配方：name/sha256/strength/base_route/authorize_original_style/accept_adapter_license；只允许本机匹配基座的、明确授权原创风格的原生 decoder PEFT A/B 矩阵。改变配方需重选候选，不默认加载任意社区权重，不自动下载。
+- 漫剧声音素材：`cli.soundtrack` import/import-candidate/approve-asset，实际系列目录 audio/ 中的现有授权主题/片头片尾明确复制进分集。作者编排 production.soundtrack.cues（角色主题、场次 BGM/环境声、镜头 SFX、留白），plan → 人工核对 approve → mix。实际对白窗避让、增益/渐变和响度/峰值检查；统一导演 compose 仅消费显式批准并校验的 mix。不要每镜重复抽音乐或二次混入原对白。
+- 已批准正式导演 export_id 按 `cli.postprocess` plan/render 生成独立 1080p/2K/4K、原帧率或 48/60fps 的衍生成片，保留原文件、原授权 AAC 音轨和准确切点。FFmpeg Lanczos / minterpolate 是传统算法而非神经超分。实验原生 SeedVR2 可按 `cli.video_sr preflight/prepare/import` 单一批准镜内有限帧窗生成技术候选，手工运行真实图且核验 history；不自动 GPU 提交/批量拼接/批准。逐镜人工验收，不声称实际 GPU 或高级光流画质已验证。参见 [README 现行命令](../README.md)。
 
 # 0.10.0 可选本机制作控制台与 Agent 交接
 
@@ -20,7 +40,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 # 零、0.9.1 可选视觉导演工作流
 
-`project.production.enabled: true` 时新增独立的 `cli/production.py` 导演入口。旧项目默认沿用原有 MV/漫剧生产和 0.4 审核机制；不要将这个入口误当作自动整片音频/视频生成入口。
+`project.production.enabled: true` 时新增独立的 `cli/production.py` 导演入口。此段描述历史 0.9.1 能力；0.11.0 实际生产统一由上文导演入口接管，旧项目须先显式迁移，不把单镜计划自动当成整片批准。
 
 - **新项目主力（0.8.0）**：默认采用 Z-Image-Turbo + Fun 2602 Lite（8 步、CFG 1、Lumina2、AE），使用 `examples/production-zimage/project.json` 注册文生图、pose/depth/canny、遮罩修复；不自动切换模型或丢弃身份参考。Qwen Image 2.1 + Fun 仅研究后备，多参考图/角色锁定必须显式选择且核验许可，未经商业许可不得用于商业生产。当前 432×768 GPU 实测已通过技术输出；高强度深度/姿态可能出现黑脸，参考实测先试 Pose 0.55–0.70、Depth 0.55、Canny 0.8、精准遮罩修复 0.65，按镜人工核对视角/身份及像素；旧项目及审批图保持不变。参见 PRODUCTION_GUIDE 第 0 节。
 - **Krea 2 Turbo 美术分支**：使用 `krea-art` 明确指定无控制/参考素材的概念、封面或镜头，独立素材任务可选 `asset-art`。8 步 / CFG 1 / euler / simple，不能静默忽略参考、遮罩或负面词；Krea 社区许可及实际使用条件独立核验，必须经过既有审批。432×768 本机实测文生图及素材任务候选都通过（8.0/8.1s），尚非高分辨率或连续角色质量保证。Z-Image 仍为主力，Qwen 研究备用。
@@ -68,7 +88,7 @@ description: 全自动 AI 漫剧与音乐 MV 导演流水线。在豆包内通�
 
 1. 启动器存在：`Test-Path "<STUDIO_DIR>\scripts\启动MV生产.ps1"`
 2. 服务在线：`Invoke-WebRequest "<COMFY_URL>/system_stats"` 能返回 JSON
-3. 节点齐全：`<COMFY_URL>/object_info` 中存在 `MiniMaxH3Director`、`MiniMaxH3DirectorRefine`、`TextEncodeAceStepAudio1.5`、`TextEncodeQwenImage21`（漫剧配音如需本地 Qwen3-TTS，需存在 `Qwen3CustomVoice` 或 `Qwen3VoiceDesign`）
+3. 根据实际已选路线做节点与权重签名预检（`cli.comfy_doctor --json`、`cli.music ... preflight` 及正式导演计划）。不能硬性要求无关 Qwen 或音频节点。
 
 任一不满足，先按「六、异常处理」对应条目处理，**不要盲跑**。
 
@@ -124,7 +144,7 @@ MV 制作时遵循 [实机验收与复盘要点](PRODUCTION_GUIDE.md#5-实机验
   - **括号的真实含义**：官方把歌词里的 `(...)` 当作**背景和声**，不是器乐提示；真正的器乐段用 `[Intro]` / `[Instrumental]` / `[Fade Out]` 等方括号标记。
   - **歌词行节奏**：每行 **6～10 个音节**通常效果最好，同一位置的行（如各段第一行）长度尽量接近（偏差 ±1～2），避免一行过长被硬切到节拍。
 
-> **交互确认**：展示完小说或歌词后问：*「这版剧本/歌词（预计时长约 XX 秒）是否满意？满意回复【确认生成】或【开跑】，我直接生成分镜并启动本地渲染。」*（用户一开始就说「不用确认直接开跑」才可跳过）
+> **交互确认**：展示完小说或歌词后问：*「这版剧本/歌词（预计时长约 XX 秒）是否满意？满意回复【确认生成】或【开跑】，我先进入候选制作与当前阶段审批，不直接跳过定稿和正式导演计划。」*（用户一开始就说「不用确认直接开跑」才可跳过）
 
 ---
 
@@ -247,7 +267,7 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
   - `emotion_en`（可选）：同一情绪的**英文**描述（如 `"calmly, with a hint of hatred"`），会用于 H3 对白镜的英文语气提示。
   - `narration`：该镜纯净中文台词/旁白（字数按镜长反推，不要带角色名前缀，**不要写省略号 `……` / `...`**）。
 
-### 2. MV `project.json` 规范（防呆铁律）
+### 2. MV `project.json` 历史草稿字段（0.11.0 执行以上文音乐时间轴为准）
 - `title`：`<歌曲名称>`
 - `compose`：**默认一律填 `true`**。
 - `delivery_size`（可选）：`[宽, 高]`，默认取 `config.json` 的 `delivery_size.mv`（1376×768）。
@@ -261,8 +281,8 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
   - `tags` + `tags_extra`：合并后 **≤512 字符**、**5～12 个**关键词；严禁写入 `no vocals`、`instrumental` 等互斥词。
   - `intro_target` / `outro_target`（默认 8 / 7 秒）与 `max_intro` / `intro_keep` / `tail_pad`（标准紧凑型 `14.0 / 7.5 / 4.5`，长前奏型 `18.0 / 12.0 / 10.0`）保持方向一致。
   - `lyrics`：与 `duration` 字数匹配，小写标签；顶部写**空的** `[intro]`，空一行再写 `[verse]`。
-- `shots`（**严禁输出空数组 `[]`，所有 `duration` 之和必须严格等于 `music.duration`**）：
-  - **一对一音画对轴铁律**：除前奏、间奏、尾奏纯音乐空镜（`narration: ""`）外，**所有 `narration` 非空的镜头数量必须与 `music.lyrics` 中的实际歌词行数严格一一对应（一句歌词对应一个镜头）**。
+- `shots`（**正式阶段不能是空数组；时槽覆盖实际已经定稿的音轨，而不是生成前估计的 music.duration**）：
+  - **自由对轴（0.11.0）**：无需歌词行数与镜头对应；字幕通过独立 captions 区间，叙事、演唱与空镜自由按真实时间轴编排。
   - **配角与空镜防串脸铁律**：凡是**无人空镜**或**仅出现配角/路人（非主角本人）**的镜头，必须加上 **`"no_anchor": true`**。
   - **单镜时长**：H3 单次生成按当前模型与校验范围保持 **4.0～15.0 秒**。副歌的节奏感通过歌词乐句、镜头内容变化和剪辑切点建立，不用持续快速运镜或强光效代替节奏设计。
   - `keyframe_t2i_prompt`：按 0.1 的八段散文骨架写。
@@ -293,7 +313,7 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
 
 ---
 
-# 四、拉起本地渲染流水线
+# 四、拉起导演生产入口（启动器不自动批准）
 
 0.7.1 起 Python 入口迁移至 `cli/`，从仓库根目录执行 `python -m cli.<入口>`。根目录 `.bat` 的双击和拖拽入口保持不变；PowerShell 启动器位于 `scripts/`。
 
@@ -308,7 +328,7 @@ She braces the lantern against a gust; its flame bends sharply, then her grip st
 
 ---
 
-# 五、内置自动化能力与交付规则
+# 五、既有自动化组件及交付经验（历史参数参考，不绕过 0.11.0 导演闸门）
 
 1. **原曲一次直出 + ASR 智能掐头去尾淡入淡出（已内置 `cli/run_mv.py`）**：
    - 合并 `tags` 与 `tags_extra` 后统一净化并去重，由 ACE-Step 1.5 根据 `[intro]` 一次性原生编曲出完整歌曲 `song.flac`。

@@ -608,7 +608,8 @@ def _independent_camera_negative(graph, link, positive_encoder):
             and isinstance(fields.get("text"), str))
 
 
-def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snapshot=None, _image_contracts=None, _asset_snapshot=None):
+def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snapshot=None, _image_contracts=None,
+             _asset_snapshot=None, _director_snapshot=None):
     sid = shot.get("shot_id") if isinstance(shot, dict) else None
     plan = {"schema_version": 1, "shot_id": sid, "status": "blocked", "workflow_id": None,
             "workflow_type": None, "media_type": None, "category": None, "reason": None, "route_id": None,
@@ -620,6 +621,8 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
         _need(prod.get("enabled") is True, "production route is not explicitly enabled")
         _need(type(sid) is int and sid > 0, "shot_id must be a positive integer")
         st = _obj(shot.get("production", {}), "shot.production")
+        from . import director_phase, director_video
+        director = director_phase.settings(project)
         camera = normalize_camera(st["camera"]) if "camera" in st else None
         category, reason = _classify(project, shot, prod, st)
         plan.update(category=category, reason=reason, timing=_timing(project, shot, prod, st))
@@ -647,6 +650,7 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
                 _need(plan_assets(project, shot, root) == asset_plan,
                       "asset task route requires current actual asset bindings; re-plan and approve")
         flow_evidence = None
+        intent = None
         if "flow" in prod:
             from core.asset_tasks.flows import flow_intent
             intent = _flow_snapshot if _flow_snapshot is not None else flow_intent(project,root)
@@ -655,6 +659,19 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
                                  "intent_sha256":_canonical(intent)}
                 plan["production_flow"] = flow_evidence
                 _need(intent.get("formal_ready") is True, "editorial flow blocked: " + "; ".join(intent.get("blocked_reasons",[])))
+        if director and intent and intent.get("timeline_id"):
+            current = next(item for item in intent["timeline"]["shots"] if item["shot_id"] == sid)
+            hz = intent["timeline"]["fps"]
+            begin, end = current["start_frame"], current["end_frame"]
+            notes = [{"label": m["label"], "frame": m["frame"], "offset_frame": m["frame"] - begin}
+                     for m in intent["timeline"]["markers"] if begin <= m["frame"] < end]
+            plan["timing"] = {"fps": hz, "start_frame": begin, "end_frame": end,
+                              "duration": (end - begin) / hz, "frames": end - begin, "markers": notes}
+        if director and director["phase"] == "video":
+            snapshot = _director_snapshot or director_phase.frame_snapshot(root, project, director)
+            source = director_phase.chosen_source(root, shot, asset_plan, snapshot, intent)
+            return director_video.prepare_route(root, project, shot, st, director, plan, source, camera,
+                                                capabilities, intent)
         routes = _obj(prod.get("routes", {}), "routes")
         wid = _text(st["workflow"] if "workflow" in st else routes.get(category, routes.get("default")),
                     "registered workflow for " + category)
@@ -670,6 +687,16 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
         assets = _binding_assets(asset_plan, sid)
         _check_previs_controls(root, project, shot, assets)
         binds, out = _obj(wf.get("bindings"), "workflow bindings"), _obj(wf.get("output"), "workflow output")
+        if director:
+            _need(out.get("media_type") == "image", "首帧阶段只能用已登记的静帧工作流")
+            from core.asset_tasks.render import _requires_qwen_research
+            if _requires_qwen_research(graph):
+                _need(st.get("workflow") == wid and director.get("qwen_research_only") is True,
+                      "Qwen 2.1 只允许明示的研究镜头路线；不会用旧 Qwen 默认图代替主力模型")
+            if (project.get("character_ref_image") or (root / "character_ref.png").is_file()
+                    or project.get("character_anchor")) and shot.get("no_anchor") is not True:
+                _need(any(item.get("asset_id") in (shot.get("cast") or []) for item in asset_plan.get("refs", [])),
+                      "旧全局定妆/人物锚点不会隐式使用；请登记批准的角色参考并明确 cast，空镜用 no_anchor:true")
         _qwen_groups(graph)
         classes = _graph_checks(graph, out, binds, assets)
         masked_repair = out["media_type"] == "image" and {"source", "mask"} <= assets.keys()
@@ -746,10 +773,12 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
         return plan, None
 
 
-def plan_route(project, shot, project_dir, asset_plan, capabilities=None, *, _flow_snapshot=None, _image_contracts=None, _asset_snapshot=None):
+def plan_route(project, shot, project_dir, asset_plan, capabilities=None, *, _flow_snapshot=None,
+               _image_contracts=None, _asset_snapshot=None, _director_snapshot=None):
     """Deterministic plan. Without a supplied /object_info snapshot capabilities remain unchecked."""
     return _prepare(project, shot, project_dir, asset_plan, capabilities, _flow_snapshot=_flow_snapshot,
-                    _image_contracts=_image_contracts, _asset_snapshot=_asset_snapshot)[0]
+                    _image_contracts=_image_contracts, _asset_snapshot=_asset_snapshot,
+                    _director_snapshot=_director_snapshot)[0]
 
 
 def _output_entry(entry, kind):
@@ -779,7 +808,7 @@ class LocalVisualClient:
               "set config.json comfy_output to the actual local ComfyUI/output directory")
         self.prefix = None
     def capabilities(self):
-        return comfy_client._get_json(comfy_client.COMFY_URL + "/object_info", timeout=10,
+        return comfy_client._get_json(comfy_client.endpoint() + "/object_info", timeout=10,
                                       operation="ComfyUI /object_info", retries=0)
     def upload_image(self, path):
         return comfy_client.upload_image(path)
@@ -799,7 +828,10 @@ class LocalVisualClient:
 def _silent_video(path, suffix):
     # A graph's self-description alone cannot attest to silent video output.
     # Restrict demuxers/protocols: do not follow references in playlists.
-    probe = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+    from core.media.utils import ffprobe_bin
+    binary = ffprobe_bin()
+    _need(bool(binary), "需要 ffprobe 验证候选只有静音视频流")
+    probe = subprocess.run([binary, "-v", "error", "-protocol_whitelist", "file",
                             "-format_whitelist", "mov,matroska,webm", "-show_entries",
                             "format=format_name:stream=codec_type", "-of", "json", str(path)],
                            capture_output=True, timeout=20, check=True)
@@ -845,6 +877,7 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
         _need(expected_route_id is None or offline["route_id"] == expected_route_id,
               "route differs from approved plan; re-plan before rendering")
         root, graph, binds, assets, out = compiled
+        _need(graph is not None, "本镜需要经过同一导演审批的严格音频 Pika take；不能用静音路线代替")
 
         def revalidate_reviewed_inputs():
             # The direct API may wait on client IO; a prior plan or frozen
@@ -864,7 +897,11 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
         api = client if client is not None else LocalVisualClient()
         # Check once on each dispatch; a plan made on another host/earlier run
         # is never proof of available models, accepted inputs or node classes.
-        _live_checks(api.capabilities(), graph)
+        if offline.get("render_mode") in ("h3-director-i2v", "h3-director-fl2va"):
+            from .director_video import live_checks
+            live_checks(api.capabilities(), graph)
+        else:
+            _live_checks(api.capabilities(), graph)
         render_id = uuid.uuid4().hex
         result.update(render_id=render_id, workflow_sha256=offline["workflow_sha256"],
                       workflow_version=offline["workflow_version"], verified_nodes=offline["required_nodes"],

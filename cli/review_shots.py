@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 
-from core.review.quality import CandidateStore, STAGES, REASONS, _resolve_reference, enabled, QualityPending, validate_quality_project, write_gallery, approve_storyboard
+from core.review.quality import CandidateStore, STAGES, REASONS, _resolve_reference, enabled, write_gallery, approve_storyboard
 from core.comfy.client import load_json_tolerant
 
 
@@ -29,28 +29,25 @@ def main(argv=None):
     retry.add_argument("--count", type=int, default=1)
     retry.add_argument("--seed", type=int)
     sub.add_parser("approve-reference", help="独立批准已存在的 character_ref_image 或 character_ref.png")
-    render = sub.add_parser("render-images", help="仅渲染视觉候选，不启动音频或视频生成")
+    render = sub.add_parser("render-images", help="旧生成命令，仅提示使用统一导演入口，不生成")
     render.add_argument("--mode", choices=("mv", "comic"), required=True)
     args = p.parse_args(argv)
     root = args.project if args.project.is_dir() else args.project.parent
+    if args.action == "render-images":
+        from core.production import director_job
+        import json
+        try:
+            status = director_job.director_status(root, kind=args.mode)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            status = {"status": "blocked", "error": str(exc)}
+        print(json.dumps(status, ensure_ascii=False, indent=2))
+        return 2
     project = load_json_tolerant(root / "project.json")
     if not enabled(project):
         p.error('请在 project.json 设置 "quality": {"enabled": true}')
     c = CandidateStore(root)
     shot_ids = sorted({int(s["shot_id"]) for s in project["shots"]})
-    if args.action == "render-images":
-        from core.comfy.runner import render_keyframes
-        from core.comfy.client import BASE_DIR
-        validate_quality_project(project, root)
-        shots = sorted(project["shots"], key=lambda s: s["shot_id"])
-        try:
-            render_keyframes(BASE_DIR / "workflows" / "image" / f"t2i_{args.mode}_api.json", project,
-                             shots, root / "keyframes", args.mode)
-        except QualityPending as exc:
-            print(f"[待审核] {exc}")
-            return 2
-        print("正式首帧已全部选择并保存")
-    elif args.action == "gallery":
+    if args.action == "gallery":
         print(write_gallery(root, project, args.stage))
     elif args.action == "approve-storyboard":
         try:

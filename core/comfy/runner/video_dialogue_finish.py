@@ -14,7 +14,8 @@ from core.asset_tasks.gate import _regular, _safe_image_path
 from core.comfy import client
 from core.comfy.environment import loopback
 from core.media.utils import ffmpeg_bin,ffprobe_bin
-from .video_dialogue import (FPS,_directory,_hash,_json,_read,_require,bound_inputs,stage_evidence,verified_packet)
+from .video_dialogue import (FPS,_directory,_hash,_json,_read,_require,bound_inputs,
+                             director_execution_graph,stage_evidence,verified_packet)
 
 _MAX_VIDEO=512<<20
 
@@ -118,11 +119,16 @@ def _scope(root,sid,ident,job,video_sha256):
              '必须明确指定人工检查过的静音视频 SHA-256')
     root,base,plan,files=verified_packet(root,sid,ident)
     endpoint=client.endpoint()
-    source=_history(plan,job,files['graph_api.json'],endpoint)
+    _require(loopback(endpoint),'只支持同一本机 ComfyUI 实例')
     server_inputs=client.input_dir().resolve(strict=True)
-    stamp,raw=stage_evidence(root,base,plan,files,endpoint,server_inputs)
+    execution = director_execution_graph(files) if 'director' in plan else None
+    stamp,raw=stage_evidence(root,base,plan,files,endpoint,server_inputs,graph=execution)
     _directory(root,stamp.parent.relative_to(root))
     _require(_read(stamp,len(raw))==raw,'没有通过 stage 确认的当前实例及输入目录')
+    if execution is not None:
+        _require(_read(stamp.with_suffix('.graph_api.json'), len(execution)) == execution,
+                 '本机预检过的执行图已经变化')
+    source=_history(plan,job,execution if execution is not None else files['graph_api.json'],endpoint)
     for name,data in bound_inputs(plan,files).items():
         _require(_read(server_inputs/_safe_image_path(server_inputs,name),len(data))==data,
                  '实例内的已绑定输入已变化或缺失')

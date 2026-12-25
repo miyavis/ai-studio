@@ -190,7 +190,7 @@ class MVEndpoints(unittest.TestCase):
       patched("cli.run_mv.render_keyframes", side_effect=stage("opening"))
       patched("cli.run_mv.render_tailframes", side_effect=stage("tail"))
       patched("cli.run_mv.render_h3_videos", side_effect=stage("video"))
-      mv.main()
+      mv._legacy_main()
     self.assertEqual([s[0] for s in stages], ["opening", "tail", "video"])
     self.assertEqual(stages[-1][1][0], mv.H3_FL2VA_WF_PATH)
     self.assertEqual(stages[-1][2]["video_mode"], "fl2va")

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import http.client
+import hashlib
+import json
 import re
 import socket
 import time
@@ -12,8 +14,37 @@ import urllib.request
 from core.comfy import client, environment
 
 _HISTORY = re.compile(r"/history/[A-Za-z0-9_-]{1,128}\Z")
-_QUERY = re.compile(r"max_last_history_items=[0-9]{1,10}\Z")
+_QUERY = re.compile(r"(?:max_last_history_items=[0-9]{1,10}|max_items=64)\Z")
 _READ_CAP = 64 << 20
+_REJECTION_CAP = 1 << 20
+# Native server's validation branches return HTTP 400 before queue.put().
+# A bare 400, HTML, partial/invalid JSON or intermediary failure is not proof.
+_PROMPT_REJECTION_TYPES = {"invalid_prompt_id", "no_prompt", "missing_node_type",
+                           "prompt_no_outputs", "prompt_outputs_failed_validation"}
+
+
+def _rejection_evidence(raw):
+    def unique(pairs):
+        value = {}
+        for key, content in pairs:
+            if key in value:
+                raise ValueError("duplicate response field")
+            value[key] = content
+        return value
+
+    try:
+        body = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(body, dict) or set(body) != {"error", "node_errors"}:
+        return None
+    err = body["error"]
+    if (not isinstance(err, dict) or not isinstance(err.get("type"), str)
+            or err["type"] not in _PROMPT_REJECTION_TYPES
+            or not isinstance(err.get("message"), str) or not isinstance(body["node_errors"], dict)):
+        return None
+    return {"http_status": 400, "error_type": err["type"],
+            "response_sha256": hashlib.sha256(raw).hexdigest()}
 
 
 class LoopbackTransport:
@@ -70,26 +101,36 @@ class LoopbackTransport:
             connection = self._connect(deadline)
             connection.request(method, path, body=request.data, headers=headers)
             response = connection.getresponse()
-            if response.status != 200:
+            rejected_prompt = response.status == 400 and method == "POST" and parsed.path == "/prompt"
+            if response.status != 200 and not rejected_prompt:
                 raise client.ComfyRequestError("本机 ComfyUI 返回 HTTP 错误；未跟随重定向",
                                                status=response.status,
                                                transient=response.status == 429 or 500 <= response.status <= 599)
             if response.getheader("Content-Encoding") not in (None, "identity"):
                 raise client.ComfyRequestError("工作台不接受编码后的 ComfyUI 响应")
+            cap = _REJECTION_CAP if rejected_prompt else _READ_CAP
             body = bytearray()
-            while len(body) <= _READ_CAP:
+            while len(body) <= cap:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("本机 ComfyUI 响应超过时限")
-                chunk = response.read1(min(128 << 10, _READ_CAP + 1 - len(body)))
+                chunk = response.read1(min(128 << 10, cap + 1 - len(body)))
                 if not chunk:
                     break
                 body.extend(chunk)
-            if len(body) > _READ_CAP:
+            if len(body) > cap:
                 raise client.ComfyRequestError("工作台服务响应超限")
             declared = response.getheader("Content-Length")
             if declared is not None and (not declared.isascii() or not declared.isdigit() or
                                          len(declared) > 12 or len(body) != int(declared)):
                 raise client.ComfyRequestError("本机 ComfyUI 返回不完整的响应", transient=True)
+            if rejected_prompt:
+                mime = (response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+                evidence = _rejection_evidence(bytes(body)) if mime == "application/json" else None
+                error = client.ComfyRequestError("本机 ComfyUI 拒绝工作流校验" if evidence else
+                                                 "本机返回无法确认的 HTTP 400；不得重投", status=400)
+                if evidence is not None:
+                    error.prompt_rejection = evidence
+                raise error
             return bytes(body)
         except (OSError, http.client.HTTPException) as exc:
             raise client.ComfyRequestError("读取本机 ComfyUI 服务失败", transient=True) from exc
@@ -102,7 +143,7 @@ class LoopbackTransport:
     @staticmethod
     def _allowed(method, path, query):
         if method == "GET":
-            return ((path in {"/system_stats", "/object_info", "/history"} or _HISTORY.fullmatch(path))
+            return ((path in {"/system_stats", "/object_info", "/history", "/experiment/models"} or _HISTORY.fullmatch(path))
                     and (not query or (path == "/history" and _QUERY.fullmatch(query))))
         return method == "POST" and not query and path in {"/upload/image", "/prompt"}
 

@@ -20,12 +20,17 @@ _PROJECT_FIELDS = {
     "title", "name", "kind", "mode", "description", "synopsis", "theme", "style_suffix",
     "negative_prompt", "character_anchor", "character_ref_image", "music", "lyrics", "series",
     "episode", "scenes", "characters", "locked_comic", "visual_assets", "quality",
-    "production", "production_kind", "shots",
+    "production", "production_kind", "shots", "compose",
 }
 _GROUPS = {
     "quality": [("output/review/quality", True)],
     "asset_tasks": [("output/asset_tasks", True)],
     "production": [("output/production", True)],
+    "music": [("output/music", True)],
+    "postprocess": [("output/postprocess", True)],
+    "soundtrack": [("output/soundtrack", True)],
+    "music_analysis": [("output/music_analysis", True)],
+    "music_timeline": [("output/music_timeline", True)],
     "storyboard": [
         ("output/storyboard", True), ("output/review/storyboards", True),
         ("output/镜头时长.json", False), ("keyframes", True), ("character_ref.png", False),
@@ -238,11 +243,21 @@ def observation_revision(project: Path) -> str:
 
 
 @contextmanager
-def open_media(project: Path, relative: str):
+def open_media(project: Path, relative: str, *, expected_sha256=None):
     """Open a verified allowlisted media stream and stat result without path re-opening."""
     root = _project_root(project)
     data, _ = paths.document(root, "project.json")
-    with paths.open_media_file(root, relative, _declared(data)) as result:
+    from .read_music import is_candidate_path, permit_candidate_media
+
+    declared = _declared(data)
+    if is_candidate_path(relative):
+        permit_candidate_media(root, relative, expected_sha256)
+        declared = declared | {relative}
+    from .read_soundtrack import is_soundtrack_media, permit_soundtrack_media
+    if is_soundtrack_media(relative):
+        permit_soundtrack_media(root, relative, expected_sha256)
+        declared = declared | {relative}
+    with paths.open_media_file(root, relative, declared) as result:
         yield result
 
 
@@ -260,6 +275,8 @@ def _role(rel):
         return "production_candidate"
     if rel.startswith(("output/storyboard/", "output/review/storyboards/")):
         return "storyboard"
+    if rel.startswith("output/soundtrack/"):
+        return "soundtrack"
     if rel.startswith("output/tts/"):
         return "voice"
     if rel.startswith("keyframes/"):
@@ -284,6 +301,7 @@ def project_snapshot(project: Path) -> dict:
     from .read_states import asset_view, storyboard_view
     from .read_production import production_view
     from .read_quality import quality_view
+    from .read_music import music_view, timeline_view
     from core.asset_tasks.flows import plan_flow
 
     root = _project_root(project)
@@ -313,6 +331,29 @@ def project_snapshot(project: Path) -> dict:
     quality, quality_rows = quality_view(root, data, shots, media_paths, problems)
     storyboard = storyboard_view(root, data, media_paths, problems)
     formal, formal_rows = production_view(root, data, shots, media_paths, flow, storyboard, revision, problems)
+    music = music_view(root, problems)
+    music_timeline = timeline_view(root, data, problems)
+    from .action_analysis import analysis_view
+    music_analysis = analysis_view(root, problems)
+    from .read_soundtrack import soundtrack_view
+    soundtrack = soundtrack_view(root, problems)
+    from .action_postprocess import postprocess_view
+    postprocess = postprocess_view(root, problems)
+    from .read_music import is_candidate_path
+    from .read_soundtrack import is_soundtrack_media
+    locked_media = {row["relpath"]: row["sha256"] for row in music.get("candidates", [])
+                    if row.get("relpath") and row.get("sha256")}
+    soundtrack_rows = list(soundtrack.get("assets", []))
+    current_mix = (soundtrack.get("timeline") or {}).get("mix")
+    if isinstance(current_mix, dict):
+        soundtrack_rows.append(current_mix)
+    locked_media.update({row["path"]: row["sha256"] for row in soundtrack_rows
+                         if row.get("path") and row.get("sha256")})
+    # Generic media view may discover soundtrack candidates. Never present a
+    # guessed file as an approved/streamable candidate: bind it to real ledger evidence.
+    media = [({**row, "sha256": locked_media[row["path"]]} if row["path"] in locked_media else row)
+             for row in media if not (is_soundtrack_media(row["path"]) or is_candidate_path(row["path"]))
+             or row["path"] in locked_media]
     candidates = quality_rows + asset_rows + formal_rows
     display = {key: value for key, value in data.items() if key in _PROJECT_FIELDS}
     if "shots" in display:
@@ -330,5 +371,6 @@ def project_snapshot(project: Path) -> dict:
         "title": _title(data, root.name), "kind": _kind(root, data), "project": display, "shots": shots,
         "media": media, "candidates": candidates, "asset_tasks": asset_tasks, "flow": flow,
         "quality": quality, "production": formal, "storyboard": storyboard,
+        "music": music, "music_timeline": music_timeline, "music_analysis": music_analysis, "soundtrack": soundtrack, "postprocess": postprocess,
         "counts": counts, "warnings": warnings,
     }, root)

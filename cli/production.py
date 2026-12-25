@@ -8,9 +8,33 @@ from core.production import pipeline
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='离线视觉计划与审核；仅明确渲染/超分命令会提交本机 ComfyUI 镜头')
+    parser = argparse.ArgumentParser(description='MV / 漫剧统一导演入口；预览、审核和合成不提交 ComfyUI 作业')
     parser.add_argument('project', help='含 project.json 的工程目录')
     commands = parser.add_subparsers(dest='command', required=True)
+    status = commands.add_parser('status', help='只读说明当前生产阶段及旧工程迁移方式')
+    status.add_argument('--kind', choices=('mv', 'comic'))
+    init = commands.add_parser('init', help='预览、或按当前工程版本应用统一导演初始化')
+    init.add_argument('--kind', choices=('mv', 'comic'), required=True)
+    init.add_argument('--project-revision', help='仅传完整当前工程 SHA 才写入；否则预览')
+    for mode in ('advance', 'compose'):
+        sub = commands.add_parser(mode, help='选定全部正式首帧并进入视频阶段' if mode == 'advance'
+                               else '合成明确选择的已审视频与定稿音轨，不覆盖成片')
+        sub.add_argument('plan_id')
+        sub.add_argument('--selection', required=True, help='JSON 映射：镜号到已检查过的候选尝试 ID')
+        if mode == 'compose':
+            sub.add_argument('--destination', required=True, help='工程 output 下新 MP4 路径')
+    reopen = commands.add_parser('reopen', help='显式返回首帧阶段，保留历史候选与审批')
+    reopen.add_argument('--project-revision', required=True)
+    for mode in ('take-plan', 'take-prepare', 'take-stage', 'take-review', 'take-import'):
+        sub = commands.add_parser(mode, help='严格 Pika 口型：准备/核验已批准首帧与源音频，不自动提交作业')
+        sub.add_argument('shot_id', type=int)
+        if mode != 'take-plan':
+            sub.add_argument('--take-plan-id', required=True)
+        if mode in ('take-review', 'take-import'):
+            sub.add_argument('--prompt-id', required=True)
+            sub.add_argument('--video-sha256', required=True)
+        if mode == 'take-import':
+            sub.add_argument('plan_id', help='当前已批准的导演视频计划 ID')
     commands.add_parser('plan', help='只读检查素材、绑定、定时、计划 ID；不会提交渲染')
     for cmd in ('review', 'approve'):
         commands.add_parser(cmd, help='冻结审核页' if cmd == 'review' else '人工批准已查看的版本').add_argument('plan_id')
@@ -85,7 +109,39 @@ def main(argv=None):
     finish.add_argument('--preserve-audio', action='store_true', help='只复制原有、已获授权的输入音轨')
     args = parser.parse_args(argv)
     try:
-        if args.command == 'plan':
+        if args.command == 'status':
+            from core.production.director_job import director_status
+            res = director_status(args.project, kind=args.kind)
+        elif args.command == 'init':
+            from core.project.director_init import initialize
+            res = initialize(args.project, args.kind, project_revision=args.project_revision)
+        elif args.command in ('advance', 'compose', 'reopen'):
+            from core.production import director_job
+            if args.command == 'advance':
+                res = director_job.advance(args.project, args.plan_id, json.loads(args.selection))
+            elif args.command == 'compose':
+                res = director_job.compose(args.project, args.plan_id, json.loads(args.selection), args.destination)
+            else:
+                res = director_job.reopen(args.project, args.project_revision)
+        elif args.command.startswith('take-'):
+            from core.comfy.runner import video_dialogue as take
+            from core.comfy.runner.video_dialogue_finish import review_take
+            from core.production.director_take import import_take
+            if args.command == 'take-plan':
+                res = take.plan_take(args.project, args.shot_id)
+                if 'director' not in res:
+                    raise ValueError('此入口仅用于已批准的统一导演计划')
+            elif args.command == 'take-import':
+                res = import_take(args.project, args.shot_id, args.plan_id, args.take_plan_id,
+                                  args.prompt_id, args.video_sha256)
+            else:
+                active = take.plan_take(args.project, args.shot_id)
+                if 'director' not in active or active['plan_id'] != args.take_plan_id:
+                    raise ValueError('不匹配当前已批准的统一导演口型计划')
+                entry = {'take-prepare': take.prepare_take, 'take-stage': take.stage_take, 'take-review': review_take}
+                tail = (args.prompt_id, args.video_sha256) if args.command == 'take-review' else ()
+                res = entry[args.command](args.project, args.shot_id, args.take_plan_id, *tail)
+        elif args.command == 'plan':
             res = pipeline.plan_project(args.project)
         elif args.command in ('review', 'approve'):
             res = pipeline.review_project(args.project, args.plan_id, approve=args.command == 'approve')
@@ -136,10 +192,10 @@ def main(argv=None):
             res = pipeline.finish_candidate(args.project, args.shot_id, args.attempt_id, args.destination,
                                             width=args.width, height=args.height, look=args.look,
                                             accept_review=args.accept_review, preserve_audio=args.preserve_audio)
-    except (ValueError, OSError, RuntimeError, KeyError, TypeError) as exc:
+    except (ValueError, OSError, RuntimeError, KeyError, TypeError, ArithmeticError) as exc:
         res = {'status': 'blocked', 'error': str(exc)}
     print(json.dumps(res, ensure_ascii=False, indent=2, allow_nan=False))
-    return 2 if res.get('status') in ('blocked','failed','needs_review','submitted','unconfirmed','interrupted_before_dispatch') else 0
+    return 2 if res.get('status') in ('blocked','failed','migration_required','needs_review','submitted','unconfirmed','interrupted_before_dispatch') else 0
 
 
 if __name__ == '__main__':

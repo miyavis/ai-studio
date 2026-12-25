@@ -167,7 +167,7 @@ class PikaAudioIntentTests(unittest.TestCase):
                 render = m.enter_context(patch.object(run_mv, "render_h3_videos", return_value={1: "success"}))
                 mux = m.enter_context(patch.object(run_mv, "step4_compose"))
                 with redirect_stdout(io.StringIO()):
-                    run_mv.main()
+                    run_mv._legacy_main()
                 self.assertEqual(render.call_args.kwargs["reference_audio_path"], song)
                 self.assertEqual(render.call_args.kwargs["reference_audio_relation"], {1: "partially_copy"})
                 self.assertEqual(mux.call_args.args[4], song)

@@ -19,11 +19,11 @@ _RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 CHUNK = 256 * 1024
 
 
-def serve_media(request: Request, root: Path, relative: str, expected_sha256: str | None = None):
+def serve_media(request: Request, root: Path, relative: str, expected_sha256: str | None = None, *, opener=open_media):
     media_type = MIME.get(Path(relative).suffix.lower())
     if not media_type:
         raise HTTPException(404, "不支持此媒体格式")
-    stream = open_media(root, relative)
+    stream = opener(root, relative, expected_sha256=expected_sha256)
     try:
         fh, info = stream.__enter__()
         size = info.st_size

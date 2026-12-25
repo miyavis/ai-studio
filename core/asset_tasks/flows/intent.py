@@ -103,6 +103,26 @@ def _markers(prod,total):
     return sorted(markers,key=lambda x:x[0])
 
 
+def _music_editorial(root, result):
+    # This is authoritative for formal production. Content/duration and active
+    # music approval IDs are revalidated by the timeline API on every read.
+    from core.music_timeline import require_approved_timeline
+    if root is None:
+        result["blocked_reasons"].append("需要本机核验已定稿音轨和已批准的音乐时间轴")
+        return "needs_review"
+    timeline = require_approved_timeline(root)
+    result["timeline_id"] = timeline["timeline_id"]
+    result["timeline"] = {key: timeline[key] for key in ("fps", "total_frames", "duration_seconds", "shots",
+                                                         "sections", "phrases", "markers", "captions")}
+    result["timeline"]["order_basis"] = "approved-music-timeline"
+    result["soundtrack"] = {**timeline["audio"], "path": timeline["audio"]["relpath"],
+                            "duration_seconds": timeline["audio"]["duration"],
+                            "offset_seconds": 0, "approved": True, "binding_status": "approved-source"}
+    result["editorial_checks"] = ["以已批准曲段、乐句与独立字幕作为剪辑依据",
+                                  "演唱镜头单独绑定原音轨并人工检查口型"]
+    return "ready"
+
+
 def _mv(project, root, prod, spec, rows, total, result):
     markers=_markers(prod,total)
     sections,shot_sections=_mv_sections(spec,rows,total,markers)
@@ -214,9 +234,28 @@ def flow_intent(project, root=None):
         result['timeline']={'order_basis':'ascending-shot-id','duration_seconds':float(total),
                             'shots':[{'shot_id':s['shot_id'],**_interval(begin,end)} for s,begin,end in rows]}
         if mode=='mv':
-            result['status']=_mv(project,root,prod,spec,rows,total,result)
+            from core.music_timeline import is_music_timeline
+            music_mode = is_music_timeline(project)
+            if "director" in prod and not music_mode:
+                raise ValueError("统一 MV 导演台需要 production.timeline.mode=music")
+            result['status'] = (_music_editorial(root, result) if music_mode else
+                                _mv(project,root,prod,spec,rows,total,result))
         else:
             _animation(project,root,spec,rows,result)
+            if "director" in prod and root is not None:
+                # Explicit scene/shot cue timelines own all sound mixing and
+                # can include authorized opening/ending songs. Do not apply
+                # the old global instrumental fallback as a second BGM.
+                from core.soundtrack.timeline import enabled as soundtrack_enabled
+                if soundtrack_enabled(project):
+                    result["background_music"] = None
+                    result["soundtrack_mode"] = "explicit-cues"
+                else:
+                    from core.music import selected_track
+                    track = selected_track(root, required=False)
+                    if track is not None and track["mode"] != "instrumental":
+                        raise ValueError("漫剧正式背景音乐需要已批准的器乐音轨")
+                    result["background_music"] = track
             result['status']='blocked' if result['blocked_reasons'] else 'ready'
         result['formal_ready']=not result['blocked_reasons'] and result['status']=='ready'
         if result['formal_ready'] and result['findings']: result['status']='needs_review'

@@ -43,7 +43,7 @@ const STATUS = {
   blocked:["受阻","warn"], interrupted:["已中断","warn"], recoverable:["可恢复","warn"],
   failed:["失败","bad"], error:["异常","bad"], offline:["离线","bad"],
   disconnected:["离线","bad"], stale:["已过期","warn"], historical:["历史","neutral"],
-  superseded:["已被替代","neutral"], cancelled:["已取消","neutral"],
+  superseded:["已被替代","neutral"], cancelled:["已取消","neutral"], abandoned:["本地已结束","warn"],
   invalid:["不可用","bad"], unavailable:["不可用","bad"], disabled:["未启用","neutral"],
   unknown:["未知","neutral"], empty:["暂无","neutral"], scoreless:["无分值","neutral"],
   promoted:["已晋升","good"], up_to_date:["最新","good"], history:["历史版本","neutral"],
@@ -91,14 +91,14 @@ export function media(project, item, options = {}) {
   const path = item?.path;
   if (typeof path !== "string" || !path) return null;
   const kind = mediaKind(path, item.kind ?? item.media_kind);
-  const url = endpoint("/api/media", {project, path, sha256:options.sha256, v:item.version});
+  const url = endpoint(options.series === true ? "/api/soundtrack/series-media" : "/api/media", {project, path, sha256:options.sha256 ?? item.sha256, v:item.version});
   if (kind === "image") {
     const image = element("img", {alt: val(item.name ?? item.id ?? path, "图片"), decoding:"async", loading:options.eager ? "eager" : "lazy", src:url});
     image.addEventListener("error", () => image.replaceWith(element("span", {className:"unavailable"}, "图片不可读或已变化")), {once:true});
     return image;
   }
   if (kind === "audio" || kind === "video") {
-    const player = element(kind, {controls:true, preload:"metadata", playsinline:"", "aria-label":val(item.name ?? path), src:url});
+    const player = element(kind, {controls:true, preload:options.preload ?? "metadata", playsinline:"", "aria-label":val(item.name ?? path), src:url});
     player.addEventListener("error", () => player.replaceWith(element("span", {className:"unavailable"}, "媒体不能预览：格式不支持、文件不可读或已变化")), {once:true});
     return player;
   }

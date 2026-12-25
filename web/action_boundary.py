@@ -39,8 +39,16 @@ def preflight_mutation(root: Path, action_type: str, *, project=None):
         checked_optional(root, rel)
 
     ledger_groups = set()
-    if action_type.startswith(('production_', 'edit_', 'storyboard_')):
+    if action_type.startswith(('production_', 'edit_', 'storyboard_', 'director_')):
         ledger_groups |= {'quality', 'asset_tasks', 'production', 'storyboard'}
+    if action_type.startswith(('music_', 'production_', 'storyboard_', 'director_')) or action_type.startswith('edit_music_'):
+        ledger_groups |= {'music', 'music_timeline', 'music_analysis'}
+    if action_type.startswith('analysis_'):
+        ledger_groups |= {'music', 'music_timeline', 'music_analysis'}
+    if action_type.startswith(('soundtrack_', 'production_', 'director_', 'edit_music_')) or action_type == 'edit_soundtrack':
+        ledger_groups |= {'soundtrack'}
+    if action_type.startswith('postprocess_'):
+        ledger_groups |= {'postprocess', 'production'}
     if action_type.startswith('asset_'):
         ledger_groups.add('asset_tasks')
     if action_type.startswith('quality_'):

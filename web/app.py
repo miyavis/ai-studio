@@ -108,6 +108,27 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
         directory = project_path(project)
         return serve_media(request, directory, path, expected_sha256=sha256)
 
+    @app.get("/api/music/source")
+    def music_source(project: str, path: str):
+        from .read_music import audio_input
+        return invoke(audio_input, project_path(project), path)
+
+    @app.get("/api/soundtrack/series")
+    def series_audio(project: str):
+        from .series_audio import inventory
+        return invoke(inventory, project_path(project))
+
+    @app.get("/api/soundtrack/series-source")
+    def series_sound_source(project: str, path: str):
+        from .series_audio import source
+        return invoke(source, project_path(project), path)
+
+    @app.api_route("/api/soundtrack/series-media", methods=["GET", "HEAD"])
+    def series_media(request: Request, project: str, path: str, sha256: str):
+        from .series_audio import open_series_media
+        return serve_media(request, project_path(project), path, expected_sha256=sha256,
+                           opener=open_series_media)
+
     @app.get("/api/monitor")
     def monitoring():
         with cache_lock:

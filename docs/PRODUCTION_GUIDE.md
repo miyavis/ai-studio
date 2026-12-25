@@ -1,6 +1,63 @@
-# ai-studio 0.9.1：视觉导演工作流
+# AI Studio 0.11.0：统一导演生产指南
 
-可选的本地 ComfyUI 视觉生产入口。已有工程的 `cli/run_mv.py`、`cli/run_comic.py` 和 0.4 审核方式保持不变；不要在没有实机验证的情况下把新图当作已通过的生产工作流。新入口不生成音频，默认视觉收尾静音。
+0.11.0 正式生产由统一导演 CLI、工作台、原工程中的素材及审批账本协作。原 MV/漫剧启动器现在读取导演状态，旧工程先明确初始化/迁移，不进入旧隐式 Qwen 渲染；原作品和审批记录保留供历史查看，不继承为新路线的自动批准。参见 [README 快速开始](../README.md)、[SKILL 现行规范](SKILL.md) 与 [工作台](WORKBENCH.md)。
+
+- 首次 `python -m cli.production <项目> init --kind mv|comic` 只读预览；确认后再加该项目 `--project-revision <SHA>`。未填写的作者素材、场次、音乐段落和对白审批必须由作者补齐。默认 Z-Image 主力、Krea 显式美术候选，Qwen-Image 2.1 只在明确研究路线及 `production.director.qwen_research_only:true` 下工作。
+- MV：`cli.music` 生成明确授权的原创候选或导入已有授权音轨，试听批准，`cli.mv_timeline` 冻结真实音轨时长、镜头帧窗、段落、节拍/乐句及独立字幕。选曲变更或原文件改变必须重新确认。
+- 漫剧：先作者场次与对白规划，已有录音或本地 Qwen3-TTS 通过显式预阶段核听批准。音乐和声音不自动代替对白。
+- 双流程：`cli.asset_tasks` 真实素材审批 → `cli.production plan/review/approve` → 每镜 `render/recover` → `advance <plan_id> --selection <镜号到首帧候选ID的JSON>` → 重新 plan/review/approve → 视频候选 → `compose <plan_id> --selection <镜号到视频候选ID的JSON> --destination output/<新成片.mp4>`。
+- 显式保留 Pika Ref2VA、pi-H3 I2V 与已声明的 FL2VA（`shots[].production.tail_frame:{path,sha256,approved:true}`，尾帧须与首帧不同且同画幅）。Pika 指定发声意图时固定原音频片段与实际首帧；MV 演唱片段必须引用当前定稿并起于对应镜头帧切点。正式 render/recover 可提交/恢复原图，take-* 手工历史核验仍可用。未核验本机真实节点权重、口型或生产画质不能宣称通过。原选后端的冲突明确阻断，不自动换图。
+
+### 漫剧配音预阶段（本地、逐镜）
+
+在工程声明说话人、中文台词、情绪、voice_design 或中文 voice_presets，以及明确 production.dialogue 草稿。使用本机完整 Qwen3-TTS 1.7B 模型目录（包括 speech_tokenizer），预检节点及权重文件，不自动下载、云端回退或自动克隆声音。
+
+```text
+python -m cli.director_voice <工程> plan <镜号> --model-dir <完整本地模型目录> --voice-model design|custom
+python -m cli.director_voice <工程> prepare <镜号> --model-dir <目录> --voice-model design|custom --project-revision <SHA> --plan-id <ID> --confirm-authorized
+python -m cli.director_voice <工程> import-history <plan_id> <prompt_id>
+python -m cli.director_voice <工程> import-audio <镜号> <工程相对音频路径> <SHA> --project-revision <SHA> --confirm-authorized
+python -m cli.director_voice <工程> approve <candidate_id> <SHA> --project-revision <当前SHA> --offset 0 --duration <秒数> --windows '[{"start_seconds":0,"end_seconds":0.5}]' --confirm-listened
+```
+
+示例发声窗口的秒值仅为说明，须换成每句真实核听后的时间。prepare 只保存确切 API 图，不自动提交；用户明确运行该图后使用实际 history 导入，或者直接导入已授权既有音频。已有批准要明确 --replace，逐镜候选绑定本镜声音相关作者字段，其他镜头核听不会要求重新生成不相关候选。批准写入实际对白 audio/windows，修改本镜台词、声线或时间窗需重新核验；人工导入不意味着模型已验证台词准确。工作台仍以真实工程状态为准，特殊配音此版本使用该 CLI。实际本机节点、模型和人声质量待验收。
+
+### 声音素材库与 Cue 编排
+
+仅动画分集使用 `production.soundtrack.enabled:true`，音乐模型候选经显式 import-candidate/试听批准，或导入当前分集及同剧名父目录 `audio/theme.flac`（亦支持 assets/audio/）中的已有授权源。系列源经确认后复制到分集，原源改变不会静默覆盖已经批准的副本。例（时间、源摘要与增益均为说明，实际依据审批文件和镜头时槽）：
+
+```json
+{
+  "enabled": true,
+  "duck_db": -12,
+  "dialogue_gain_db": 0,
+  "master_gain_db": -3,
+  "cues": [
+    {
+      "id": "scene-intro",
+      "role": "theme",
+      "source": {"asset_id": "series-theme", "sha256": "<approved SHA-256>"},
+      "start_seconds": 0,
+      "end_seconds": 8,
+      "offset_seconds": 0,
+      "gain_db": -16,
+      "fade_in_seconds": 0.5,
+      "fade_out_seconds": 1
+    },
+    {"id": "dramatic-pause", "role": "silence", "start_seconds": 5.5, "end_seconds": 6}
+  ]
+}
+```
+
+将上述对象置于 production.soundtrack，源音频必须覆盖指定区间。允许 role op/ed/theme/character/bgm/ambience/sfx/silence；场景 cue 可显式 scene_id，镜头 SFX 需 shot_id，时间窗必须落在声明的范围内。source 也可写 {"selected":true}，须为当前已定稿并经授权音轨。跨 cue 的 fade-out 和 fade-in 重叠形成交叉渐变。silence 不接受来源/增益/淡入淡出，只在对应时槽静音非对白声部，与已批准对白可同时存在。依据批准发声窗口，以 20ms 渐变压低配乐与环境声；每个 cue 和对白的帧/样本范围可核验。混音 48kHz 双声道输出，正常响度和峰值真实检测，过载拒绝不自动压限。先 `cli.soundtrack ... plan`、试听批准资产、`approve <plan_id>`、`mix <plan_id>`，审听实际混音后才能继续导演成片。修改相关源或时槽需重新批准混音，未启用该模式保持已有单曲 BGM 生产路径。
+
+### 音乐节拍、歌词草案与视频后期
+
+`cli.music_analysis` 分析当前定稿的真实波形，支持显式本地 faster-whisper CTranslate2 模型（先安装 faster-whisper 和完整本地目录）或经授权已识别的 JSON 时间字幕，不调用远端 ASR/MediaKit，也不补造未检测节拍或识别文字。按 `show` 查看实际分析结果，再 `apply` 明确把选中空白字段填入工程，保持原作者输入；独立音乐时间轴审批仍必需。ACE-Step LoRA 权重名、SHA、基座与授权强度必须通过原生兼容性预检，不能把不同配方的历史候选当当前批准。
+
+`cli.postprocess` 从正式 export_id 及批准的切点生成独立成片：传统 FFmpeg Lanczos 1080p/2K/4K 和 motion 48/60fps，先 plan 再用 plan_id render。只处理每个真实镜头的时间范围，不跨切点插值，AAC 音轨包数据/时间戳匹配，母片不覆盖。实际 1080p、48/60fps 合成测试通过；2K/4K 真实编码、Windows 性能和运动伪影需实机核对。神经网络超分与传统方式不同，不可把普通缩放当成 AI 恢复细节。命令详见 [README](../README.md)。原生 SeedVR2 的实验技术候选 `cli.video_sr` 限批准同镜 5–96 帧、比例/像素帧上限、原始帧率，明确预检和准备后手工运行确切图，再按真实 history/输出 SHA 导入；不自动 GPU 提交、跨镜拼接或批准。已知 INT8 黑帧、周期卡顿风险，详见 README 官方链接。
+
+以下为 0.9.x–0.8.x 历史技术说明与组件参考；遇到入口、审批和时间轴描述不一致，以本节及 0.11.0 CLI 为准。
 
 ## 0.9.0：正式镜头恢复和静帧超分
 

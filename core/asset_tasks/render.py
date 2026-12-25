@@ -7,6 +7,7 @@ is private and is never written to the real project's shot namespace.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import PurePosixPath
 
 from core.production import routing
@@ -62,6 +63,24 @@ def _template(root, workflow, pin):
     return graph
 
 
+def _requires_qwen_research(graph):
+    """Identify the Qwen Image 2.1 route, not shared Qwen3VL text encoders."""
+    for node in graph.values():
+        if not isinstance(node, dict):
+            continue
+        cls = node.get("class_type")
+        if cls == "TextEncodeQwenImage21":
+            return True
+        field = {"UNETLoader": "unet_name", "CheckpointLoaderSimple": "ckpt_name",
+                 "ModelPatchLoader": "name"}.get(cls) if isinstance(cls, str) else None
+        inputs = node.get("inputs")
+        name = inputs.get(field) if field and isinstance(inputs, dict) else None
+        if isinstance(name, str) and re.search(
+                r"qwen[-_. ]*image[-_. ]*2[._-]1(?:[^0-9]|$)", name.casefold()):
+            return True
+    return False
+
+
 def _reference_assets(root, task, specs):
     deps = task["dependencies"]
     pins = task["dependency_pins"]
@@ -83,6 +102,14 @@ def _compile(root, project, task, specs, max_attempts):
                  "asset render requires an explicit prompt and registered image workflow")
     workflow = project["production"]["workflows"][wid]
     template = _template(root, workflow, task["workflow_sha256"])
+    # The private virtual shot below intentionally lacks the real production
+    # phase/flow gates. Carry the real director's explicit research restriction
+    # here, before planning or dispatch, so asset tasks cannot bypass it.
+    if "director" in project["production"]:
+        from core.production.director_phase import settings
+        director = settings(project)
+        storage.fail(not _requires_qwen_research(template) or director.get("qwen_research_only") is True,
+                     "Qwen 2.1 素材任务仅允许明确选择研究工作流并声明 production.director.qwen_research_only:true")
     reference_assets = _reference_assets(root, task, specs)
     bindings = workflow["bindings"]
     settings = {"workflow": wid, "prompt": prompt}
