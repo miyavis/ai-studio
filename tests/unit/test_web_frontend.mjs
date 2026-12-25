@@ -98,7 +98,7 @@ async function waitUntil(test, message) {
   assert.fail(message ?? "timed out");
 }
 const id = "comic/合成项目/A01";
-const r1 = "1".repeat(64), r2 = "2".repeat(64), r3 = "3".repeat(64), r4 = "4".repeat(64);
+const r1 = "1".repeat(64), r2 = "2".repeat(64), r3 = "3".repeat(64), r4 = "4".repeat(64), r5 = "5".repeat(64);
 const sha = "a".repeat(64), sha2 = "b".repeat(64), planId = "c".repeat(64), context = "d".repeat(24);
 const storyboardId = "0".repeat(64);
 const taskId = "e".repeat(64), attempt = "f".repeat(32), assetApproval = "f".repeat(64);
@@ -127,6 +127,7 @@ let snapshot = {
 };
 const posted = [];
 let conflict = false;
+let uncertainWrite = false;
 const respond = (json, status = 200) => ({status, ok:status < 400, json:async () => structuredClone(json)});
 globalThis.fetch = async (url, config) => {
   const request = new URL(url, "http://localhost");
@@ -155,6 +156,12 @@ globalThis.fetch = async (url, config) => {
     conflict = false;
     return respond({error:"模拟其他窗口修改"}, 409);
   }
+  if (uncertainWrite && data.type === "edit_shot") {
+    uncertainWrite = false;
+    snapshot = {...snapshot, revision:r5, state_revision:r5,
+      shots:snapshot.shots.map(shot => shot.shot_id === data.shot_id ? {...shot,...data.fields} : shot)};
+    return respond({error:"已写入但无法核验当前文件"}, 409);
+  }
   assert.equal(data.revision, snapshot.revision);
   if (data.type === "edit_shot") snapshot = {...snapshot, revision:r3, state_revision:r3,
     shots:snapshot.shots.map(shot => shot.shot_id === data.shot_id ? {...shot,...data.fields} : shot)};
@@ -182,14 +189,38 @@ globalThis.fetch = async (url, config) => {
 
 const temp = await mkdtemp(join(tmpdir(), "studio-dom-"));
 try {
-  await cp(new URL("../../web/static", import.meta.url), temp, {recursive:true});
+  await cp(new URL("../../src/ai_studio/web/static", import.meta.url), temp, {recursive:true});
   await writeFile(join(temp, "package.json"), '{"type":"module"}');
   await import(pathToFileURL(join(temp, "app.js")));
-  await waitUntil(() => document.getElementById("project-list").children.length === 2);
-  button("漫脚本 <img src=x>漫剧 · 单集就绪", document.getElementById("project-list")).click();
+  const tree = document.getElementById("project-list");
+  await waitUntil(() => tree.children.length === 2);
+  const projectGroup = key => tree.querySelectorAll("button[data-project-group]").find(node => node.dataset.projectGroup === key || node.getAttribute("data-project-group") === key);
+  const projectPanel = key => document.getElementById(projectGroup(key).getAttribute("aria-controls"));
+  assert.ok(projectGroup("mv") && projectGroup("comic"), "MV and comic group nodes exist");
+  assert.match(projectPanel("mv").textContent, /另一个/);
+  assert.match(projectPanel("comic").textContent, /脚本/);
+  assert.equal(projectPanel("mv").querySelectorAll("button").length, 1);
+  assert.equal(projectPanel("comic").querySelectorAll("button").length, 1);
+  projectGroup("comic").click();
+  assert.equal(projectGroup("comic").getAttribute("aria-expanded"), "false");
+  assert.equal(projectPanel("comic").hidden, true);
+  const projectFilter = document.getElementById("project-filter");
+  projectFilter.value = "合成项目"; projectFilter.emit("input");
+  assert.equal(projectGroup("comic").getAttribute("aria-expanded"), "true");
+  assert.equal(projectPanel("comic").hidden, false);
+  assert.equal(projectPanel("mv").querySelectorAll("button").length, 0);
+  projectFilter.value = ""; projectFilter.emit("input");
+  assert.equal(projectGroup("comic").getAttribute("aria-expanded"), "false");
+  projectGroup("comic").click();
+  button("漫脚本 <img src=x>漫剧 · 单集就绪", tree).click();
   await waitUntil(() => host.textContent.includes("测试歌词"));
+  assert.equal(projectPanel("comic").querySelectorAll("button")[0].getAttribute("aria-current"), "page");
   assert.match(host.textContent, /00:01.25/);
-  assert.equal(document.getElementById("project-summary").querySelectorAll("img").length, 0);
+  const summary = document.getElementById("project-summary");
+  assert.equal(summary.querySelectorAll("img").length, 0);
+  const metrics = summary.querySelectorAll("div[data-metric]");
+  assert.deepEqual(metrics.map(node => [node.getAttribute("data-metric"), node.textContent]),
+    [["shots","2镜头"],["media","1素材"],["candidates","3候选"]]);
   const mediaUrl = new URL(host.querySelectorAll("img")[0].getAttribute("src"), "http://localhost");
   assert.equal(mediaUrl.pathname, "/api/media");
   assert.equal(mediaUrl.searchParams.get("path"), "keyframes/外部?#.png");
@@ -215,7 +246,7 @@ try {
   streams[0].emit("open");
   snapshot = {...snapshot, revision:r2, state_revision:r2, shots:[{...shot(1), duration:2}, shot(2)]};
   streams[0].emit("change", {data:JSON.stringify({state_revision:r2})});
-  await waitUntil(() => host.textContent.includes("草稿没有覆盖"));
+  await waitUntil(() => host.textContent.includes("草稿仍保留"));
   assert.equal(field("keyframe_t2i_prompt").value, "只改当前镜头");
   assert.equal(button("保存当前项").disabled, true);
   button("以当前版本为基准保留我的修改").click();
@@ -229,9 +260,16 @@ try {
   field("keyframe_t2i_prompt").emit("input");
   conflict = true;
   host.querySelectorAll("form")[0].emit("submit");
-  await waitUntil(() => host.textContent.includes("草稿没有覆盖"));
+  await waitUntil(() => host.textContent.includes("草稿仍保留"));
   assert.equal(field("keyframe_t2i_prompt").value, "失败后也保留");
-  assert.match(document.getElementById("notice").textContent, /未写入：模拟其他窗口修改/);
+  assert.match(document.getElementById("notice").textContent, /模拟其他窗口修改/);
+  button("以当前版本为基准保留我的修改").click();
+  uncertainWrite = true;
+  host.querySelectorAll("form")[0].emit("submit");
+  await waitUntil(() => document.getElementById("notice").textContent.includes("已写入但无法核验"));
+  assert.doesNotMatch(document.getElementById("notice").textContent, /未写入/);
+  assert.equal(field("keyframe_t2i_prompt").value, "失败后也保留");
+  assert.equal(snapshot.shots[0].keyframe_t2i_prompt, "失败后也保留");
 
   tab("candidates");
   assert.equal(host.querySelectorAll("video").length, 2);
@@ -277,7 +315,7 @@ try {
   assert.equal(posted.some(item => item.type === "storyboard_review"),false);
   button("冻结正式分镜审核稿").click();
   await waitUntil(() => dialog.open);
-  assert.deepEqual(posted.at(-1),{type:"storyboard_review",revision:r4});
+  assert.deepEqual(posted.at(-1),{type:"storyboard_review",revision:r5});
   assert.equal(posted.some(item => item.type === "storyboard_approve"),false);
   const storyboardConfirm = button("确认批准", dialog);
   assert.equal(storyboardConfirm.disabled,true);
@@ -289,7 +327,7 @@ try {
   dialog.querySelectorAll("input")[0].emit("change");
   storyboardConfirm.click();
   await waitUntil(() => dialog.open === false);
-  assert.deepEqual(posted.at(-1),{type:"storyboard_approve",revision:r4,review_id:storyboardId});
+  assert.deepEqual(posted.at(-1),{type:"storyboard_approve",revision:r5,review_id:storyboardId});
 
   button("生成并查看计划证据").click();
   await waitUntil(() => dialog.open);

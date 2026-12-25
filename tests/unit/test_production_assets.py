@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from core.production.assets import plan_assets
+from ai_studio.core.production.assets import plan_assets
 
 
 class ProductionAssetsTests(unittest.TestCase):

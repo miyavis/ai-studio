@@ -1,7 +1,7 @@
 """The two active backends own their routing. No hidden audio-driven branch."""
 import inspect
 import unittest
-from core.comfy.runner import render_h3_videos
+from ai_studio.core.comfy.runner import render_h3_videos
 
 
 class WorkflowRunnerApiTests(unittest.TestCase):

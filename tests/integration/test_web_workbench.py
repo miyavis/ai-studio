@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 try:
     from fastapi.testclient import TestClient
-    from web.app import create_app
+    from ai_studio.web.app import create_app
     HAVE_WEB = importlib.util.find_spec("httpx") is not None
 except ImportError:
     HAVE_WEB = False
@@ -128,18 +128,18 @@ class WorkbenchHttpTest(unittest.TestCase):
         self.assertNotIn("visual_assets",self.fx.recover())
         reviewed=self.snapshot()
         self.assertNotEqual(reviewed["state_revision"],pending["state_revision"])
-        wait = subprocess.run([sys.executable, "-m", "cli.workbench_status", str(self.comic),
+        wait = subprocess.run([sys.executable, "-m", "ai_studio.cli.workbench_status", str(self.comic),
                                "wait", "--since", pending["state_revision"], "--timeout", "0"],
                               capture_output=True, text=True, timeout=10, check=True)
         self.assertEqual(json.loads(wait.stdout)["status"], "changed")
         # Explicit promotion uses the original asset ledger and registry gate.
         self.action("asset_promote",task_id=hero,attempt_id=aid,approval_id=ap,apply=True)
         self.assertTrue(self.fx.recover()["visual_assets"]["characters"]["hero"]["references"][0]["approved"])
-        from core.asset_tasks.render import plan_asset_render
+        from ai_studio.core.asset_tasks.render import plan_asset_render
         self.assertEqual(plan_asset_render(self.comic,ids["book"])["status"],"ready")
         latest=self.snapshot()
         self.assertNotEqual(latest["revision"],reviewed["revision"])
-        next_result = subprocess.run([sys.executable, "-m", "cli.workbench_status", str(self.comic), "next"],
+        next_result = subprocess.run([sys.executable, "-m", "ai_studio.cli.workbench_status", str(self.comic), "next"],
                                      capture_output=True, text=True, timeout=10, check=True)
         current = json.loads(next_result.stdout)
         self.assertEqual(current["state_revision"], latest["state_revision"])
@@ -149,7 +149,7 @@ class WorkbenchHttpTest(unittest.TestCase):
         self.assertEqual(latest["next_actions"], api_next["next_actions"])
 
     def test_job_and_monitor_read_only(self):
-        with patch("web.app.monitor", return_value={"status":"unavailable","queue":{"running":None,"pending":None}}):
+        with patch("ai_studio.web.app.monitor", return_value={"status":"unavailable","queue":{"running":None,"pending":None}}):
             self.assertEqual(self.client.get("/api/monitor").json()["status"],"unavailable")
         self.assertEqual(self.client.get("/api/jobs",params={"project":self.id}).json()["jobs"],[])
         body={"type":"arbitrary_shell","revision":self.snapshot()["revision"],"state_revision":self.snapshot()["state_revision"]}

@@ -1,7 +1,7 @@
 """Offline tests for the official MiniMax H3 prompt builders."""
 import unittest
 
-from core.prompts import h3 as hp
+from ai_studio.core.prompts import h3 as hp
 
 
 class BuildPromptTests(unittest.TestCase):

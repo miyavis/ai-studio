@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from core.production.control_compat import (
+from ai_studio.core.production.control_compat import (
     validate_control_graph, validate_control_canvas, validate_control_capabilities,
 )
 

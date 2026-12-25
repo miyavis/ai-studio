@@ -8,8 +8,8 @@ from unittest.mock import patch
 from types import SimpleNamespace
 import sys
 
-from core.music_analysis.beats import measure
-from core.music_analysis.transcript import align_lyrics, normalize_segments, import_segments
+from ai_studio.core.music_analysis.beats import measure
+from ai_studio.core.music_analysis.transcript import align_lyrics, normalize_segments, import_segments
 
 
 RATE = 16000
@@ -69,7 +69,7 @@ class TranscriptTests(unittest.TestCase):
         self.assertNotIn("间奏说明", [c["text"] for c in cues])
 
     def test_local_worker_never_uses_remote_model_lookup(self):
-        from core.music_analysis import local_asr
+        from ai_studio.core.music_analysis import local_asr
         with TemporaryDirectory() as folder:
             root = Path(folder)
             model = root / "installed"

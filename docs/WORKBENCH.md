@@ -1,19 +1,23 @@
 # AI Studio 0.11.0 本地制作控制台
 
+在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
+
 工作台是现有 SKILL/CLI、ComfyUI 与人类审批的可视化入口，不是另一个生成引擎或内置大模型。
 所有作品仍由用户的实际工程目录管理，不接入 LLM API、不上传素材、不自动生成或批准音乐、不新增全局审批数据库。
 默认只监听 127.0.0.1，使用本机浏览器；不支持将端口暴露给公网、反向代理、在线协作或多机写入。
 
 ## 安装和启动
 
+左侧项目库按 MV、漫剧分组，点击组标题可展开或折叠；搜索会临时展开分组，清除搜索后恢复之前的展开状态。项目目录与原项目 ID 不变。
+
 在原有 AI Studio Python 环境（可用独立解释器）安装可选依赖：
 
-    python -m pip install -r requirements-web.txt
-    python -m cli.workbench
+    python -m pip install -r requirements/web.txt
+    python -m ai_studio.cli.workbench
 
-打开终端给出的 http://127.0.0.1:8765。Windows 可以双击 `启动制作控制台.bat`，其解释器检测与原生产启动器相同；按提示安装依赖，不会自动安装。可显式指定项目根目录（其下包含 mv/ 与 comic/）或端口：
+打开终端给出的 http://127.0.0.1:8765。Windows 可以双击 `scripts/启动制作控制台.bat`，其解释器检测与原生产启动器相同；按提示安装依赖，不会自动安装。可显式指定项目根目录（其下包含 mv/ 与 comic/）或端口：
 
-    python -m cli.workbench --projects-root "D:/Project/AI_Studio/projects" --port 8765
+    python -m ai_studio.cli.workbench --projects-root "D:/Project/AI_Studio/projects" --port 8765
 
 旧 CLI 不需要 Web 依赖。停止服务器可关闭终端；不等同取消已向 ComfyUI 提交的作业，重新打开后检查现有提交收据再恢复。
 
@@ -42,7 +46,7 @@
 
 ## Agent 与界面同步
 
-执行 `python -m cli.workbench_status <项目目录> status` 读取同一工程账本。通过 `next` 查询真实下一步，不能把建议 argv 直接当作无条件执行指令；正式审核/提交须符合当前的 plan_id、approval_id 和已授权的阶段。通过 `wait --timeout 60 --since <state_revision>` 做有界等待，状态变化或超时返回。工程原始 `revision` 用于编辑防冲突，`state_revision` 用于观察审批/候选变化；`media_revision` 与 `observation_revision` 仅用于界面感知媒体新增或替换，不会仅因新增临时缩略图就唤醒 Agent 审批等待。不在 CLI 中使用 Web 服务或额外大模型；已退出的 Agent 不会被界面自动唤醒，下一次启动重读持久状态即可。
+执行 `python -m ai_studio.cli.workbench_status <项目目录> status` 读取同一工程账本。通过 `next` 查询真实下一步，不能把建议 argv 直接当作无条件执行指令；正式审核/提交须符合当前的 plan_id、approval_id 和已授权的阶段。通过 `wait --timeout 60 --since <state_revision>` 做有界等待，状态变化或超时返回。工程原始 `revision` 用于编辑防冲突，`state_revision` 用于观察审批/候选变化；`media_revision` 与 `observation_revision` 仅用于界面感知媒体新增或替换，不会仅因新增临时缩略图就唤醒 Agent 审批等待。不在 CLI 中使用 Web 服务或额外大模型；已退出的 Agent 不会被界面自动唤醒，下一次启动重读持久状态即可。
 
 ## 安全与边界
 
@@ -50,9 +54,9 @@
 
 ## 测试及验收
 
-    python -m pip install -r requirements-web-test.txt
+    python -m pip install -r requirements/test.txt
     python -m unittest discover -s tests
-    python -m cli.workbench --help
+    python -m ai_studio.cli.workbench --help
 
 离线集成用临时合成项目和模拟服务核验，不代表实际 Windows/ComfyUI GPU、视频生成或口型画质通过。真实浏览器及 Windows 官方 Desktop/秋叶的实际工作台操作仍需在具备环境的机器上验收。素材/视频可使用浏览器原生媒体解码能力预览；不支持的容器/编解码器需要在本机播放器中打开，不擅自转换文件。
 
@@ -67,3 +71,7 @@
 - 真实 Uvicorn/HTTP/SSE 临时 MV：项目索引、静态 Web 资源、快照和 Agent 下一步；新增 refs 中图片触发 observation_revision，审批 state_revision 保持不变。
 - 合成 HTTP + DOM：MV/comic 工程、Range 媒体、真实凭据绑定、候选显示、提示词版本冲突、旧定妆/正式分镜冻结与审批、实际原账本的素材晋升/依赖解锁及 Agent wait、原作业恢复和安全边界。旧歌词 Pika MV 若无法证明 ASR 裁切来源和当前配方，仍需通过原 CLI 审核，工作台不得放宽证据。
 - 真实浏览器布局/媒体解码、Windows 本机启动器、官方 Desktop/秋叶实际 ComfyUI GPU 提交与恢复，尚未实际验收。节点/采样事件当前没有可信绑定时显示不可用；不冒充模型运行或成片质量。
+
+### 工作台视觉层级
+
+左侧 MV／漫剧项目库选择工程；顶部项目概览显示镜头、素材、候选数及真实状态，五个工作区入口保持原有操作逻辑。素材卡片等比完整预览，不裁切源图；窄屏时导航可横向滚动。

@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cli import run_mv
-from core.project.schema import validate_project
+from tests.fixtures import legacy_mv as run_mv
+from ai_studio.core.project.schema import validate_project
 
 LONG_LYRICS = "\n".join(f"第{i}句歌词内容" for i in range(1, 9))
 LONG_CHARS = 56  # 8 行 x 7 个可计数字符

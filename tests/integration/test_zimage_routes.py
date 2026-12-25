@@ -7,9 +7,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from core.production.assets import plan_assets
-from core.production.routing import plan_route
-from core.production.control_compat import is_z_image_repair
+from ai_studio.core.production.assets import plan_assets
+from ai_studio.core.production.routing import plan_route
+from ai_studio.core.production.control_compat import is_z_image_repair
 
 
 ROOT = Path(__file__).resolve().parents[2]

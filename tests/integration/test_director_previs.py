@@ -9,8 +9,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from core.director.previs import plan_previs, export_previs
-from core.production.assets import plan_assets
+from ai_studio.core.director.previs import plan_previs, export_previs
+from ai_studio.core.production.assets import plan_assets
 from tests.unit.test_director_previs import CAM, SCENE
 
 
@@ -213,7 +213,7 @@ class PrevisExportTests(unittest.TestCase):
             self.assertEqual(list(Path(out).iterdir()), [])
 
     def test_cli_plan_only_exit_and_json(self):
-        p=subprocess.run([sys.executable,'-m','cli.director',str(self.root),'previs','1','--plan-only'],
+        p=subprocess.run([sys.executable,'-m','ai_studio.cli.director',str(self.root),'previs','1','--plan-only'],
                          capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(p.returncode,0,p.stderr)
         self.assertEqual(json.loads(p.stdout)['status'],'planned')

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from core.comfy.runner.video_dialogue import plan_take, prepare_take, stage_take
+from ai_studio.core.comfy.runner.video_dialogue import plan_take, prepare_take, stage_take
 
 
 class BindingTests(unittest.TestCase):
@@ -83,7 +83,7 @@ class BindingTests(unittest.TestCase):
         self.spec.update(mode='voiceover',mouth_visible=False);self.save()
         ident=plan_take(self.root,1)['plan_id']; prepare_take(self.root,1,ident)
         target=self.root/'comfy-input';target.mkdir()
-        with patch('core.comfy.client.input_dir',return_value=target),patch('core.comfy.client.endpoint',return_value='http://127.0.0.1:8188'):
+        with patch('ai_studio.core.comfy.client.input_dir',return_value=target),patch('ai_studio.core.comfy.client.endpoint',return_value='http://127.0.0.1:8188'):
             stage_take(self.root,1,ident)
         self.assertEqual([p.suffix for p in target.iterdir()],['.png'])
 
@@ -91,14 +91,14 @@ class BindingTests(unittest.TestCase):
         ident=plan_take(self.root,1)['plan_id']
         bundle=prepare_take(self.root,1,ident)
         (self.root/bundle['bundle']/'graph_api.json').write_text('{}')
-        with patch('core.comfy.client.input_dir') as target,self.assertRaises(ValueError):
+        with patch('ai_studio.core.comfy.client.input_dir') as target,self.assertRaises(ValueError):
             stage_take(self.root,1,ident)
         target.assert_not_called()
 
     def test_guard_legacy_and_no_implicit_speech(self):
         del self.project['shots'][0]['production']['dialogue'];self.save()
         with self.assertRaises(ValueError):plan_take(self.root,1)
-        from core.director.dialogue import require_legacy_dialogue_safe
+        from ai_studio.core.director.dialogue import require_legacy_dialogue_safe
         require_legacy_dialogue_safe(self.project['shots'])
         self.project['shots'][0]['production']['dialogue']=self.spec
         with self.assertRaises(ValueError):require_legacy_dialogue_safe(self.project['shots'])

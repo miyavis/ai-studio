@@ -5,14 +5,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.comfy import client as comfy
-from core.comfy.runner import video_graph
-from core.comfy import runner as wr
-from core.review.quality import (CandidateStore, QualityPending, digest, save_history, write_gallery,
+from ai_studio.core.comfy import client as comfy
+from ai_studio.core.comfy.runner import video_graph
+from ai_studio.core.comfy import runner as wr
+from ai_studio.core.review.quality import (CandidateStore, QualityPending, digest, save_history, write_gallery,
                           configure_preview, context_id, ensure_storyboard_review,
                           approve_storyboard, validate_quality_project)
-from core.project.pipeline import run_pipeline
-from cli.review_shots import main as review_main
+from ai_studio.core.project.pipeline import run_pipeline
+from ai_studio.cli.review_shots import main as review_main
 
 BASE = Path(__file__).resolve().parents[2]
 
@@ -294,7 +294,7 @@ class QualityTests(unittest.TestCase):
         for _ in range(3):
             self.store.save("image", 1, jobs[0], self.source)
         self.store.select("image", 1, row["id"])
-        with patch("core.review.quality.digest", wraps=digest) as hashes:
+        with patch("ai_studio.core.review.quality.digest", wraps=digest) as hashes:
             selected, jobs = self.store.plan("image", 1, "A", 1)
         self.assertEqual((selected["id"], jobs), (row["id"], []))
         self.assertEqual(hashes.call_count, 1)

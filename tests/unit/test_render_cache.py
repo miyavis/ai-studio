@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.comfy import client as comfy
-from core.comfy import client as cc
-from core.comfy import runner as wr
-from core.cache.render import (
+from ai_studio.core.comfy import client as comfy
+from ai_studio.core.comfy import client as cc
+from ai_studio.core.comfy import runner as wr
+from ai_studio.core.cache.render import (
     file_signature,
     fingerprint,
     is_fresh,

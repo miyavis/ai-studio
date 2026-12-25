@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from PIL import Image
-from cli import production
-from core.production import pipeline
+from ai_studio.cli import production
+from ai_studio.core.production import pipeline
 
 
 class RepairCommandTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class RepairCommandTests(unittest.TestCase):
 
     def test_valid_candidate_passed_to_advisory_only(self):
         before = sorted(str(p) for p in self.root.rglob("*"))
-        with patch("core.production.repair.plan_shot_repair", return_value={"status": "ready", "advisory_only": True}) as planner:
+        with patch("ai_studio.core.production.repair.plan_shot_repair", return_value={"status": "ready", "advisory_only": True}) as planner:
             rc, out = self.invoke()
         self.assertEqual(rc, 0, out)
         planner.assert_called_once()
@@ -64,24 +64,24 @@ class RepairCommandTests(unittest.TestCase):
         path = self.root / self.receipt["artifact"]["path"]
         original = path.read_bytes()
         path.write_bytes(b"tampered")
-        with patch("core.production.repair.plan_shot_repair") as planner:
+        with patch("ai_studio.core.production.repair.plan_shot_repair") as planner:
             self.assertNotEqual(self.invoke()[0], 0)
             planner.assert_not_called()
         path.write_bytes(original)
         self.project["title"] = "new intent"
         self.save()
-        with patch("core.production.repair.plan_shot_repair") as planner:
+        with patch("ai_studio.core.production.repair.plan_shot_repair") as planner:
             self.assertNotEqual(self.invoke()[0], 0)
             planner.assert_not_called()
 
     def test_missing_approval_refuses_repair_planning(self):
         (self.root / "output" / "production" / "reviews" / self.pid / "approval.json").unlink()
-        with patch("core.production.repair.plan_shot_repair") as planner:
+        with patch("ai_studio.core.production.repair.plan_shot_repair") as planner:
             self.assertNotEqual(self.invoke()[0], 0)
             planner.assert_not_called()
 
     def test_generic_schema_rejects_unknown_continuity_group(self):
-        from core.project.schema import validate_project
+        from ai_studio.core.project.schema import validate_project
         shot = self.project['shots'][0]
         shot['h3_motion_prompt'] = 'The subject stands still.'
         shot['production'] = {'continuity': {'group': 'not-registered'}}

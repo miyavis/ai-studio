@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from core.review.quality import CandidateStore, QualityPending, approve_storyboard, ensure_storyboard_review
-from core.review.storyboard import export_storyboard
+from ai_studio.core.review.quality import CandidateStore, QualityPending, approve_storyboard, ensure_storyboard_review
+from ai_studio.core.review.storyboard import export_storyboard
 from tests.integration import test_asset_commands, test_production_integration
-from web.read_model import (
+from ai_studio.web.reads.model import (
     discover_projects, load_project, observation_revision, open_media, project_snapshot, resolve_media,
     resolve_project, state_revision,
 )
@@ -139,7 +139,7 @@ class WorkbenchReadTests(unittest.TestCase):
             "production": {"api_key": "do-not-publish", "note": "report at D:\\private folder\\source.log"},
         })
         self.write(self.project, self.data)
-        with patch("core.review.quality._resolve_reference", side_effect=AssertionError("external read")):
+        with patch("ai_studio.core.review.quality._resolve_reference", side_effect=AssertionError("external read")):
             snap = project_snapshot(self.project)
         rendered = json.dumps(snap)
         self.assertNotIn(str(self.sandbox), rendered)
@@ -148,9 +148,9 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertEqual(snap["quality"]["status"], "blocked")
 
     def real_still_record(self, store, stage, candidate_source, *, shot=None, anchor=None):
-        from core.cache.render import workflow_signature
-        from core.comfy.client import BASE_DIR
-        from core.review.quality import _frame_context
+        from ai_studio.core.cache.render import workflow_signature
+        from ai_studio.core.comfy.client import BASE_DIR
+        from ai_studio.core.review.quality import _frame_context
 
         wf = BASE_DIR / "workflows" / "image" / "t2i_comic_api.json"
         shot = shot if shot is not None else self.data["shots"][0]
@@ -190,10 +190,10 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertEqual(project_snapshot(self.project)["candidates"][0]["status"], "invalid_or_unavailable")
 
     def test_generated_anchor_tail_video_verified_and_selectable(self):
-        from core.cache.render import fingerprint, stable_seed, workflow_signature
-        from core.comfy import client as comfy
-        from core.comfy.runner.video_plan import plan_shot
-        from core.review.quality import context_id
+        from ai_studio.core.cache.render import fingerprint, stable_seed, workflow_signature
+        from ai_studio.core.comfy import client as comfy
+        from ai_studio.core.comfy.runner.video_plan import plan_shot
+        from ai_studio.core.review.quality import context_id
 
         comic = self.projects / "comic" / "剧" / "一集"
         shot = self.data["shots"][0]
@@ -278,8 +278,8 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertFalse(stale_timing["can_review"])
         self.assertIn("早于", stale_timing["blocked_reasons"][0])
         timing.write_text("[2]", encoding="utf-8")
-        from web.read_model import load_project
-        from web.actions import execute_action
+        from ai_studio.web.reads.model import load_project
+        from ai_studio.web.actions.service import execute_action
         revision = load_project(self.project)[1]
         result = execute_action(self.project, {"type": "storyboard_review", "revision": revision})
         frozen = project_snapshot(self.project)["storyboard"]
@@ -377,7 +377,7 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertEqual(idle["production"]["shots"][0]["candidate_status"], "not_generated")
         self.assertEqual(idle["production"]["approval_status"], "review_required")
         pid = fx.approve()
-        with patch("core.production.routing.LocalVisualClient", return_value=fx.service):
+        with patch("ai_studio.core.production.routing.LocalVisualClient", return_value=fx.service):
             receipt = fx.cli("render", 1, pid)
         before = tree(fx.root)
         stored = project_snapshot(fx.root)
@@ -394,7 +394,7 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertEqual(stale["candidates"][0]["status"], "stale")
 
     def test_submitted_is_recoverable_only_under_current_approved_plan(self):
-        from core.production.pipeline import render_shot
+        from ai_studio.core.production.pipeline import render_shot
         fx = test_production_integration.ProductionIntegrationTests()
         fx.setUp()
         self.addCleanup(fx.doCleanups)
@@ -423,7 +423,7 @@ class WorkbenchReadTests(unittest.TestCase):
         outside.mkdir()
         (self.project / "output").mkdir()
         self.symlink(self.project / "output" / "production", outside, directory=True)
-        with patch("core.asset_tasks.flows.plan_flow", side_effect=AssertionError("unsafe reads")):
+        with patch("ai_studio.core.asset_tasks.flows.plan_flow", side_effect=AssertionError("unsafe reads")):
             overview = project_snapshot(self.project)
         self.assertEqual(overview["production"]["status"], "blocked")
         self.assertEqual(overview["flow"]["status"], "blocked")
@@ -439,8 +439,8 @@ class WorkbenchReadTests(unittest.TestCase):
         changed = project_snapshot(self.project)
         self.assertNotEqual(added["media_revision"], changed["media_revision"])
         self.assertNotEqual(added["media"][0]["version"], changed["media"][0]["version"])
-        with patch("web.read_paths.open_media_file", side_effect=AssertionError("poll must not open media")), \
-             patch("web.read_paths.file_digest", side_effect=AssertionError("poll must not hash media")):
+        with patch("ai_studio.web.reads.paths.open_media_file", side_effect=AssertionError("poll must not open media")), \
+             patch("ai_studio.web.reads.paths.file_digest", side_effect=AssertionError("poll must not hash media")):
             self.assertEqual(changed["observation_revision"], observation_revision(self.project))
             media.unlink()
             self.assertEqual(previous["observation_revision"], observation_revision(self.project))
@@ -474,8 +474,8 @@ class WorkbenchReadTests(unittest.TestCase):
         self.picture("keyframes/001.png")
         first = state_revision(self.project)
         self.picture("keyframes/001.png", color="red")
-        with patch("web.read_paths.file_digest", side_effect=AssertionError("do not hash media")), \
-             patch("core.asset_tasks.flows.plan_flow", side_effect=AssertionError("do not plan")):
+        with patch("ai_studio.web.reads.paths.file_digest", side_effect=AssertionError("do not hash media")), \
+             patch("ai_studio.core.asset_tasks.flows.plan_flow", side_effect=AssertionError("do not plan")):
             self.assertNotEqual(first, state_revision(self.project))
 
 

@@ -1,0 +1,2 @@
+# Optional local music transcript recognition; model files remain separately managed.
+faster-whisper==1.2.1

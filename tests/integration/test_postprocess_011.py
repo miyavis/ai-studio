@@ -7,11 +7,11 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from cli import postprocess as cli
-from core import postprocess as api
-from core.media.utils import ffmpeg_bin, ffprobe_bin, run_ffmpeg
-from core.production.pipeline import _bytes, _sha
-from core.music_timeline import approve_timeline, plan_timeline
+from ai_studio.cli import postprocess as cli
+from ai_studio.core import postprocess as api
+from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin, run_ffmpeg
+from ai_studio.core.production.pipeline import _bytes, _sha
+from ai_studio.core.music_timeline import approve_timeline, plan_timeline
 from tests.integration import test_director_011_delivery as delivery
 
 
@@ -44,7 +44,7 @@ class PostprocessTests(unittest.TestCase):
             run_ffmpeg(["-v","error","-y","-f","lavfi","-i",f"color=c={color}:size=320x256:rate=24",
                         "-frames:v",str(count),"-an","-c:v","libx264","-threads","1","-pix_fmt","yuv420p",clip])
             service = f.fake("workflows/production_director_i2v_api.json", movie=clip.read_bytes())
-            with patch("core.production.routing.LocalVisualClient",return_value=service):
+            with patch("ai_studio.core.production.routing.LocalVisualClient",return_value=service):
                 picks[str(shot)] = f.cli("render",shot,plan["plan_id"])["attempt_id"]
         export = f.cli("compose", plan["plan_id"], "--selection", delivery.dump(picks),
                        "--destination", "output/master.mp4")

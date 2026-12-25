@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cli import run_comic
-from cli import run_mv
+from tests.fixtures import legacy_comic as run_comic
+from tests.fixtures import legacy_mv as run_mv
 
 
 def _mv_project():
@@ -37,7 +37,7 @@ class EntryPointSmokeTests(unittest.TestCase):
             (work / "project.json").write_text(
                 json.dumps(_mv_project(), ensure_ascii=False), encoding="utf-8"
             )
-            with patch.object(run_mv.sys, "argv", ["cli.run_mv", str(work)]), \
+            with patch.object(run_mv.sys, "argv", ["ai_studio.cli.run_mv", str(work)]), \
                  patch.object(run_mv, "resolve_target_dir", return_value=work), \
                  patch.object(run_mv, "BASE_DIR", work), \
                  patch("builtins.input", return_value=""), \
@@ -62,7 +62,7 @@ class EntryPointSmokeTests(unittest.TestCase):
             (work / "project.json").write_text(
                 json.dumps(_comic_project(), ensure_ascii=False), encoding="utf-8"
             )
-            with patch.object(run_comic.sys, "argv", ["cli.run_comic"]), \
+            with patch.object(run_comic.sys, "argv", ["ai_studio.cli.run_comic"]), \
                  patch.object(run_comic, "resolve_target_dir", return_value=work), \
                  patch.object(run_comic, "BASE_DIR", work), \
                  patch("builtins.input", return_value=""), \
@@ -84,7 +84,7 @@ class EntryPointSmokeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             (work / "project.json").write_text(json.dumps({"shots": []}), encoding="utf-8")
-            with patch.object(run_mv.sys, "argv", ["cli.run_mv", str(work)]), \
+            with patch.object(run_mv.sys, "argv", ["ai_studio.cli.run_mv", str(work)]), \
                  patch.object(run_mv, "resolve_target_dir", return_value=work), \
                  patch.object(run_mv, "BASE_DIR", work), \
                  patch("builtins.input", return_value=""), \
@@ -101,7 +101,7 @@ class EntryPointSmokeTests(unittest.TestCase):
             (work / "project.json").write_text(
                 json.dumps(_mv_project(), ensure_ascii=False), encoding="utf-8"
             )
-            with patch.object(run_mv.sys, "argv", ["cli.run_mv", str(work)]), \
+            with patch.object(run_mv.sys, "argv", ["ai_studio.cli.run_mv", str(work)]), \
                  patch.object(run_mv, "resolve_target_dir", return_value=work), \
                  patch.object(run_mv, "BASE_DIR", work), \
                  patch("builtins.input", return_value=""), \

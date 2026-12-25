@@ -22,7 +22,7 @@ class Node {
 globalThis.document = {createElement:name => new Node(name), createTextNode:text => new Node("#text", text)};
 const tmp = await mkdtemp(join(tmpdir(),"studio-music-dom-"));
 try {
-  await cp(new URL("../../web/static", import.meta.url), tmp, {recursive:true});
+  await cp(new URL("../../src/ai_studio/web/static", import.meta.url), tmp, {recursive:true});
   await writeFile(join(tmp,"package.json"), JSON.stringify({type:"module"}));
   const {renderMusic} = await import(pathToFileURL(join(tmp,"studio-music.js")));
   const hash = "1".repeat(64), cid = "a".repeat(32), approval = "b".repeat(32);

@@ -7,15 +7,15 @@ from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from cli import run_mv
+from tests.fixtures import legacy_mv as run_mv
 
-from core.comfy import client as comfy
-from core.comfy.runner import video_graph
-from core.comfy.runner import common
-from core.cache import voice as voice_cache
-from core.prompts import h3, lint as prompt_lint
-from core.comfy import runner as wr
-from core.project import schema as validation
+from ai_studio.core.comfy import client as comfy
+from ai_studio.core.comfy.runner import video_graph
+from ai_studio.core.comfy.runner import common
+from ai_studio.core.cache import voice as voice_cache
+from ai_studio.core.prompts import h3, lint as prompt_lint
+from ai_studio.core.comfy import runner as wr
+from ai_studio.core.project import schema as validation
 
 WF = Path(__file__).resolve().parents[2] / "workflows" / "video"
 
@@ -158,9 +158,9 @@ class PikaAudioIntentTests(unittest.TestCase):
                            "music": {"duration": 4, "lyrics": "[Instrumental]"},
                            "shots": [{"shot_id": 1, "duration": 4, "h3_motion_prompt": "Leaves drift."}]}
                 (root / "project.json").write_text(json.dumps(project), encoding="utf-8")
-                m.enter_context(patch.object(run_mv.sys, "argv", ["cli.run_mv", str(root)]))
+                m.enter_context(patch.object(run_mv.sys, "argv", ["ai_studio.cli.run_mv", str(root)]))
                 m.enter_context(patch("builtins.input", return_value=""))
-                m.enter_context(patch("core.review.mv.check_review"))
+                m.enter_context(patch("ai_studio.core.review.mv.check_review"))
                 for name, result in (("step1_generate_song", True), ("step1c_qc_song", None),
                                      ("step1b_prepare", (song, [4.0])), ("render_keyframes", {1: "success"})):
                     m.enter_context(patch.object(run_mv, name, return_value=result))

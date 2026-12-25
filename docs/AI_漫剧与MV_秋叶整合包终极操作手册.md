@@ -58,18 +58,13 @@ D:\AI_Studio\
 │   ├── PRODUCTION_GUIDE.md          <-- 可选视觉导演工作流与实机验收
 │   └── 流程与工作流对照.md              <-- 当前模板路径及后端说明
 ├── config.json                      <-- 全局配置（自动探测 Python 与输出路径）
-├── cli/                             <-- Python 模块化命令入口
-│   ├── run_comic.py                 <-- 竖屏漫剧入口
-│   ├── run_mv.py                    <-- 横屏 MV 入口
-│   ├── production.py                <-- 可选视觉导演入口
-│   ├── review_mv.py / review_shots.py <-- 审核工具
-│   └── storyboard.py                <-- 分镜预演
-├── core/                            <-- 按 comfy、project、production、prompts、review、media、cache 分类
-├── scripts/                         <-- PowerShell 启动器
-│   ├── 启动漫剧生产.ps1
-│   └── 启动MV生产.ps1
-├── 启动漫剧生产.bat                 <-- CMD 批处理启动器（已自动委托给 .ps1，支持拖拽文件夹）
-└── 启动MV生产.bat                   <-- CMD 批处理启动器（已自动委托给 .ps1，支持拖拽文件夹）
+├── src/ai_studio/                   <-- 应用源码：cli、core、web
+├── pyproject.toml                   <-- 可编辑包配置
+└── scripts/                         <-- BAT 与 PowerShell 启动器
+    ├── 启动漫剧生产.bat / .ps1
+    ├── 启动MV生产.bat / .ps1
+    ├── 启动制作控制台.bat / .ps1
+    └── 检测ComfyUI.bat / .ps1
 ```
 
 ### 2. 秋叶整合包配置示例
@@ -112,13 +107,13 @@ D:\AI_Studio\
    - **默认视频工作流 (`workflows/video/h3_pika_ref2va_api.json` / `workflows/video/h3_pika_ref2va_mv_api.json`)**：MiniMax H3 Ref2VA INT8 底模 + `pika_h3_flex_ref2va_v1_bf16` LoRA，`LCM` / 6 步 / CFG 1.0；Director 时间线按镜写入参考图，漫剧画内对白镜写入 TTS，MV 演唱镜写入对应歌曲区间作为音频参考。末尾使用 **`SaveVideo`** 或 **`VHS_VideoCombine`**。
    - **可选 pi-H3 工作流 (`workflows/video/h3_api.json`)**：底模 **`fl2va`** + **`pi_h3_1_5_2step_adapter`**，一采 `steps=2`、`cfg=1.0`、`euler`；`first_frame` 与 `last_frame` 都必须接入图片节点。`pi-Flow Scheduler` 使用 `max_raw_t=1.0` / `final_step_size_scale=0.5`。
    - **关键帧工作流 (`workflows/image/t2i_mv_api.json` / `workflows/image/t2i_comic_api.json`)**：`TextEncodeQwenImage21` + `KSampler`。Pika 每镜只需角色/场景参考关键帧；切换 pi-H3 FL2VA 时再按首帧参考绘制尾帧，显式 MV FL2VA 必须为每镜填写 `keyframe_end_t2i_prompt`。
-   - **视觉导演可选工作流**：0.7.1 新增 2/3/4 参考图、两类遮罩修复、Fun ControlNet 姿态/深度/Canny 与 MV 独立首尾帧模板。通过 `python -m cli.production <项目> plan` 启动视觉规划，按 [视觉导演指南](PRODUCTION_GUIDE.md#6-071-减少抽卡有序参考遮罩修复controlnet) 复制、登记真实 SHA-256、审核、批准及渲染。Fun 权重放在 ComfyUI 的 `models/model_patches`（研究许可，商用前查授权）；当前图像路线已进行 GPU 小样验证，MV FL2VA 仅通过节点预检，不代表完整视频画质验收。
+   - **视觉导演可选工作流**：0.7.1 新增 2/3/4 参考图、两类遮罩修复、Fun ControlNet 姿态/深度/Canny 与 MV 独立首尾帧模板。通过 `python -m ai_studio.cli.production <项目> plan` 启动视觉规划，按 [视觉导演指南](PRODUCTION_GUIDE.md#6-071-减少抽卡有序参考遮罩修复controlnet) 复制、登记真实 SHA-256、审核、批准及渲染。Fun 权重放在 ComfyUI 的 `models/model_patches`（研究许可，商用前查授权）；当前图像路线已进行 GPU 小样验证，MV FL2VA 仅通过节点预检，不代表完整视频画质验收。
 
    - **开发版导演**：镜头结构化意图、CPU 构图预演、连续性组与参考+结构控制，以及 `repair-plan` 只读定向修复，参见 [视觉导演指南](PRODUCTION_GUIDE.md)。真实候选 QC 后由人选择缺陷、批准对应控制图或遮罩，方案需重新审核，不自动重抽。Qwen 2.1 基座和 Fun 权重均需分别核验商业许可。
 
-   - **开发版口型和视频质检**：`cli.director ... dialogue`、`cli.production ... lip-qc` / `video-qc` 与 `mouth-repair-plan` / `mouth-repair-apply`。检查已有授权录音的时间窗、固定嘴部证据和视频候选，只把时序测量当代理；批准补片、遮罩和帧范围后无损局部合成，不自动生成音频或替换原候选。详见 [视觉导演指南](PRODUCTION_GUIDE.md)。
+   - **开发版口型和视频质检**：`ai_studio.cli.director ... dialogue`、`ai_studio.cli.production ... lip-qc` / `video-qc` 与 `mouth-repair-plan` / `mouth-repair-apply`。检查已有授权录音的时间窗、固定嘴部证据和视频候选，只把时序测量当代理；批准补片、遮罩和帧范围后无损局部合成，不自动生成音频或替换原候选。详见 [视觉导演指南](PRODUCTION_GUIDE.md)。
 
-   - **开发版素材任务及双流程**：先用 `cli.asset_tasks <项目> plan/status/flow` 检查角色、场景、道具、风格、批准依赖；再按批准的独立渲染计划与候选审批命令登记素材。MV 要有已有授权音轨，动画要按场次与对白规划；看板不自动渲染或合成。详见 [素材任务指南](ASSET_TASKS_PLAN.md)。
+   - **开发版素材任务及双流程**：先用 `ai_studio.cli.asset_tasks <项目> plan/status/flow` 检查角色、场景、道具、风格、批准依赖；再按批准的独立渲染计划与候选审批命令登记素材。MV 要有已有授权音轨，动画要按场次与对白规划；看板不自动渲染或合成。详见 [素材任务指南](ASSET_TASKS_PLAN.md)。
 
 ### 3. 安装豆包桌面端 Skill（实现对话全自动落盘与运行）
 1. 打开 **豆包桌面客户端**，进入 **「技能 / Skills」** 管理面板，新建自定义技能目录（例如 `ai-comic-mv-director`），将本套装 `docs\SKILL.md` 放入其中并启用。
@@ -161,7 +156,7 @@ D:\AI_Studio\
 
 ## 第四步：核心升级特性说明
 
-1. **ACE-Step 1.5 防乱补与智能去尾（`cli/run_mv.py` / `cli/run_comic.py`）**：
+1. **ACE-Step 1.5 防乱补与智能去尾（旧版历史参数参考，当前导演入口不自动执行）**：
    - **纯器乐锁死**：生成 MV 前奏或漫剧 BGM 时，强制注入 `[Instrumental]` 标签并关闭 `generate_audio_codes=False`（禁用 5Hz LM 语义脑补），彻底杜绝纯器乐阶段突然开口哼唱；器乐时脚本还会把 ACE-Step 文本编码节点的 `language` 自动置 `unknown`（带词演唱保留模板值）。
    - **BGM 可复现**：`project.json` 的 `music.seed` 填整数即固定 seed（同时写入文本编码节点与 KSampler，并打印生效 seed），重跑得到同一首编曲；不填才每次随机。
    - **caption 不堆否定词**：漫剧 BGM 不再自动追加 `instrumental only, no vocals, no singing`（ACE-Step 官方点名的互斥/否定式 caption 会左右互搏），`music.tags` 只写正面风格词；官方建议 5～12 个关键词，超过 512 字符会被 lint 按 `ace_caption_too_long` 拦下。
@@ -176,10 +171,10 @@ D:\AI_Studio\
    - **时长上限**：单镜超过 15 秒（362 帧，模型训练上限）时按上限渲染并定格补齐，同时打印提示——请把这类镜头拆成两镜或缩短旁白。
    - **提示词**：默认 Pika 严格使用 MiniMax H3 Ref2VA 六段结构：`subject_definitions`、`summary`、`retention_analysis`、`detailed_description`、`overall_soundscape`、`non_diegetic_music`。配置角色定妆图且启用 `pika_use_identity_reference` 时，`<Picture 1>` 定义角色身份，`<Picture 2>` 作为本镜场景与构图参考；单图时 `<Picture 1>` 作为本镜参考，不代表固定开场帧。画内 TTS 对白以 `<Audio 1>` 作为声音和时间参考。`detailed_description` 先写画风再写 `[Shot 1]`；对白/歌词逐字放在 `<d>[Chinese] ...</d>`，`retention_analysis` 只写参考保留关系。完整 `detailed_description` 通常以 350–500 个英文词为目标，这不是 `h3_motion_prompt` 单字段的字数要求。`h3_motion_prompt` 只提供动作与运镜：一个连贯主动作、物理过程和可见结果；FL2VA 还要逐步接近尾帧。运镜可省略，只有跟随、揭示或强调构图时才写；不要按情绪套模板，也不要每镜自动添加眨眼、呼吸、头发飘动或结尾停顿。
    - **H3 音轨混合**：普通环境音默认 `-18dB`（可用 `project.json` 的 `h3_ambience_gain_db` 调整）；Pika 的 TTS 镜头静音 H3 生成音轨，再混入同一段参考 TTS，避免重复对白。pi-H3 漫剧 FL2VA 保留原生对白音轨，并跳过该镜 TTS；显式 MV FL2VA 独立视觉路径则要求无音轨视频输出，并在合成前核验已有授权源音轨的身份与时长。
-4. **GPU 前提示词/参数门禁（`core/prompts/lint/`，34 条规则）**：
-   - 工程校验时自动跑在 `validate_project()` 里（`cli/run_comic.py` / `cli/run_mv.py` 启动即校验），覆盖 `project.json` 的提示词与参数口径，每条都带官方依据（Qwen-Image 2.1 / MiniMax H3 含 pi-H3 1.5 / Qwen3-TTS / ACE-Step 1.5）。档位取 `config.json` 的 `lint.prompt_lint`（`off` / `warn` / `error`）。
+4. **GPU 前提示词/参数门禁（`src/ai_studio/core/prompts/lint/`，34 条规则）**：
+   - 工程校验时自动跑在 `validate_project()` 里（当前正式生产流程依照导演计划和审批执行校验），覆盖 `project.json` 的提示词与参数口径，每条都带官方依据（Qwen-Image 2.1 / MiniMax H3 含 pi-H3 1.5 / Qwen3-TTS / ACE-Step 1.5）。档位取 `config.json` 的 `lint.prompt_lint`（`off` / `warn` / `error`）。
    - 覆盖的典型问题：`h3_range_notation`（区间写法）、`h3_shot_label_written_in`（手写 `[Shot N]` 或时间戳）、`h3_abstract_adjectives`（`cinematic` 一类抽象画质词）、`h3_thin_prompt` / `t2i_thin_prompt`（提示词过薄）、`tts_speaker_language_mismatch`（中文台词配到英/日原生声线）、`tts_line_overruns_shot`（台词超镜长）、`ace_seed_randomized`（BGM 未固定 seed）等。
-   - 从仓库根目录手动复检（零 GPU 成本，默认 Pika）：`python -m core.prompts.lint <project.json> --video-mode pika_ref2va --workflows t2i=workflows/image/t2i_comic_api.json,h3=workflows/video/h3_pika_ref2va_api.json,acestep=workflows/audio/acestep_api.json --mode error --out lint.txt`；pi-H3 回退时改为 `--video-mode fl2va` 和 `h3=workflows/video/h3_api.json`。
+   - 从仓库根目录手动复检（零 GPU 成本，默认 Pika）：`python -m ai_studio.core.prompts.lint <project.json> --video-mode pika_ref2va --workflows t2i=workflows/image/t2i_comic_api.json,h3=workflows/video/h3_pika_ref2va_api.json,acestep=workflows/audio/acestep_api.json --mode error --out lint.txt`；pi-H3 回退时改为 `--video-mode fl2va` 和 `h3=workflows/video/h3_api.json`。
 5. **本地 Qwen3-TTS 多角色配音（角色音色已真正生效）**：
    - 默认走 `workflows/audio/tts_qwen3_custom_api.json`（`Qwen3CustomVoice`），按 `speaker` 映射到中文原生音色：`旁白` / `老者` → `Uncle_Fu`、`男主` → `Dylan`、`女主` → `Serena`、`反派` → `Eric`、`萝莉` → `Vivian`；工程顶层 `voice_presets` 可覆盖这张表，配音与 lint 读同一张。
    - 查表顺序是先按原标签、再按归一标签（`女机械师` → `女主`、`地底` → `旁白`），自由写的标签不会静默落到默认音色；lint 与配音共用同一张归一表。

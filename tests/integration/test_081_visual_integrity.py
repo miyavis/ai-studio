@@ -11,8 +11,8 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from core.production import pipeline, routing
-from core.production.assets import plan_assets
+from ai_studio.core.production import pipeline, routing
+from ai_studio.core.production.assets import plan_assets
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -118,7 +118,7 @@ class VisualIntegrity(unittest.TestCase):
 
     def test_actual_task_canvas_not_project_geometry_governs_asset_receipt(self):
         from tests.integration.test_asset_render import AssetRenderTest
-        from core.asset_tasks.render import plan_asset_render, render_asset
+        from ai_studio.core.asset_tasks.render import plan_asset_render, render_asset
         fixture = AssetRenderTest()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)

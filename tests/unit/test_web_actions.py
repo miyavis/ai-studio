@@ -14,18 +14,18 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from core.asset_tasks.dag import plan_asset_dag
-from core.asset_tasks.ledger import finish_attempt, reserve_attempt, storage
-from core.cache.render import fingerprint, stable_seed, workflow_signature
-from core.comfy import client as comfy
-from core.comfy.client import BASE_DIR
-from core.comfy.runner.video_plan import plan_shot
-from core.production import pipeline
-from core.review import quality
-from core.review.storyboard import prepare_formal_storyboard
-from web.actions import ActionConflict, execute_action
-from web.action_project import REGISTRY_CLAIM
-from web.job_records import PROJECT_CLAIM
+from ai_studio.core.asset_tasks.dag import plan_asset_dag
+from ai_studio.core.asset_tasks.ledger import finish_attempt, reserve_attempt, storage
+from ai_studio.core.cache.render import fingerprint, stable_seed, workflow_signature
+from ai_studio.core.comfy import client as comfy
+from ai_studio.core.comfy.client import BASE_DIR
+from ai_studio.core.comfy.runner.video_plan import plan_shot
+from ai_studio.core.production import pipeline
+from ai_studio.core.review import quality
+from ai_studio.core.review.storyboard import prepare_formal_storyboard
+from ai_studio.web.actions.service import ActionConflict, execute_action
+from ai_studio.web.actions.project import REGISTRY_CLAIM
+from ai_studio.web.jobs.records import PROJECT_CLAIM
 
 
 class WebActionTests(unittest.TestCase):
@@ -107,7 +107,7 @@ class WebActionTests(unittest.TestCase):
 
     def test_cross_process_native_registry_lock_and_web_job_claim(self):
         program = (
-            'from pathlib import Path\nfrom core.asset_tasks.ledger import storage\n'
+            'from pathlib import Path\nfrom ai_studio.core.asset_tasks.ledger import storage\n'
             'import sys\nwith storage.claim(Path(sys.argv[1]), sys.argv[2], create=True) as ok:\n'
             ' print(ok, flush=True)\n sys.stdin.readline()\n'
         )
@@ -312,7 +312,7 @@ class WebActionTests(unittest.TestCase):
         self.pick(self.candidate())
         self.pick(self.candidate('image'))
         self.store.promote(self.store.selected('image', 1), self.root/'keyframes/001.png')
-        from web.action_storyboard import prepare_workbench_storyboard
+        from ai_studio.web.actions.storyboard import prepare_workbench_storyboard
         known_files = sorted(self.root.rglob('*'))
         planned = prepare_workbench_storyboard(self.root, self.project)
         self.assertEqual(known_files, sorted(self.root.rglob('*')))

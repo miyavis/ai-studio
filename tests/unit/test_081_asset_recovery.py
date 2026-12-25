@@ -1,9 +1,9 @@
 """No real ComfyUI connection: pin read-only HTTP method and receipt protocol."""
 import unittest
 from unittest.mock import patch
-from core.asset_tasks.ledger import submission
-from core.asset_tasks.recovery import LocalHistoryClient
-from core.production import routing
+from ai_studio.core.asset_tasks.ledger import submission
+from ai_studio.core.asset_tasks.recovery import LocalHistoryClient
+from ai_studio.core.production import routing
 
 
 class SubmissionProtocolTests(unittest.TestCase):

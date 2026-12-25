@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from core.comfy import client as cc
+from ai_studio.core.comfy import client as cc
 
 
 def _job(name, state="success"):

@@ -8,13 +8,13 @@ from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from core.comfy import client as comfy
-from core.comfy.runner import video_graph
-from core.prompts import h3 as h3_prompt, lint as prompt_lint
-from core.project import schema as project_validation
-from core.comfy import runner as wr
-from core.review.quality import CandidateStore, QualityPending
-from cli import run_comic
+from ai_studio.core.comfy import client as comfy
+from ai_studio.core.comfy.runner import video_graph
+from ai_studio.core.prompts import h3 as h3_prompt, lint as prompt_lint
+from ai_studio.core.project import schema as project_validation
+from ai_studio.core.comfy import runner as wr
+from ai_studio.core.review.quality import CandidateStore, QualityPending
+from tests.fixtures import legacy_comic as run_comic
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
 
@@ -216,7 +216,7 @@ class ShotCastPreflightTests(unittest.TestCase):
             root = Path(tmp)
             project_file = root / "project.json"
             project_file.write_text(json.dumps(self.project()), encoding="utf-8")
-            stack.enter_context(patch.object(sys, "argv", ["cli.run_comic", str(root)]))
+            stack.enter_context(patch.object(sys, "argv", ["ai_studio.cli.run_comic", str(root)]))
             stack.enter_context(patch("builtins.input", return_value=""))
             mocks = {}
             for name, result in (

@@ -8,10 +8,10 @@ from pathlib import Path
 
 from PIL import Image
 
-from core.asset_tasks.dag import plan_asset_dag
-from core.asset_tasks.render import plan_asset_render
-from core.production.assets import plan_assets
-from core.production.routing import plan_route
+from ai_studio.core.asset_tasks.dag import plan_asset_dag
+from ai_studio.core.asset_tasks.render import plan_asset_render
+from ai_studio.core.production.assets import plan_assets
+from ai_studio.core.production.routing import plan_route
 
 ROOT = Path(__file__).resolve().parents[2]
 

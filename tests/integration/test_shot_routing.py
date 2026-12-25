@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
-from core.production import routing
+from ai_studio.core.production import routing
 
 
 def png(color="red", size=(8, 8)):
@@ -167,7 +167,7 @@ class ShotRoutingTests(unittest.TestCase):
         self.assets.update(source=None, binding_requirements=[])
         self.shot["keyframe_t2i_prompt"] = "A white bird by a lake."
         for kind in ("comic", "mv"):
-            path = Path(routing.__file__).parents[2] / "workflows" / "image" / f"t2i_{kind}_api.json"
+            path = Path(routing.__file__).parents[4] / "workflows" / "image" / f"t2i_{kind}_api.json"
             data = path.read_bytes()
             (self.root / "graph.json").write_bytes(data)
             self.wf.update(sha256=sha(data), bindings={"prompt": {"node": "4", "input": "prompt"},
@@ -177,11 +177,11 @@ class ShotRoutingTests(unittest.TestCase):
             self.assertIn("TextEncodeQwenImage21", self.plan()["required_nodes"])
 
     def test_bundled_reference_graph_passes_one_approved_reference_to_encoder(self):
-        from core.production.assets import plan_assets
+        from ai_studio.core.production.assets import plan_assets
         self.project["visual_assets"] = {"characters": {"hero": {"references": [{"path": "ref.png","approved": True}]}}}
         self.shot.update(cast=["hero"], keyframe_t2i_prompt="Show <image1> standing on a bridge.")
         self.assets = plan_assets(self.project, self.shot, self.root)
-        path = Path(routing.__file__).parents[2] / "workflows/image/production_qwen_ref_api.json"
+        path = Path(routing.__file__).parents[4] / "workflows/image/production_qwen_ref_api.json"
         data = path.read_bytes()
         graph = json.loads(data)
         (self.root / "graph.json").write_bytes(data)

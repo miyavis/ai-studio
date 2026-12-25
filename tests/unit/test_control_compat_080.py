@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import unittest
 
-from core.production.control_compat import (
+from ai_studio.core.production.control_compat import (
     CONTROL_NODES,
     validate_control_canvas,
     validate_control_capabilities,

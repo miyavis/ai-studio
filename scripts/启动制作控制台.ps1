@@ -9,4 +9,4 @@ if (-not [string]::IsNullOrWhiteSpace($ProjectsRoot)) {
     $moduleArgs += @('--projects-root', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProjectsRoot))
 }
 Write-Host "本地制作控制台：http://127.0.0.1:$Port（启动成功后在浏览器打开）"
-exit (Invoke-StudioModule -StudioDir $StudioDir -Module 'cli.workbench' -ModuleArgs $moduleArgs)
+exit (Invoke-StudioModule -StudioDir $StudioDir -Module 'ai_studio.cli.workbench' -ModuleArgs $moduleArgs)

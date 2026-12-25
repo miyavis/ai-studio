@@ -1,7 +1,7 @@
 """Offline tests for the MiniMax H3 frame grid helpers."""
 import unittest
 
-from core.comfy import h3_grid as grid
+from ai_studio.core.comfy import h3_grid as grid
 
 
 class SnapTests(unittest.TestCase):

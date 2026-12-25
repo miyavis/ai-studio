@@ -130,11 +130,13 @@ function Invoke-StudioModule {
         if ($url) { $env:COMFY_URL = $url }
         $env:PYTHONUNBUFFERED = '1'
         $env:PYTHONIOENCODING = 'utf-8'
+        $oldPythonPath = $env:PYTHONPATH
+        $env:PYTHONPATH = Join-Path $StudioDir 'src'
         Push-Location -LiteralPath $StudioDir
         try {
             & $python -m $Module @ModuleArgs | Out-Host
             $exitCode = $LASTEXITCODE
-        } finally { Pop-Location }
+        } finally { Pop-Location; $env:PYTHONPATH = $oldPythonPath }
         if ($null -eq $exitCode) { $exitCode = 0 }
         return $exitCode
     } catch {

@@ -5,12 +5,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.comfy import client as comfy
-from core.comfy.runner import video_graph
-from core.comfy.runner import common
-from core.comfy import client as cc
-from core.comfy.runner import render_h3_videos, render_keyframes
-from cli import run_comic
+from ai_studio.core.comfy import client as comfy
+from ai_studio.core.comfy.runner import video_graph
+from ai_studio.core.comfy.runner import common
+from ai_studio.core.comfy import client as cc
+from ai_studio.core.comfy.runner import render_h3_videos, render_keyframes
+from tests.fixtures import legacy_comic as run_comic
 
 
 WF_DIR = cc.BASE_DIR / "workflows"

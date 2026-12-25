@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from cli.production import main
-from core.production import pipeline
+from ai_studio.cli.production import main
+from ai_studio.core.production import pipeline
 
 
 class DialogueVideoCommands(unittest.TestCase):
@@ -40,7 +40,7 @@ class DialogueVideoCommands(unittest.TestCase):
         return code,json.loads(output.getvalue())
 
     def test_lip_qc_only_approved_current_video_and_pinned_windows(self):
-        with patch('core.production.lip_sync_qc.inspect_lip_sync',return_value={'status':'ready'}) as fn:
+        with patch('ai_studio.core.production.lip_sync_qc.inspect_lip_sync',return_value={'status':'ready'}) as fn:
             rc,result=self.invoke('lip-qc',2,self.aid)
             self.assertEqual(rc,0,result)
             self.assertEqual(fn.call_args.args[1],self.candidate['artifact'])
@@ -51,7 +51,7 @@ class DialogueVideoCommands(unittest.TestCase):
             self.assertEqual(rc,2); self.assertEqual(fn.call_count,1)
 
     def test_video_qc_adjacent_group_only(self):
-        with patch('core.production.video_continuity.inspect_video_continuity',return_value={'status':'ready'}) as fn:
+        with patch('ai_studio.core.production.video_continuity.inspect_video_continuity',return_value={'status':'ready'}) as fn:
             rc,result=self.invoke('video-qc',2,self.aid); self.assertEqual(rc,0,result)
             self.assertEqual(fn.call_args.kwargs['previous'],self.prior['artifact'])
             self.previous['shot']['production']['continuity']['group']='different'
@@ -62,8 +62,8 @@ class DialogueVideoCommands(unittest.TestCase):
         patch_input=json.dumps({'path':'patch.mkv','sha256':'1'*64,'approved':True})
         mask=json.dumps({'path':'mask.png','sha256':'2'*64,'approved':True})
         params=['--patch',patch_input,'--mask',mask,'--start-frame','2','--end-frame','5']
-        with patch('core.production.mouth_repair.plan_mouth_repair',return_value={'status':'ready','repair_id':'3'*64}) as plan_fn, \
-                patch('core.production.mouth_repair.apply_mouth_repair',return_value={'status':'applied'}) as apply_fn:
+        with patch('ai_studio.core.production.mouth_repair.plan_mouth_repair',return_value={'status':'ready','repair_id':'3'*64}) as plan_fn, \
+                patch('ai_studio.core.production.mouth_repair.apply_mouth_repair',return_value={'status':'applied'}) as apply_fn:
             rc,result=self.invoke('mouth-repair-plan',2,self.aid,*params); self.assertEqual(rc,0,result)
             self.assertEqual(plan_fn.call_args.args[1],self.candidate)
             apply_fn.assert_not_called()
@@ -79,8 +79,8 @@ class DialoguePlanWiring(unittest.TestCase):
     def test_opt_in_review_and_standalone_director_without_audio_or_render(self):
         import hashlib
         from PIL import Image
-        from cli.director import main as director_main
-        from core.project.schema import validate_project
+        from ai_studio.cli.director import main as director_main
+        from ai_studio.core.project.schema import validate_project
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             graph={'1':{'class_type':'LoadImage','inputs':{'image':'x.png'}},

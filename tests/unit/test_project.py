@@ -4,8 +4,8 @@ import io
 import unittest
 from pathlib import Path
 
-from core.comfy.client import load_json_tolerant
-from core.project.schema import measure_voice_durations, validate_project
+from ai_studio.core.comfy.client import load_json_tolerant
+from ai_studio.core.project.schema import measure_voice_durations, validate_project
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 

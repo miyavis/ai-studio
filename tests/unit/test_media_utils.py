@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.media import utils as mu
+from ai_studio.core.media import utils as mu
 
 
 class RunFfmpegTests(unittest.TestCase):
@@ -65,11 +65,11 @@ class ConcatSegmentTests(unittest.TestCase):
         self.assertNotIn("scale=864:480,", joined)
 
     def test_target_resolution_from_workflow(self):
-        from core.comfy.runner import target_resolution
-        from cli import run_comic
-        from cli import run_mv
-        self.assertEqual(target_resolution(run_comic.H3_WF_PATH), (480, 864))
-        self.assertEqual(target_resolution(run_mv.H3_WF_PATH), (864, 480))
+        from ai_studio.core.comfy.runner import target_resolution
+        workflows = Path(__file__).resolve().parents[2] / "workflows" / "video"
+        self.assertEqual(target_resolution(workflows / "h3_api.json"), (480, 864))
+        self.assertEqual(target_resolution(workflows / "h3_api_mv.json"), (864, 480))
+
 
 
 class DeliverySizeTests(unittest.TestCase):

@@ -5,14 +5,16 @@ import json
 import math
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from cli import run_comic as comic
-from cli import run_mv as mv
-from core.media import utils as media_utils
-from core.cache.voice import bind_voice, matching_voice
+from ai_studio.cli import run_comic, run_mv
+from tests.fixtures import legacy_comic as comic
+from tests.fixtures import legacy_mv as mv
+from ai_studio.core.media import utils as media_utils
+from ai_studio.core.cache.voice import bind_voice, matching_voice
 
 
 class TimingTests(unittest.TestCase):
@@ -83,7 +85,7 @@ class SourceProtectionTests(unittest.TestCase):
       out.mkdir()
       (out / "song.wav").write_bytes(b"source")
       with (patch.object(mv.sys, "stdin", io.StringIO()),
-            patch.object(mv.sys, "argv", ["cli.run_mv", str(project)]),
+            patch.object(mv.sys, "argv", ["ai_studio.cli.run_mv", str(project)]),
             patch.object(mv, "tail_silence", return_value=6),
             patch.object(mv, "step1b_prepare") as prepare,
             patch.object(mv, "run_acestep", side_effect=AssertionError) as generator,
@@ -183,7 +185,7 @@ class DialogueBindingTests(unittest.TestCase):
     (self.project_dir / "project.json").write_text(json.dumps(self.project))
     orig = self.asset.read_bytes()
     with (patch.object(comic.sys, "stdin", io.StringIO()),
-          patch.object(comic.sys, "argv", ["cli.run_comic", str(self.project_dir), "--confirm-voice", "1"]),
+          patch.object(comic.sys, "argv", ["ai_studio.cli.run_comic", str(self.project_dir), "--confirm-voice", "1"]),
           patch.object(comic, "media_dur", return_value=4),
           patch.object(comic, "run_pipeline", side_effect=AssertionError) as pipeline):
       comic._legacy_main()
@@ -194,7 +196,7 @@ class DialogueBindingTests(unittest.TestCase):
   def test_external_project_main_accepts_path_without_rebasing(self):
     (self.project_dir / "project.json").write_text(json.dumps(self.project))
     with (patch.object(comic.sys, "stdin", io.StringIO()),
-          patch.object(comic.sys, "argv", ["cli.run_comic", str(self.project_dir / "project.json")]),
+          patch.object(comic.sys, "argv", ["ai_studio.cli.run_comic", str(self.project_dir / "project.json")]),
           patch.object(comic, "run_pipeline") as pipeline, contextlib.redirect_stdout(io.StringIO()) as log):
       comic._legacy_main()
     pipeline.assert_called_once()
@@ -207,15 +209,15 @@ class StrictEntrypointArgsTests(unittest.TestCase):
       path = Path(tmp)
       (path / "project.json").write_text("{}")
       argv = [entry.__name__ + ".py", *(str(path) if a == "PROJECT" else a for a in args)]
-      with (patch.object(entry.sys, "argv", argv),
-            patch("core.comfy.client.resolve_target_dir") as resolver,
-            patch.object(entry, "run_pipeline") as pipeline,
+      with (patch.object(sys, "argv", argv),
+            patch("ai_studio.core.comfy.client.resolve_target_dir") as resolver,
+            patch("ai_studio.core.production.director_job.director_status") as director_status,
             contextlib.redirect_stdout(io.StringIO()) as log):
         failure = entry.main()
       self.assertNotEqual(failure, 0)
       self.assertIn("用法", log.getvalue())
       resolver.assert_not_called()
-      pipeline.assert_not_called()
+      director_status.assert_not_called()
       self.assertEqual(list(path.iterdir()), [path / "project.json"])
 
   def test_comic_rejects_misspelled_unknown_or_malformed_confirmation(self):
@@ -227,11 +229,11 @@ class StrictEntrypointArgsTests(unittest.TestCase):
                  ("PROJECT", "--confirm-voice", "1", "--unknown"),
                  ("--confirm-voice",)):
       with self.subTest(args=args):
-        self._assert_rejected_before_project_resolution(comic, *args)
+        self._assert_rejected_before_project_resolution(run_comic, *args)
 
   def test_mv_rejects_unexpected_suffix_or_comic_command(self):
     for args in (("PROJECT", "--confirm-voice", "1"),
                  ("PROJECT", "--unknown"),
                  ("--unknown",)):
       with self.subTest(args=args):
-        self._assert_rejected_before_project_resolution(mv, *args)
+        self._assert_rejected_before_project_resolution(run_mv, *args)

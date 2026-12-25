@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from core.asset_tasks.flows import flow_intent, plan_flow
+from ai_studio.core.asset_tasks.flows import flow_intent, plan_flow
 
 
 class FlowTests(unittest.TestCase):
@@ -44,7 +44,7 @@ class FlowTests(unittest.TestCase):
 
     def test_mv_valid_verified_source_and_revocation_are_distinct(self):
         flow=self.project['production']['flow']; flow['audio']=self.audio()
-        with patch('core.director.dialogue._probe_audio_seconds',return_value=3) as probe:
+        with patch('ai_studio.core.director.dialogue._probe_audio_seconds',return_value=3) as probe:
             ready=flow_intent(self.project,self.root)
             self.assertTrue(ready['formal_ready'],ready)
             self.assertEqual(ready['soundtrack']['source_duration_seconds'],3)
@@ -58,7 +58,7 @@ class FlowTests(unittest.TestCase):
     def test_wrong_source_pin_and_uncovered_section_block(self):
         flow=self.project['production']['flow']; flow['audio']=self.audio()
         (self.root/'approved.wav').write_bytes(b'changed')
-        with patch('core.director.dialogue._probe_audio_seconds') as probe:
+        with patch('ai_studio.core.director.dialogue._probe_audio_seconds') as probe:
             self.assertEqual(flow_intent(self.project,self.root)['status'],'blocked')
             probe.assert_not_called()
         flow.pop('audio'); flow['sections'][1]['start_seconds']=1.25
@@ -78,7 +78,7 @@ class FlowTests(unittest.TestCase):
         self.animation(); audio=self.audio(); audio['duration_seconds']=0.5
         self.project['shots'][0]['production']={'dialogue':{'mode':'voiceover','speaker':'narrator',
             'audio':audio,'windows':[{'start_seconds':0,'end_seconds':0.4}]}}
-        with patch('core.director.dialogue._probe_audio_seconds',return_value=3):
+        with patch('ai_studio.core.director.dialogue._probe_audio_seconds',return_value=3):
             intent=flow_intent(self.project,self.root)
         self.assertTrue(intent['formal_ready'],intent)
         dialogue=intent['timeline']['shots'][1]['dialogue']

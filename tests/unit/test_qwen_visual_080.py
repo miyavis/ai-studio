@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from PIL import Image
-from core.production.assets import plan_assets
+from ai_studio.core.production.assets import plan_assets
 
 
 def fixture(root):

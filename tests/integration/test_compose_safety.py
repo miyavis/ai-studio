@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.comfy.client import resolve_target_dir
-from core.media.utils import finalize_movie
+from ai_studio.core.comfy.client import resolve_target_dir
+from ai_studio.core.media.utils import finalize_movie
 
 
 class FinalizeMovieTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class FinalizeMovieTests(unittest.TestCase):
       tmp_new = out / "tmp.mp4"
       tmp_new.write_bytes(b"new-cut")
 
-      with patch("core.media.utils.os.replace", side_effect=OSError("disk full")):
+      with patch("ai_studio.core.media.utils.os.replace", side_effect=OSError("disk full")):
         with self.assertRaises(OSError):
           finalize_movie(tmp_new, out)
 
@@ -54,10 +54,10 @@ class ResolveTargetDirTests(unittest.TestCase):
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)
       self._make(root, {"ep1": 1000, "ep2": 2000})
-      with patch("core.comfy.client.BASE_DIR", root), \
+      with patch("ai_studio.core.comfy.client.BASE_DIR", root), \
            patch.object(sys.stdin, "isatty", return_value=True), \
            patch("builtins.input", return_value="1") as ask:
-        chosen = resolve_target_dir(["cli.run_comic"], root / "projects" / "comic", "hint")
+        chosen = resolve_target_dir(["ai_studio.cli.run_comic"], root / "projects" / "comic", "hint")
 
       self.assertEqual(chosen, root / "projects" / "comic" / "ep2")
       ask.assert_called_once()
@@ -66,10 +66,10 @@ class ResolveTargetDirTests(unittest.TestCase):
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)
       self._make(root, {"ep1": 1000, "ep2": 2000})
-      with patch("core.comfy.client.BASE_DIR", root), \
+      with patch("ai_studio.core.comfy.client.BASE_DIR", root), \
            patch.object(sys.stdin, "isatty", return_value=False):
         with self.assertRaisesRegex(RuntimeError, "请传入"):
-          resolve_target_dir(["cli.run_comic"], root / "projects" / "comic", "hint")
+          resolve_target_dir(["ai_studio.cli.run_comic"], root / "projects" / "comic", "hint")
 
 
 if __name__ == "__main__":

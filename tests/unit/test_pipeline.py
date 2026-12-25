@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.project.pipeline import (
+from ai_studio.core.project.pipeline import (
     has_failures,
     print_status_summary,
     run_pipeline,

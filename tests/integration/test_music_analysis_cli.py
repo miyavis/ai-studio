@@ -10,11 +10,11 @@ import unittest
 from unittest.mock import patch
 import wave
 
-from cli import music_analysis
-from core.asset_tasks.ledger import storage
-from core.music import approve, import_audio, selected_track
-from core.music_analysis import analyze, apply_analysis, analysis_status
-from core.music_timeline import timeline_status
+from ai_studio.cli import music_analysis
+from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.music import approve, import_audio, selected_track
+from ai_studio.core.music_analysis import analyze, apply_analysis, analysis_status
+from ai_studio.core.music_timeline import timeline_status
 from tests.unit.test_music_timeline import _project
 
 
@@ -109,20 +109,20 @@ class MusicAnalysisTests(unittest.TestCase):
             apply_analysis(self.root, draft["analysis_id"], draft["project_revision"])
 
     def test_change_during_analysis_does_not_publish(self):
-        from core.music_analysis import propose
+        from ai_studio.core.music_analysis import propose
         def concurrent_change(*args, **kwargs):
             result = propose(*args, **kwargs)
             self.project["title"] = "分析中改稿"
             self.save()
             return result
-        with patch("core.music_analysis.propose", side_effect=concurrent_change):
+        with patch("ai_studio.core.music_analysis.propose", side_effect=concurrent_change):
             with self.assertRaisesRegex(ValueError, "工程修订"):
                 analyze(self.root)
         self.assertEqual("empty", analysis_status(self.root)["status"])
 
     def test_optional_local_asr_mock_exact_timings_and_no_network_fallback(self):
         segments = self.transcript()
-        with patch("core.music_analysis.analysis._local_asr", return_value=segments) as mocked:
+        with patch("ai_studio.core.music_analysis.analysis._local_asr", return_value=segments) as mocked:
             draft = analyze(self.root, local_asr_model="explicit-local-weights")
         mocked.assert_called_once()
         self.assertEqual("local_asr_review_required", draft["asr"]["status"])

@@ -10,11 +10,11 @@ import unittest
 from unittest import mock
 import wave
 
-from core.asset_tasks.ledger import storage
-from core.media.utils import ffmpeg_bin, ffprobe_bin
-from core.project import director_voice as voice, director_voice_graph as graphs
-from core.project.director_init import initialize
-from core.director.dialogue import plan_dialogue
+from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin
+from ai_studio.core.project import director_voice as voice, director_voice_graph as graphs
+from ai_studio.core.project.director_init import initialize
+from ai_studio.core.director.dialogue import plan_dialogue
 
 
 def silence():
@@ -204,7 +204,7 @@ class VoiceTests(unittest.TestCase):
     def test_authorized_existing_wav_cli_and_stale_revision_fail(self):
         (self.root / "fixture.wav").write_bytes(self.audio)
         def call(*args):
-            result = subprocess.run([sys.executable, "-m", "cli.director_voice", str(self.root), *args],
+            result = subprocess.run([sys.executable, "-m", "ai_studio.cli.director_voice", str(self.root), *args],
                                     capture_output=True, encoding="utf-8", env=dict(os.environ, PYTHONIOENCODING="utf-8"),
                                     cwd=Path(__file__).resolve().parents[2], timeout=30)
             return result.returncode, json.loads(result.stdout)

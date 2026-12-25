@@ -10,12 +10,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from core.asset_tasks.ledger import storage
-from core.media.utils import ffmpeg_bin, ffprobe_bin
-from core.postprocess import media
-from core.production.pipeline import _bytes, _sha
-from core.video_sr import preflight, prepare, import_candidate
-from core.video_sr import graph
+from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin
+from ai_studio.core.postprocess import media
+from ai_studio.core.production.pipeline import _bytes, _sha
+from ai_studio.core.video_sr import preflight, prepare, import_candidate
+from ai_studio.core.video_sr import graph
 
 
 def combo(*options):
@@ -160,10 +160,10 @@ class SeedVR2ImportTests(unittest.TestCase):
                          media.audio_signature(self.root/result["path"],True))
 
     def test_cli_preflight_and_prepare_do_not_submit(self):
-        from cli import video_sr
+        from ai_studio.cli import video_sr
         def call(args):
             out=io.StringIO()
-            with patch("core.video_sr.LocalClient",return_value=self.api),redirect_stdout(out):
+            with patch("ai_studio.core.video_sr.LocalClient",return_value=self.api),redirect_stdout(out):
                 code=video_sr.main([str(self.root),*args])
             value=json.loads(out.getvalue())
             self.assertEqual(0,code,value)
@@ -204,7 +204,7 @@ class SeedVR2ImportTests(unittest.TestCase):
             import_candidate(self.root,plan["plan_id"],"job1",_sha(dest.read_bytes()),client=self.api)
 
     def test_native_output_missing_sar_normalized_with_same_pixels(self):
-        from core.video_sr.media import _pixel_hashes
+        from ai_studio.core.video_sr.media import _pixel_hashes
         plan,stage,dest=self.ready(offset=12,frames=12,sar="0")
         raw=media._probe(dest,["-show_streams"])["streams"][0]
         self.assertIn(raw.get("sample_aspect_ratio"),(None,"N/A","0:1"))

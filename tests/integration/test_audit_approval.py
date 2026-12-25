@@ -9,9 +9,9 @@ import sys
 import tempfile
 import unittest
 
-from core.review.quality import CandidateStore, QualityPending, ensure_storyboard_review
-from cli.review_shots import main as review_cli
-from cli.storyboard import main as preview_cli
+from ai_studio.core.review.quality import CandidateStore, QualityPending, ensure_storyboard_review
+from ai_studio.cli.review_shots import main as review_cli
+from ai_studio.cli.storyboard import main as preview_cli
 
 
 BASE = Path(__file__).resolve().parents[2]
@@ -70,7 +70,7 @@ class AuditApprovalTests(unittest.TestCase):
         self.assertEqual((folder / "index.html").read_bytes(), first_page)
         self.assertNotEqual(newer_folder, folder)
         for args in ([], [first], ["../invalid"]):
-            cp = subprocess.run([sys.executable, "-m", "cli.review_shots", str(self.root),
+            cp = subprocess.run([sys.executable, "-m", "ai_studio.cli.review_shots", str(self.root),
                                  "approve-storyboard", *args], cwd=BASE, capture_output=True, text=True, timeout=10)
             self.assertNotEqual(cp.returncode, 0)
             self.assertNotIn("Traceback", cp.stderr + cp.stdout)
@@ -104,7 +104,7 @@ class AuditApprovalTests(unittest.TestCase):
                                              str(folder.relative_to(self.root))]), 0)
 
     def test_visual_brief_distinguishes_absent_and_explicit_empty_cast(self):
-        from core.review.storyboard import visual_review_key
+        from ai_studio.core.review.storyboard import visual_review_key
         self.project["character_anchor"] = "Alice"
         shot = self.project["shots"][0]
         implicit = visual_review_key(self.project, shot, "image")

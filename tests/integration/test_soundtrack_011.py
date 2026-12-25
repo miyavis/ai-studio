@@ -12,10 +12,10 @@ import unittest
 from unittest import mock
 import wave
 
-from core import soundtrack
-from core.asset_tasks.ledger import storage
-from core.media.utils import ffmpeg_bin,ffprobe_bin
-from core.project.director_init import initialize
+from ai_studio.core import soundtrack
+from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.media.utils import ffmpeg_bin,ffprobe_bin
+from ai_studio.core.project.director_init import initialize
 
 RATE=48000
 
@@ -118,7 +118,7 @@ class SoundtrackTests(unittest.TestCase):
             self.assertGreater(at(3.5),at(2.5))  # overlapping two explicit ramps
         # Actual composer helper stages only the approved WAV, never the old
         # voice slot or BGM even if historic music config exists.
-        from core.production import director_compose
+        from ai_studio.core.production import director_compose
         plan_stub={"shots":[{"shot":{"narration":"测试用虚构旁白。"},
                      "dialogue":{"windows":[{"start_seconds":.5,"end_seconds":1.5}],
                                  "audio":{"path":"ignored.wav"}},
@@ -188,7 +188,7 @@ class SoundtrackTests(unittest.TestCase):
         self.assertFalse((self.root/f"output/soundtrack/mixes/{value['plan_id']}/mix.wav").exists())
 
     def test_candidate_import_and_explicit_selected_song(self):
-        from core.music import import_audio,approve
+        from ai_studio.core.music import import_audio,approve
         raw=fixture(8,1000);sha=storage.sha(raw)
         (self.root/"music.wav").write_bytes(raw)
         candidate=import_audio(self.root,"music.wav",sha,authorized=True,mode="song")
@@ -203,7 +203,7 @@ class SoundtrackTests(unittest.TestCase):
         self.assertEqual(value["cues"][0]["source"]["approval_id"],selected["approval_id"])
         # Selected song is not accidentally forced to be an instrumental BGM
         # in explicit Cue mode, and the old global BGM branch is disabled.
-        from core.asset_tasks.flows.intent import flow_intent
+        from ai_studio.core.asset_tasks.flows.intent import flow_intent
         self.assertIsNone(flow_intent(self.doc,self.root)["background_music"])
         self.assertTrue(flow_intent(self.doc,self.root)["formal_ready"])
 
@@ -236,7 +236,7 @@ class SoundtrackTests(unittest.TestCase):
         plan,targets=harness.render_videos()
         # Visual phase change must not invalidate a still-identical sound plan.
         self.assertEqual(mix,soundtrack.require_mix(harness.root))
-        from core.production import director_compose
+        from ai_studio.core.production import director_compose
         with mock.patch.object(director_compose,"_voice_slot",side_effect=AssertionError("voice duplicated")):
             result=harness.cli("compose",plan["plan_id"],"--selection",delivery.dump(targets),
                                "--destination","output/final-cues.mp4")
@@ -250,7 +250,7 @@ class SoundtrackTests(unittest.TestCase):
         raw=fixture(8,1000);sha=storage.sha(raw)
         (self.root/"cli-fixture.wav").write_bytes(raw)
         def call(*args):
-            r=subprocess.run([sys.executable,"-m","cli.soundtrack",str(self.root),*args],
+            r=subprocess.run([sys.executable,"-m","ai_studio.cli.soundtrack",str(self.root),*args],
                              cwd=Path(__file__).resolve().parents[2],capture_output=True,encoding="utf-8",
                              env=dict(os.environ,PYTHONIOENCODING="utf-8"),timeout=40)
             self.assertEqual(0,r.returncode,r.stderr or r.stdout[:1024])

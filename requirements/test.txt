@@ -1,0 +1,5 @@
+-r web.txt
+# Starlette in-process HTTP test client.
+httpx>=0.27,<1
+# Image decoding used by offline tests.
+Pillow

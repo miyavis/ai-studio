@@ -11,7 +11,7 @@ import unittest
 
 from PIL import Image
 
-from core.asset_tasks import ledger
+from ai_studio.core.asset_tasks import ledger
 
 
 class AssetLedgerTests(unittest.TestCase):
@@ -136,7 +136,7 @@ class AssetLedgerTests(unittest.TestCase):
         # The child exits while actually owning the OS lock, bypassing finally.
         program = """
 import os, sys
-from core.asset_tasks import ledger
+from ai_studio.core.asset_tasks import ledger
 task = {"task_id":"1"*64,"fingerprint":"2"*64,"kind":"character",
         "asset_id":"courier","variant":{"view":"front"},"dependencies":[]}
 with ledger.reserve_attempt(sys.argv[1],task,route_id="3"*64,dependency_pins={}):

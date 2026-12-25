@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from core.asset_tasks.dag import plan_asset_dag
+from ai_studio.core.asset_tasks.dag import plan_asset_dag
 
 
 def project(shots=None, requirements=None):
@@ -208,7 +208,7 @@ class AssetDagTests(unittest.TestCase):
         }}], [authored("prop", "青花瓷杯", {"state": "满"}, required_by=[1])])
         result = plan_asset_dag(p)
         self.assertEqual(result["status"], "ready", result)
-        from core.asset_tasks.ledger.lifecycle import task_record
+        from ai_studio.core.asset_tasks.ledger.lifecycle import task_record
         for task in result["tasks"]:
             self.assertEqual(task_record(task)["asset_id"], task["asset_id"])
 

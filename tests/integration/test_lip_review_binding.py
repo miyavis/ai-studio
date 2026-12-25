@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from cli.production import main
-from core.production import pipeline
+from ai_studio.cli.production import main
+from ai_studio.core.production import pipeline
 
 
 class LipReviewBindingTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class LipReviewBindingTests(unittest.TestCase):
         return rc, json.loads(output.getvalue())
 
     def test_qc_reports_current_audio_and_video_review_scope(self):
-        with patch("core.production.lip_sync_qc.inspect_lip_sync",
+        with patch("ai_studio.core.production.lip_sync_qc.inspect_lip_sync",
                    return_value={"status": "needs_review"}) as inspect:
             rc, outcome = self.invoke("lip-qc")
             self.assertEqual(2, rc, outcome)
@@ -63,7 +63,7 @@ class LipReviewBindingTests(unittest.TestCase):
     def test_identical_media_scope_different_measurement_or_roi_changes_review_id(self):
         roi = {"x": 0.25, "y": 0.25, "width": 0.25, "height": 0.25,
                "approved": True, "locked_framing": True, "video_sha256": "e" * 64}
-        with patch("core.production.lip_sync_qc.inspect_lip_sync",
+        with patch("ai_studio.core.production.lip_sync_qc.inspect_lip_sync",
                    return_value={"status": "needs_review", "timing_proxy": {"lag_seconds": 0.2}}) as inspect:
             first = self.invoke("lip-qc", "--roi", json.dumps(roi))[1]
             inspect.return_value["timing_proxy"]["lag_seconds"] = 0.25
@@ -79,7 +79,7 @@ class LipReviewBindingTests(unittest.TestCase):
         def revoke(*_args, **_kwargs):
             self.mocks["_review"].side_effect = pipeline.Blocked("approval revoked during decode")
             return {"status": "needs_review", "timing_proxy": {"lag": 0.2}}
-        with patch("core.production.lip_sync_qc.inspect_lip_sync", side_effect=revoke):
+        with patch("ai_studio.core.production.lip_sync_qc.inspect_lip_sync", side_effect=revoke):
             rc, outcome = self.invoke("lip-qc")
         self.assertEqual(2, rc)
         self.assertEqual("blocked", outcome["status"])
@@ -90,7 +90,7 @@ class LipReviewBindingTests(unittest.TestCase):
         def change(*_args, **_kwargs):
             self.candidate["artifact"]["sha256"] = "f" * 64
             return {"status": "needs_review", "timing_proxy": {"lag": 0.2}}
-        with patch("core.production.lip_sync_qc.inspect_lip_sync", side_effect=change):
+        with patch("ai_studio.core.production.lip_sync_qc.inspect_lip_sync", side_effect=change):
             rc, outcome = self.invoke("lip-qc")
         self.assertEqual(2, rc)
         self.assertEqual("blocked", outcome["status"])
@@ -98,7 +98,7 @@ class LipReviewBindingTests(unittest.TestCase):
 
     def test_roi_has_to_be_bound_to_actual_candidate_hash(self):
         roi = {"x": 0.25, "y": 0.25, "width": 0.25, "height": 0.25, "approved": True, "locked_framing": True}
-        with patch("core.production.lip_sync_qc.inspect_lip_sync", return_value={"status": "needs_review"}) as inspect:
+        with patch("ai_studio.core.production.lip_sync_qc.inspect_lip_sync", return_value={"status": "needs_review"}) as inspect:
             self.assertEqual("blocked", self.invoke("lip-qc", "--roi", json.dumps(roi))[1]["status"])
             roi["video_sha256"] = "7" * 64
             self.assertEqual("blocked", self.invoke("lip-qc", "--roi", json.dumps(roi))[1]["status"])
@@ -112,9 +112,9 @@ class LipReviewBindingTests(unittest.TestCase):
         params = ("--patch", json.dumps({"path": "patch.mkv", "sha256": "1" * 64, "approved": True}),
                   "--mask", json.dumps({"path": "roi.png", "sha256": "2" * 64, "approved": True}),
                   "--start-frame", 2, "--end-frame", 5)
-        with patch("core.production.lip_sync_qc.inspect_lip_sync", return_value={"status": "needs_review"}) as inspect, \
-             patch("core.production.mouth_repair.plan_mouth_repair", return_value={"status": "ready"}) as recipe, \
-             patch("core.production.mouth_repair.apply_mouth_repair", return_value={"status": "ready"}) as apply:
+        with patch("ai_studio.core.production.lip_sync_qc.inspect_lip_sync", return_value={"status": "needs_review"}) as inspect, \
+             patch("ai_studio.core.production.mouth_repair.plan_mouth_repair", return_value={"status": "ready"}) as recipe, \
+             patch("ai_studio.core.production.mouth_repair.apply_mouth_repair", return_value={"status": "ready"}) as apply:
             result = self.invoke("lip-qc")[1]
             review_id = result["lip_review_id"]
             evidence = json.dumps(result["lip_review_evidence"])
@@ -154,7 +154,7 @@ class LipReviewBindingTests(unittest.TestCase):
 
     def test_silence_has_review_scope_without_dsp(self):
         self.dialogue.update(mode="none", audio=None, speaker=None, mouth_visible=False, windows=[])
-        with patch("core.production.lip_sync_qc.inspect_lip_sync") as inspect:
+        with patch("ai_studio.core.production.lip_sync_qc.inspect_lip_sync") as inspect:
             rc, result = self.invoke("lip-qc")
         self.assertEqual(2, rc)
         self.assertEqual("needs_review", result["status"])
@@ -163,10 +163,10 @@ class LipReviewBindingTests(unittest.TestCase):
         inspect.assert_not_called()
 
     def test_repair_id_is_bound_to_exact_audio_scope(self):
-        from core.production import mouth_repair, video_commands
+        from ai_studio.core.production import mouth_repair, video_commands
 
         def scope():
-            with patch("core.production.lip_sync_qc.inspect_lip_sync", return_value={"status":"needs_review"}):
+            with patch("ai_studio.core.production.lip_sync_qc.inspect_lip_sync", return_value={"status":"needs_review"}):
                 result = video_commands.lip_qc(self.root, 1, self.aid)
             return {**{key: result[key] for key in ('lip_review_scope','lip_scope_id','lip_review_id','lip_review_evidence')},
                     "human_confirmed_defect": True}

@@ -3,9 +3,10 @@ import importlib
 from pathlib import Path
 import unittest
 
-from cli import run_comic, run_mv
-from core.comfy import client
-from core.project import schema
+from ai_studio.cli import run_comic, run_mv
+from tests.fixtures import legacy_comic, legacy_mv
+from ai_studio.core.comfy import client
+from ai_studio.core.project import schema
 
 ROOT = Path(__file__).resolve().parents[2]
 GROUPS = {
@@ -26,13 +27,13 @@ WORKFLOWS = {
 
 class PackageLayoutTests(unittest.TestCase):
     def test_core_modules_live_in_responsibility_packages(self):
-        self.assertEqual(sorted(p.name for p in (ROOT / "core").glob("*.py")), ["__init__.py"])
+        self.assertEqual(sorted(p.name for p in (ROOT / "src" / "ai_studio" / "core").glob("*.py")), ["__init__.py"])
         for group, modules in GROUPS.items():
             for module in modules:
                 with self.subTest(group=group, module=module):
-                    loaded = importlib.import_module(f"core.{group}.{module}")
+                    loaded = importlib.import_module(f"ai_studio.core.{group}.{module}")
                     path = Path(loaded.__file__).resolve()
-                    expected = ROOT / "core" / group / module
+                    expected = ROOT / "src" / "ai_studio" / "core" / group / module
                     self.assertIn(path, (expected.with_suffix(".py"), expected / "__init__.py"))
 
     def test_resource_paths_and_cli_workflow_paths_match_current_layout(self):
@@ -47,7 +48,10 @@ class PackageLayoutTests(unittest.TestCase):
             "TTS_QWEN3_CUSTOM_WF_PATH": "audio", "T2I_WF_PATH": "image",
             "H3_WF_PATH": "video", "H3_PIKA_WF_PATH": "video",
         }
-        for cli in (run_comic, run_mv):
+        for launcher in (run_comic, run_mv):
+            self.assertTrue(callable(launcher.main))
+            self.assertFalse(hasattr(launcher, '_legacy_main'))
+        for cli in (legacy_comic, legacy_mv):
             for attr, category in expected.items():
                 if hasattr(cli, attr):
                     path = getattr(cli, attr)

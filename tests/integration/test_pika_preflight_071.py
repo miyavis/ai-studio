@@ -8,10 +8,10 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from core.comfy import client as comfy
-from core.comfy.runner import video_graph
-from core.cache import render as render_cache
-from core.comfy import runner as wr
+from ai_studio.core.comfy import client as comfy
+from ai_studio.core.comfy.runner import video_graph
+from ai_studio.core.cache import render as render_cache
+from ai_studio.core.comfy import runner as wr
 
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows" / "video"

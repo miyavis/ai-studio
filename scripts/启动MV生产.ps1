@@ -5,4 +5,4 @@ $moduleArgs = @()
 if (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
     $moduleArgs += $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetDir)
 }
-exit (Invoke-StudioModule -StudioDir $StudioDir -Module 'cli.run_mv' -ModuleArgs $moduleArgs)
+exit (Invoke-StudioModule -StudioDir $StudioDir -Module 'ai_studio.cli.run_mv' -ModuleArgs $moduleArgs)

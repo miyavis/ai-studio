@@ -15,13 +15,13 @@ import wave
 
 try:
     from fastapi.testclient import TestClient
-    from web.app import create_app
+    from ai_studio.web.app import create_app
     HAVE_WEB = importlib.util.find_spec("httpx") is not None
 except ImportError:
     HAVE_WEB = False
 
-from core.music import graphs
-from core.music.config import intent
+from ai_studio.core.music import graphs
+from ai_studio.core.music.config import intent
 from tests.unit import test_music_candidates as music_fixture
 
 
@@ -126,7 +126,7 @@ class WorkbenchMusicTest(unittest.TestCase):
         approved = self.snapshot()
         self.assertEqual(approved["music_timeline"]["status"], "approved")
         self.assertNotEqual(snap["observation_revision"], approved["observation_revision"])
-        wait = subprocess.run([sys.executable, "-m", "cli.workbench_status", str(self.path), "wait",
+        wait = subprocess.run([sys.executable, "-m", "ai_studio.cli.workbench_status", str(self.path), "wait",
                                "--since", snap["state_revision"], "--timeout", "0"],
                               capture_output=True, text=True, timeout=10, check=True)
         self.assertEqual(json.loads(wait.stdout)["status"], "changed")
@@ -163,8 +163,8 @@ class WorkbenchMusicTest(unittest.TestCase):
         self.fail("workbench fixture job did not finish")
 
     def test_director_compose_job_owns_project_claim_and_catches_lost_revision(self):
-        from core.asset_tasks.ledger import storage
-        from web.job_records import PROJECT_CLAIM
+        from ai_studio.core.asset_tasks.ledger import storage
+        from ai_studio.web.jobs.records import PROJECT_CLAIM
 
         pid, aid = "3" * 64, "4" * 32
         fields = {"plan_id":pid, "selection":{"1":aid,"2":aid}, "destination":"output/正式成片.mp4"}
@@ -195,8 +195,8 @@ class WorkbenchMusicTest(unittest.TestCase):
                 guard_external()
             return {"status":"composed", "destination":destination}
 
-        with patch("core.production.director_compose.compose", side_effect=compose), \
-             patch("web.job_transport.native_loopback_transport", side_effect=AssertionError("not a GPU job")):
+        with patch("ai_studio.core.production.director_compose.compose", side_effect=compose), \
+             patch("ai_studio.web.jobs.transport.native_loopback_transport", side_effect=AssertionError("not a GPU job")):
             accepted = self.wait(self.send("director_compose", fields, jobs=True, expect=202))
             self.assertEqual(accepted["state"], "succeeded", accepted)
             self.assertEqual(accepted["result"]["destination"], fields["destination"])
@@ -218,7 +218,7 @@ class WorkbenchMusicTest(unittest.TestCase):
         api = music_fixture.FakeComfy(compiled, flac.read_bytes())
         api.hold = True
         fields = {"route_id":route, "mode":"song", "seed":12}
-        with patch("core.music.comfy_api.LocalMusicClient", return_value=api):
+        with patch("ai_studio.core.music.comfy_api.LocalMusicClient", return_value=api):
             pre = self.wait(self.send("music_preflight", fields, jobs=True, expect=202))
             self.assertEqual(pre["state"], "succeeded", pre)
             self.assertEqual(pre["result"]["route_id"], route)
@@ -265,7 +265,7 @@ class WorkbenchMusicTest(unittest.TestCase):
         api.disconnected = True
         fields = {"route_id": route, "mode": "song", "seed": 12,
                   "confirm_original": True, "accept_license": True}
-        with patch("core.music.comfy_api.LocalMusicClient", return_value=api):
+        with patch("ai_studio.core.music.comfy_api.LocalMusicClient", return_value=api):
             job = self.wait(self.send("music_render", fields, jobs=True, expect=202))
             self.assertEqual(job["state"], "uncertain")
             api.result.clear()
@@ -273,7 +273,7 @@ class WorkbenchMusicTest(unittest.TestCase):
         uncertain = next(row for row in self.snapshot()["music"]["candidates"] if row["state"] == "unconfirmed")
         request = {k:uncertain[k] for k in ("candidate_id", "pending_sha256")} | {
             "checked_queue_history": True, "reason": "人工核对原历史与队列，未发现作业"}
-        with patch("core.music.comfy_api.LocalMusicClient", side_effect=AssertionError("cannot contact ComfyUI")):
+        with patch("ai_studio.core.music.comfy_api.LocalMusicClient", side_effect=AssertionError("cannot contact ComfyUI")):
             self.send("music_abandon", request | {"checked_queue_history":False}, expect=400)
             self.send("music_abandon", request | {"pending_sha256":"0"*64}, expect=400)
             ended = self.send("music_abandon", request)
@@ -287,12 +287,12 @@ class WorkbenchMusicTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires media fixture tools")
 class WorkbenchDirectorRouteTest(unittest.TestCase):
     def test_pika_approved_web_render_recover_and_actual_review_evidence(self):
-        from core.comfy.runner import video_dialogue as packet
+        from ai_studio.core.comfy.runner import video_dialogue as packet
         from tests.integration import test_director_011_delivery as fixture
-        from web.jobs import JobManager
-        from web.job_next import next_actions
-        from web.read_model import project_snapshot
-        from web.action_evidence import production_evidence
+        from ai_studio.web.jobs.manager import JobManager
+        from ai_studio.web.jobs.next_actions import next_actions
+        from ai_studio.web.reads.model import project_snapshot
+        from ai_studio.web.actions.evidence import production_evidence
 
         fx = fixture.DirectorEndToEnd()
         fx.setUp()
@@ -315,7 +315,7 @@ class WorkbenchDirectorRouteTest(unittest.TestCase):
                           "shots":[shot]})
         still = fx.plan_and_approve()
         stills = fx.fake("workflows/production_qwen_ref_api.json")
-        with patch("core.production.routing.LocalVisualClient", return_value=stills):
+        with patch("ai_studio.core.production.routing.LocalVisualClient", return_value=stills):
             first = fx.cli("render", 1, still["plan_id"])
         fx.cli("advance", still["plan_id"], "--selection", json.dumps({"1":first["attempt_id"]}))
         plan = fx.plan_and_approve()
@@ -351,12 +351,12 @@ class WorkbenchDirectorRouteTest(unittest.TestCase):
                 time.sleep(0.02)
             self.fail("Web director job did not terminate")
 
-        with (patch("core.comfy.client.input_dir", return_value=target),
-              patch("core.comfy.client.output_dir", return_value=remote),
-              patch("core.comfy.client.endpoint", return_value="http://127.0.0.1:8188"),
-              patch("core.comfy.client.object_info", return_value=fixture._caps(graph)),
-              patch("core.production.routing.LocalVisualClient", return_value=service),
-              patch("web.job_progress.verified_queue_progress", return_value={})):
+        with (patch("ai_studio.core.comfy.client.input_dir", return_value=target),
+              patch("ai_studio.core.comfy.client.output_dir", return_value=remote),
+              patch("ai_studio.core.comfy.client.endpoint", return_value="http://127.0.0.1:8188"),
+              patch("ai_studio.core.comfy.client.object_info", return_value=fixture._caps(graph)),
+              patch("ai_studio.core.production.routing.LocalVisualClient", return_value=service),
+              patch("ai_studio.web.jobs.progress.verified_queue_progress", return_value={})):
             with patch.object(service, "wait", side_effect=OSError("synthetic lost reply after submission")):
                 accepted = run("production_render", shot_id=1, plan_id=pid)
             self.assertEqual(accepted["state"], "submitted", accepted)
@@ -370,7 +370,7 @@ class WorkbenchDirectorRouteTest(unittest.TestCase):
                     return service.wait(job)
                 def read_output(self, entry):
                     return clip
-            with patch("core.production.durable.HistoryClient", History):
+            with patch("ai_studio.core.production.durable.HistoryClient", History):
                 recovered = run("production_recover", shot_id=1, plan_id=pid,
                                 attempt_id=accepted["result"]["attempt_id"])
             self.assertEqual(recovered["state"], "succeeded", recovered)

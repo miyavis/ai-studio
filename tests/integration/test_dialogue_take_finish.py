@@ -9,9 +9,9 @@ import unittest
 from unittest.mock import patch
 
 from tests.unit import test_dialogue_take_binding as fixtures
-from core.comfy.runner.video_dialogue import plan_take,prepare_take,stage_take
-from core.comfy.runner.video_dialogue_finish import finish_take,review_take
-from cli.dialogue_take import main
+from ai_studio.core.comfy.runner.video_dialogue import plan_take,prepare_take,stage_take
+from ai_studio.core.comfy.runner.video_dialogue_finish import finish_take,review_take
+from ai_studio.cli.dialogue_take import main
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'requires FFmpeg/FFprobe')
 class FinishTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class FinishTests(unittest.TestCase):
                                   'outputs':{'7':{'images':[{'type':'output','subfolder':'dialogue_take',
                                                             'filename':self.name}]}}}}
         self.inputs=self.root/'server-input';self.inputs.mkdir()
-        for target,val in [('core.comfy.client.endpoint','http://127.0.0.1:8188'),('core.comfy.client.output_dir',self.out),('core.comfy.client.input_dir',self.inputs),('core.comfy.client._get_json',self.history)]:
+        for target,val in [('ai_studio.core.comfy.client.endpoint','http://127.0.0.1:8188'),('ai_studio.core.comfy.client.output_dir',self.out),('ai_studio.core.comfy.client.input_dir',self.inputs),('ai_studio.core.comfy.client._get_json',self.history)]:
             p=patch(target,return_value=val); p.start(); self.addCleanup(p.stop)
         stage_take(self.root,1,self.id)
 
@@ -56,7 +56,7 @@ class FinishTests(unittest.TestCase):
     def test_prepared_graph_tamper_blocks_before_history(self):
         folder=self.root/'output/dialogue_takes/001'/self.id
         (folder/'graph_api.json').write_text('{}')
-        with patch('core.comfy.client._get_json') as get,self.assertRaises(ValueError):
+        with patch('ai_studio.core.comfy.client._get_json') as get,self.assertRaises(ValueError):
             finish_take(self.root,1,self.id,self.job,self.sha)
         get.assert_not_called()
 
@@ -74,7 +74,7 @@ class FinishTests(unittest.TestCase):
         self.assertNotIn('lip_review_id',normal)
         self.assertFalse(normal['formal_repair_credential'])
         self.assertIn('take_review_id',normal)
-        with patch('core.production.lip_sync_qc.inspect_lip_sync',return_value={'status':'blocked'}):
+        with patch('ai_studio.core.production.lip_sync_qc.inspect_lip_sync',return_value={'status':'blocked'}):
             blocked=review_take(self.root,1,self.id,self.job,self.sha)
         self.assertNotIn('take_review_id',blocked)
         self.assertEqual(blocked['take_scope_id'],normal['take_scope_id'])

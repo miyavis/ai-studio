@@ -11,9 +11,9 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from core.asset_tasks.dag import plan_asset_dag
-from core.asset_tasks.render import plan_asset_render, render_asset
-from core.production import routing
+from ai_studio.core.asset_tasks.dag import plan_asset_dag
+from ai_studio.core.asset_tasks.render import plan_asset_render, render_asset
+from ai_studio.core.production import routing
 
 
 class AssetRenderTest(unittest.TestCase):

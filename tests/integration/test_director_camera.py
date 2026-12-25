@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from core.production import pipeline, routing, assets
+from ai_studio.core.production import pipeline, routing, assets
 
 
 class CameraProductionTests(unittest.TestCase):
@@ -156,7 +156,7 @@ class CameraProductionTests(unittest.TestCase):
         self.assertIsNone(route["director_camera"]["approved_prompt"])
 
     def previs_fixture(self):
-        from core.director.previs import export_previs
+        from ai_studio.core.director.previs import export_previs
         camera={"position":[0,-5,1],"target":[0,0,1],"focal_length_mm":36}
         scene={"canvas":{"width":160,"height":96},"near":0.2,"far":15,
                "actors":[{"id":"proxy","position":[0,0,0]}]}

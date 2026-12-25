@@ -10,9 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
-from core.production.assets import plan_assets
-from core.production.qc import inspect_shot
-from core.production.routing import plan_route
+from ai_studio.core.production.assets import plan_assets
+from ai_studio.core.production.qc import inspect_shot
+from ai_studio.core.production.routing import plan_route
 from tests.unit.test_qwen_visual_080 import fixture
 
 
@@ -71,7 +71,7 @@ class ShotRepairTests(unittest.TestCase):
         return plan_route(self.project, shot, self.root, plan_assets(self.project, shot, self.root))
 
     def repair(self, defect, **kw):
-        from core.production.repair import plan_shot_repair
+        from ai_studio.core.production.repair import plan_shot_repair
 
         return plan_shot_repair(self.project, self.shot, self.root, self.route,
                                 self.attempt, defect, attempts=kw.pop("attempts", 1), plan_id="a" * 64, **kw)
@@ -200,7 +200,7 @@ class ShotRepairTests(unittest.TestCase):
         self.assertIsNone(result["full_quality"])
 
     def test_cli_candidate_approval_and_immutability(self):
-        from cli.production import main
+        from ai_studio.cli.production import main
         from tests.integration.test_production_integration import Service
 
         graph = {
@@ -233,7 +233,7 @@ class ShotRepairTests(unittest.TestCase):
         run("review", plan_id)
         run("approve", plan_id)
         service = Service(self.artifact.read_bytes())
-        with patch("core.production.routing.LocalVisualClient", return_value=service):
+        with patch("ai_studio.core.production.routing.LocalVisualClient", return_value=service):
             take = run("render", "1", plan_id)
             original = {path: digest(path) for path in self.root.rglob("*") if path.is_file()}
             params = ("repair-plan", "1", take["attempt_id"], "prop", "--workflow", "qwen-repair",
@@ -289,7 +289,7 @@ class ShotRepairTests(unittest.TestCase):
         self.assertEqual(self.repair("face", repair_assets={"mask": self.asset(self.mask)})["status"], "blocked")
 
     def test_video_advice_only_on_real_silent_candidate_with_wired_motion_prompt(self):
-        from core.media.utils import ffprobe_bin, run_ffmpeg
+        from ai_studio.core.media.utils import ffprobe_bin, run_ffmpeg
 
         if not ffprobe_bin():
             self.skipTest("ffprobe is required for real silent-video QC")
@@ -424,7 +424,7 @@ class ShotRepairTests(unittest.TestCase):
         self.assertEqual(advised["status"], "ready", advised)
 
     def test_qc_luma_comparison_respects_explicit_continuity_group_boundaries(self):
-        from core.production.qc import summarize_qc
+        from ai_studio.core.production.qc import summarize_qc
 
         for name, level in (("dim.png", 45), ("bright.png", 200)):
             Image.new("RGB", (96, 96), (level, level, level)).save(self.root / name)

@@ -2,9 +2,9 @@
 import copy
 import unittest
 
-from core.director.previs.geometry import Lens
-from core.director.previs.scene import normalize_previs
-from core.director.previs.render import render
+from ai_studio.core.director.previs.geometry import Lens
+from ai_studio.core.director.previs.scene import normalize_previs
+from ai_studio.core.director.previs.render import render
 
 
 CAM = dict(position=[0, -5, 1], target=[0, 0, 1], focal_length_mm=36,

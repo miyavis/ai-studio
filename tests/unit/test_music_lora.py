@@ -8,9 +8,9 @@ import shutil
 import tempfile
 import unittest
 
-from core import music
-from core.music import graphs, lora
-from core.music.config import ROUTES, intent
+from ai_studio.core import music
+from ai_studio.core.music import graphs, lora
+from ai_studio.core.music.config import ROUTES, intent
 from tests.unit.test_music_candidates import FakeComfy, _capabilities, _project, _wav
 
 _NATIVE = b"""if isinstance(model, comfy.model_base.ACEStep15):

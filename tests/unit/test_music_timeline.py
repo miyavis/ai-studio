@@ -6,8 +6,8 @@ import unittest
 from unittest.mock import patch
 import wave
 
-from cli import mv_timeline
-from core.music_timeline import (
+from ai_studio.cli import mv_timeline
+from ai_studio.core.music_timeline import (
     TimelineError,
     approve_timeline,
     compile_timeline,
@@ -195,7 +195,7 @@ class MusicTimelineApprovalTests(unittest.TestCase):
             wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
             wav.writeframes(bytes(15 * 8000 * 2))
         self.track["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-        selection = patch("core.music_timeline.evidence._selected_track", side_effect=self._selected)
+        selection = patch("ai_studio.core.music_timeline.evidence._selected_track", side_effect=self._selected)
         self.selection = selection.start()
         self.addCleanup(selection.stop)
 

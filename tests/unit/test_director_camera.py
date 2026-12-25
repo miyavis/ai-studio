@@ -1,7 +1,7 @@
 """Deterministic directing and cross-shot continuity, not image recognition."""
 import unittest
-from core.director.camera import normalize_camera, still_direction
-from core.director.sequence import review_sequence
+from ai_studio.core.director.camera import normalize_camera, still_direction
+from ai_studio.core.director.sequence import review_sequence
 
 
 class CameraTests(unittest.TestCase):

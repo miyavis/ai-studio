@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from core.production import video_continuity as qc
+from ai_studio.core.production import video_continuity as qc
 
 
 def gray(value):
@@ -85,7 +85,7 @@ class ContinuityArtifactTests(unittest.TestCase):
         self.frames = samples([80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 90])
 
     def test_verifies_pin_before_probing_and_checks_candidate_after_decode(self):
-        with patch("core.production.qc._probe_video", return_value=self.meta) as probe:
+        with patch("ai_studio.core.production.qc._probe_video", return_value=self.meta) as probe:
             out = qc.inspect_video_continuity(self.root, dict(self.pin, sha256="0" * 64))
         self.assertEqual(out["status"], "blocked")
         probe.assert_not_called()
@@ -93,13 +93,13 @@ class ContinuityArtifactTests(unittest.TestCase):
         def changed(*args, **kwargs):
             self.file.write_bytes(b"substitution")
             return self.frames
-        with patch("core.production.qc._probe_video", return_value=self.meta), patch.object(qc, "_decode_samples", side_effect=changed):
+        with patch("ai_studio.core.production.qc._probe_video", return_value=self.meta), patch.object(qc, "_decode_samples", side_effect=changed):
             out = qc.inspect_video_continuity(self.root, self.pin)
         self.assertEqual(out["status"], "blocked")
         self.assertNotIn("metrics", out)
 
     def test_sample_timestamps_pin_and_manual_review_basis(self):
-        with patch("core.production.qc._probe_video", return_value=self.meta), patch.object(qc, "_decode_samples", return_value=self.frames):
+        with patch("ai_studio.core.production.qc._probe_video", return_value=self.meta), patch.object(qc, "_decode_samples", return_value=self.frames):
             out = qc.inspect_video_continuity(self.root, self.pin)
         self.assertEqual(out["candidate"]["sha256"], self.pin["sha256"])
         self.assertEqual(out["sampling"]["source_fps"], 24)
@@ -113,7 +113,7 @@ class ContinuityArtifactTests(unittest.TestCase):
         prev = self.root / "previous.mp4"
         prev.write_bytes(b"previous")
         prior = {"path": prev.name, "sha256": hashlib.sha256(b"previous").hexdigest()}
-        with patch("core.production.qc._probe_video", return_value=self.meta), patch.object(qc, "_decode_samples", return_value=self.frames), patch.object(qc, "_decode_tail", return_value=(1.95, gray(190))):
+        with patch("ai_studio.core.production.qc._probe_video", return_value=self.meta), patch.object(qc, "_decode_samples", return_value=self.frames), patch.object(qc, "_decode_tail", return_value=(1.95, gray(190))):
             out = qc.inspect_video_continuity(self.root, self.pin, previous=prior, expected_cut=True)
         self.assertEqual(out["transition"]["previous"]["sha256"], prior["sha256"])
         self.assertEqual(out["transition"]["previous_time_seconds"], 1.95)
@@ -121,14 +121,14 @@ class ContinuityArtifactTests(unittest.TestCase):
         self.assertNotIn("cross_shot_lighting_proxy", [r["code"] for r in out["findings"]])
 
     def test_few_actual_samples_stays_inconclusive(self):
-        with patch("core.production.qc._probe_video", return_value=self.meta), patch.object(qc, "_decode_samples", return_value=self.frames[:1]):
+        with patch("ai_studio.core.production.qc._probe_video", return_value=self.meta), patch.object(qc, "_decode_samples", return_value=self.frames[:1]):
             out = qc.inspect_video_continuity(self.root, self.pin)
         self.assertEqual(out["status"], "needs_review")
         self.assertIn("insufficient_samples", [m["code"] for m in out["findings"]])
 
     def test_real_silent_visual_frames_keep_exact_pts_and_endpoints(self):
         import subprocess
-        from core.media.utils import ffmpeg_bin, ffprobe_bin
+        from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin
 
         ffmpeg = ffmpeg_bin()
         if not ffmpeg or not ffprobe_bin():

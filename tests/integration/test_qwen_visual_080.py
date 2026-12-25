@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 
 from PIL import Image
-from core.production import routing
-from core.production.assets import plan_assets
+from ai_studio.core.production import routing
+from ai_studio.core.production.assets import plan_assets
 from tests.unit.test_qwen_visual_080 import fixture
 
 
@@ -86,7 +86,7 @@ class QwenVisualRoutes(unittest.TestCase):
                 self.graph = before
 
     def test_candidate_validator_guards_real_black_area_and_dimensions(self):
-        from core.production.qwen_visual import verify_repair_pixels
+        from ai_studio.core.production.qwen_visual import verify_repair_pixels
         self.repair()
         source, mask = self.root / "front.png", self.root / "mask.png"
         with Image.open(source) as original:

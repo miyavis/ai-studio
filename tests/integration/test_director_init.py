@@ -9,9 +9,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from core.asset_tasks.ledger import storage
-from core.project.director_init import initialize
-from core.project.director_workflows import still_registrations
+from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.project.director_init import initialize
+from ai_studio.core.project.director_workflows import still_registrations
 
 
 def project():
@@ -113,7 +113,7 @@ class DirectorInit(unittest.TestCase):
         self.assertEqual(authored["production"]["flow"]["scenes"],
                          preview["proposed_production"]["flow"]["scenes"])
         self.apply("comic", preview)
-        from core.production.pipeline import plan_project
+        from ai_studio.core.production.pipeline import plan_project
         plan = plan_project(self.root)
         self.assertEqual("ready", plan["status"], plan["shots"][0]["blocked_reasons"])
         self.assertEqual("stills", plan["director_phase"])
@@ -125,7 +125,7 @@ class DirectorInit(unittest.TestCase):
                                "keyframe_t2i_prompt": "A fictional quiet empty room.",
                                "h3_motion_prompt": "Window curtains drift gently."}],
                     "production": {"flow": {"scenes": [{"id": "a", "shot_ids": [1]}]}}})
-        args = [sys.executable, "-m", "cli.production", str(self.root)]
+        args = [sys.executable, "-m", "ai_studio.cli.production", str(self.root)]
         def call(*tail):
             result = subprocess.run(args + list(tail), capture_output=True, encoding="utf-8",
                                     env=dict(os.environ, PYTHONIOENCODING="utf-8"),
@@ -147,7 +147,7 @@ class DirectorInit(unittest.TestCase):
                                            applied["project_revision"])["status"])
 
     def test_bootstrap_backend_selection_and_conflicts(self):
-        from core.comfy import client
+        from ai_studio.core.comfy import client
         with mock.patch.dict(client.CFG, {"h3_backend": "pika_h3_ref2va"}):
             for kind, authored, route in (
                     ("mv", {}, "pika-dialogue-take"),
@@ -239,12 +239,16 @@ class DirectorInit(unittest.TestCase):
 
     def test_shared_workbench_claim_prevents_writes(self):
         preview = self.preview()
+        # Windows denies reads of the locked byte. Create the lock and take
+        # snapshots outside the held lock; still exercise the real busy guard.
         with storage.claim(self.root, "output/workbench/jobs", create=True) as locked:
             self.assertTrue(locked)
-            before = self.snapshot()
+        before = self.snapshot()
+        with storage.claim(self.root, "output/workbench/jobs", create=False) as locked:
+            self.assertTrue(locked)
             with self.assertRaisesRegex(ValueError, "已有工作台"):
                 self.apply(preview=preview)
-            self.assertEqual(before, self.snapshot())
+        self.assertEqual(before, self.snapshot())
 
     def test_hardlink_project_rejected(self):
         try:
@@ -255,8 +259,8 @@ class DirectorInit(unittest.TestCase):
             self.preview()
 
     def test_asset_tasks_require_explicit_qwen_research_before_any_post(self):
-        from core.asset_tasks.dag import plan_asset_dag
-        from core.asset_tasks.render import plan_asset_render, render_asset
+        from ai_studio.core.asset_tasks.dag import plan_asset_dag
+        from ai_studio.core.asset_tasks.render import plan_asset_render, render_asset
 
         requirement = {"kind": "prop", "asset_id": "cup", "variant": {"view": "front"},
                        "prompt": "An original blue ceramic cup.", "required_by": [1],
@@ -291,7 +295,7 @@ class DirectorInit(unittest.TestCase):
             self.assertEqual("ready", plan_asset_render(self.root, tid)["status"])
 
     def test_qwen_model_loader_detection_not_shared_qwen_text_encoder(self):
-        from core.asset_tasks.render import _requires_qwen_research
+        from ai_studio.core.asset_tasks.render import _requires_qwen_research
         self.assertTrue(_requires_qwen_research({"a": {"class_type": "UNETLoader",
             "inputs": {"unet_name": r"qwen\qwen_image_2.1_bf16.safetensors"}}}))
         self.assertTrue(_requires_qwen_research({"a": {"class_type": "ModelPatchLoader",

@@ -3,8 +3,8 @@ import unittest
 from PIL import Image
 from unittest.mock import patch
 
-from core.asset_tasks import gate
-from core.production import pipeline, routing
+from ai_studio.core.asset_tasks import gate
+from ai_studio.core.production import pipeline, routing
 from tests.integration import test_asset_flows_pipeline as fixtures
 
 

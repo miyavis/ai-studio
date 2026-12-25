@@ -15,8 +15,8 @@ class CliLayoutTests(unittest.TestCase):
         for name in ENTRY_POINTS:
             with self.subTest(name=name):
                 self.assertFalse((ROOT / f"{name}.py").exists())
-                module = importlib.import_module(f"cli.{name}")
-                self.assertEqual(Path(module.__file__).resolve(), ROOT / "cli" / f"{name}.py")
+                module = importlib.import_module(f"ai_studio.cli.{name}")
+                self.assertEqual(Path(module.__file__).resolve(), ROOT / "src" / "ai_studio" / "cli" / f"{name}.py")
                 self.assertTrue(callable(module.main))
 
     def test_module_commands_can_be_invoked_from_repo_root(self):
@@ -27,10 +27,10 @@ class CliLayoutTests(unittest.TestCase):
                 pipeline = name in ("run_comic", "run_mv")
                 option = "--invalid-cli-option" if pipeline else "--help"
                 result = subprocess.run(
-                    [sys.executable, "-m", f"cli.{name}", option],
+                    [sys.executable, "-m", f"ai_studio.cli.{name}", option],
                     cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
                 )
                 self.assertEqual(result.returncode, 1 if pipeline else 0, result.stderr + result.stdout)
                 self.assertNotIn("Traceback", result.stderr)
                 if pipeline:
-                    self.assertIn(f"python -m cli.{name}", result.stdout)
+                    self.assertIn(f"python -m ai_studio.cli.{name}", result.stdout)

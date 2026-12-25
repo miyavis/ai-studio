@@ -16,9 +16,10 @@ import unittest
 import urllib.request
 from unittest.mock import MagicMock, Mock, patch
 
-from cli import workbench_status
-from core.asset_tasks.ledger import storage
-from web import job_actions, job_legacy, job_monitor, job_progress, job_records, job_transport, jobs, read_model
+from ai_studio.cli import workbench_status
+from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.web.jobs import actions as job_actions, legacy as job_legacy, monitor as job_monitor, progress as job_progress, records as job_records, transport as job_transport, manager as jobs
+from ai_studio.web.reads import model as read_model
 from tests.integration import test_asset_commands as asset_fixture
 from tests.integration import test_production_integration as visual_fixture
 
@@ -222,7 +223,7 @@ class JobTests(_JobFixture, unittest.TestCase):
 
     def test_subprocess_claim_blocks_job_in_another_process(self):
         action = self.request("asset_render_plan", task_id="a"*64)
-        code = ("from pathlib import Path; import sys; from core.asset_tasks.ledger import storage;"
+        code = ("from pathlib import Path; import sys; from ai_studio.core.asset_tasks.ledger import storage;"
                 "\nwith storage.claim(Path(sys.argv[1]),'output/workbench/jobs',create=True) as lock:"
                 "\n print(int(lock),flush=True); sys.stdin.readline()")
         with subprocess.Popen([sys.executable, "-c", code, str(self.root)], text=True,
@@ -280,7 +281,7 @@ class NativeJobTests(_JobFixture, unittest.TestCase):
         self.root = self.fx.root
 
     def test_real_approval_chain_fake_gpu_success_and_explicit_new_take(self):
-        from core.production import pipeline, routing
+        from ai_studio.core.production import pipeline, routing
         plan = pipeline.plan_project(self.root)
         pid = plan["plan_id"]
         with patch.object(routing, "LocalVisualClient", return_value=self.fx.service):
@@ -304,7 +305,7 @@ class NativeJobTests(_JobFixture, unittest.TestCase):
             self.assertEqual(len(self.fx.service.jobs), 2)
 
     def test_native_submitted_recovery_gets_original_and_never_resubmits(self):
-        from core.production import durable, pipeline, routing
+        from ai_studio.core.production import durable, pipeline, routing
         plan = pipeline.plan_project(self.root)
         pid = plan["plan_id"]
         pipeline.review_project(self.root, pid)
@@ -336,7 +337,7 @@ class NativeJobTests(_JobFixture, unittest.TestCase):
         self.assertEqual(len(service.jobs), 1)
 
     def test_untrusted_media_alias_introduced_after_preflight_is_never_uploaded(self):
-        from core.production import pipeline, routing
+        from ai_studio.core.production import pipeline, routing
         pid = pipeline.plan_project(self.root)["plan_id"]
         pipeline.review_project(self.root,pid)
         pipeline.review_project(self.root,pid,approve=True)
@@ -360,7 +361,7 @@ class NativeJobTests(_JobFixture, unittest.TestCase):
         fake.submit.assert_not_called()
 
     def test_real_web_entry_declines_redirected_backend_even_with_proxy_env(self):
-        from core.production import pipeline
+        from ai_studio.core.production import pipeline
         pid = pipeline.plan_project(self.root)["plan_id"]
         pipeline.review_project(self.root, pid)
         pipeline.review_project(self.root, pid, approve=True)
@@ -377,7 +378,7 @@ class NativeJobTests(_JobFixture, unittest.TestCase):
         self.assertEqual(requests, [("GET", "/object_info")])
 
     def test_project_progress_matches_durable_binding_without_exposing_other_jobs(self):
-        from core.production import pipeline, routing
+        from ai_studio.core.production import pipeline, routing
         pid = pipeline.plan_project(self.root)["plan_id"]
         pipeline.review_project(self.root, pid)
         pipeline.review_project(self.root, pid, approve=True)
@@ -448,7 +449,7 @@ class LegacyRealEntryTests(_JobFixture, unittest.TestCase):
         self.write({"kind": "comic", "quality": {"enabled": True},
                     "shots": [{"shot_id": 1, "keyframe_t2i_prompt": "garden"}]})
         action = self.request("quality_render_images", mode="comic")
-        with patch("core.comfy.client.queue_prompt", side_effect=AssertionError("legacy POST")):
+        with patch("ai_studio.core.comfy.client.queue_prompt", side_effect=AssertionError("legacy POST")):
             with self.assertRaisesRegex(ValueError, "导演台"):
                 self.manager.start(self.root, action)
         self.assertEqual(self.manager.status(self.root), [])
@@ -477,7 +478,7 @@ class AgentTests(unittest.TestCase):
                 workbench_status.main([str(root), "wait", "--timeout", "61"])
 
     def test_formal_without_flow_suggests_render_then_qc_and_does_not_run_either(self):
-        from core.production import pipeline
+        from ai_studio.core.production import pipeline
         fx=visual_fixture.ProductionIntegrationTests()
         fx.setUp()
         self.addCleanup(fx.doCleanups)

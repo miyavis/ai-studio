@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from PIL import Image
-from core.asset_tasks import gate
+from ai_studio.core.asset_tasks import gate
 
 
 def fixture(root):
@@ -30,7 +30,7 @@ class TaskGateTests(unittest.TestCase):
             s=gate.asset_status(project,root,dag=dag)
             self.assertEqual([t['status'] for t in s['tasks']],['approved','pending'])
             self.assertEqual(s['tasks'][1]['dependency_pins']['a'*64]['sha256'],ref['sha256'])
-            with patch('core.asset_tasks.gate.plan_asset_dag',return_value=dag):
+            with patch('ai_studio.core.asset_tasks.gate.plan_asset_dag',return_value=dag):
                 plan={'refs':[{'path':'hero.png','sha256':ref['sha256'],'asset_id':'hero','kind':'character'}]}
                 self.assertEqual(gate.shot_gate(project,project['shots'][0],root,plan)['status'],'ready')
                 self.assertEqual(gate.shot_gate(project,project['shots'][1],root,{'refs':[]})['status'],'blocked')
@@ -47,7 +47,7 @@ class TaskGateTests(unittest.TestCase):
     def test_claimed_generated_provenance_cannot_be_treated_as_import(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); project,dag,ref=fixture(root); ref['asset_task']={'task_id':'a'*64,'fingerprint':'0'*64}
-            with patch('core.asset_tasks.gate._verify_generated',side_effect=ValueError('stale provenance')):
+            with patch('ai_studio.core.asset_tasks.gate._verify_generated',side_effect=ValueError('stale provenance')):
                 self.assertEqual(gate.asset_status(project,root,dag=dag)['tasks'][0]['status'],'stale')
 
     def test_imported_derived_asset_freezes_dependency_pins(self):

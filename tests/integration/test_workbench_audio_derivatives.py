@@ -25,7 +25,7 @@ class WebAnalysisLoraTests(unittest.TestCase):
         fx = self.fx
         picked = fx.lock(fx.import_file("silence", 0))
         first = fx.snapshot()
-        with patch("web.job_transport.native_loopback_transport", side_effect=AssertionError("offline analysis")):
+        with patch("ai_studio.web.jobs.transport.native_loopback_transport", side_effect=AssertionError("offline analysis")):
             result = fx.wait(fx.send("analysis_create", {"transcript":None}, jobs=True, expect=202))
         self.assertEqual(result["state"], "succeeded", result)
         aid = result["result"]["analysis_id"]
@@ -57,8 +57,8 @@ class WebAnalysisLoraTests(unittest.TestCase):
 class SeriesCueWebTests(unittest.TestCase):
     def test_series_digest_preview_import_cue_approve_mix(self):
         from fastapi.testclient import TestClient
-        from web.app import create_app
-        from core.project.director_init import initialize
+        from ai_studio.web.app import create_app
+        from ai_studio.core.project.director_init import initialize
 
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp)/"projects"
@@ -110,7 +110,7 @@ class SeriesCueWebTests(unittest.TestCase):
                 timeline=snapshot()["soundtrack"]["timeline"]
                 self.assertEqual(timeline["status"],"needs_approval",timeline)
                 action("soundtrack_approve",{"plan_id":timeline["plan_id"]})
-                with patch("web.job_transport.native_loopback_transport",side_effect=AssertionError("offline cue mix")):
+                with patch("ai_studio.web.jobs.transport.native_loopback_transport",side_effect=AssertionError("offline cue mix")):
                     ack=action("soundtrack_mix",{"plan_id":timeline["plan_id"]},jobs=True,expected=202)
                     for _ in range(300):
                         job=next(r for r in client.get("/api/jobs",params=params).json()["jobs"] if r["job_id"]==ack["job_id"])
@@ -127,9 +127,9 @@ class SeriesCueWebTests(unittest.TestCase):
 class WebPostprocessTests(unittest.TestCase):
     def test_preview_then_real_offline_derivative(self):
         from tests.integration import test_postprocess_011 as fixture
-        from web.actions import execute_action
-        from web.jobs import JobManager
-        from web.read_model import project_snapshot
+        from ai_studio.web.actions.service import execute_action
+        from ai_studio.web.jobs.manager import JobManager
+        from ai_studio.web.reads.model import project_snapshot
 
         fx=fixture.PostprocessTests()
         fx.setUp();self.addCleanup(fx.doCleanups)
@@ -140,7 +140,7 @@ class WebPostprocessTests(unittest.TestCase):
         self.assertFalse((fx.root/params["destination"]).exists())
         manager=JobManager()
         latest=project_snapshot(fx.root)
-        with patch("web.job_transport.native_loopback_transport",side_effect=AssertionError("offline postprocess")):
+        with patch("ai_studio.web.jobs.transport.native_loopback_transport",side_effect=AssertionError("offline postprocess")):
             ack=manager.start(fx.root,{"type":"postprocess_render","revision":latest["revision"],
                 "state_revision":latest["state_revision"],"plan_id":preview["plan_id"],**params})
             for _ in range(500):

@@ -1,14 +1,16 @@
 # ComfyUI 多环境检测与启动参数实测
 
+在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
+
 ## 安装和诊断
 
 可选择官方 Desktop（建议独立稳定与测试实例、共用模型）、官方 Portable、手动安装或已有秋叶整合包。不同安装方式不代表自定义节点或模型已具备；保留既有环境作为回退，避免重复复制权重。
 
-从 AI Studio 根目录打开 `检测ComfyUI.bat`，或使用独立 Python：
+在 AI Studio 目录中双击 `scripts/检测ComfyUI.bat`，或使用独立 Python：
 
 ```powershell
-python -m cli.comfy_doctor --json
-python -m cli.comfy_doctor --workflow workflows/image/production_zimage_t2i_api.json
+python -m ai_studio.cli.comfy_doctor --json
+python -m ai_studio.cli.comfy_doctor --workflow workflows/image/production_zimage_t2i_api.json
 ```
 
 默认展示所有 API 图；指定图时，只要有未验证依赖或缺失项就返回退出码 2。检测仅查询所选服务的 `/system_stats` / `/object_info`，不运行工作流或安装依赖。若某项为 `needs_check`，例如无法枚举的模型加载器，仍需单独核验。

@@ -1,7 +1,7 @@
 """Regression coverage for the prompt packages' entry points and rule order."""
 import unittest
 
-from core.prompts.lint import lint_project
+from ai_studio.core.prompts.lint import lint_project
 
 
 class PromptModuleTests(unittest.TestCase):
@@ -20,8 +20,8 @@ class PromptModuleTests(unittest.TestCase):
         ])
 
     def test_prompt_packages_expose_the_current_entry_points(self):
-        from core.prompts.h3 import build_pika_ref2va_prompt
-        from core.prompts.h3.pika import build_pika_ref2va_prompt as pika
-        from core.prompts.lint.project import lint_project as project
+        from ai_studio.core.prompts.h3 import build_pika_ref2va_prompt
+        from ai_studio.core.prompts.h3.pika import build_pika_ref2va_prompt as pika
+        from ai_studio.core.prompts.lint.project import lint_project as project
         self.assertIs(build_pika_ref2va_prompt, pika)
         self.assertIs(lint_project, project)

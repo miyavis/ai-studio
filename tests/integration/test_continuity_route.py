@@ -9,8 +9,8 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from core.production.assets import plan_assets
-from core.production import routing
+from ai_studio.core.production.assets import plan_assets
+from ai_studio.core.production import routing
 
 
 class ContinuityRouteTests(unittest.TestCase):
@@ -86,7 +86,7 @@ class ContinuityRouteTests(unittest.TestCase):
         self.assertIn("not framing", prompt)
 
     def test_review_keeps_bound_inputs_distinct_from_authored_change(self):
-        from core.director.continuity import review_continuity
+        from ai_studio.core.director.continuity import review_continuity
         self.two["production"]["continuity"]["change"] = {
             "approved": True, "reason": "Light changes as the door opens", "lighting": "door glow"
         }

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from cli import production
+from ai_studio.cli import production
 
 
 def history_for_graph(job, graph, node):
@@ -90,7 +90,7 @@ class ProductionIntegrationTests(unittest.TestCase):
     def test_end_to_end_and_invalidation(self):
         pid = self.cli('plan')['plan_id']
         self.assertFalse((self.root/'output').exists())
-        with patch('core.production.routing.LocalVisualClient', return_value=self.service):
+        with patch('ai_studio.core.production.routing.LocalVisualClient', return_value=self.service):
             self.cli('render', 1, pid, ok=False)
             self.assertFalse(self.service.jobs)
             self.approve()
@@ -117,7 +117,7 @@ class ProductionIntegrationTests(unittest.TestCase):
         pid = self.approve()
         review = self.cli('review', pid)
         (self.root/review['path']).write_text('edited')
-        with patch('core.production.routing.LocalVisualClient') as client:
+        with patch('ai_studio.core.production.routing.LocalVisualClient') as client:
             self.cli('render', 1, pid, ok=False)
             client.assert_not_called()
         self.project['title'] = 'changed'
@@ -125,13 +125,13 @@ class ProductionIntegrationTests(unittest.TestCase):
         self.assertNotEqual(pid, self.cli('plan')['plan_id'])
 
     def test_actual_cli_invalid_argument_is_read_only(self):
-        result = subprocess.run([sys.executable, '-m', 'cli.production', str(self.root), 'fake'], cwd=Path(__file__).resolve().parents[2], capture_output=True)
+        result = subprocess.run([sys.executable, '-m', 'ai_studio.cli.production', str(self.root), 'fake'], cwd=Path(__file__).resolve().parents[2], capture_output=True)
         self.assertEqual(result.returncode, 2)
         self.assertFalse((self.root/'output').exists())
 
     def test_finish_review_retry_and_actual_report(self):
         pid = self.approve()
-        with patch('core.production.routing.LocalVisualClient', return_value=self.service):
+        with patch('ai_studio.core.production.routing.LocalVisualClient', return_value=self.service):
             take1 = self.cli('render', 1, pid)
             take2 = self.cli('new-take', 1, pid)
         self.assertNotEqual(take1['artifact']['path'], take2['artifact']['path'])
@@ -156,7 +156,7 @@ class ProductionIntegrationTests(unittest.TestCase):
 
     def test_missing_capabilities_report_and_no_queue(self):
         pid = self.approve()
-        with patch('core.production.routing.LocalVisualClient', return_value=self.service), patch.object(self.service, 'capabilities', return_value={}):
+        with patch('ai_studio.core.production.routing.LocalVisualClient', return_value=self.service), patch.object(self.service, 'capabilities', return_value={}):
             self.cli('render', 1, pid, ok=False)
         self.assertFalse(self.service.jobs)
         self.assertEqual(self.cli('qc', ok=False)['status'], 'blocked')
@@ -181,8 +181,8 @@ class ProductionIntegrationTests(unittest.TestCase):
         wf['bindings'] = {'source':{'node':'1','input':'image'}}
         self.project['quality'] = {'enabled':True, 'storyboard_review':True}
         self.save()
-        from core.review.quality import CandidateStore, QualityPending, ensure_storyboard_review, approve_storyboard
-        from core.review.storyboard import prepare_formal_storyboard
+        from ai_studio.core.review.quality import CandidateStore, QualityPending, ensure_storyboard_review, approve_storyboard
+        from ai_studio.core.review.storyboard import prepare_formal_storyboard
         store = CandidateStore(self.root)
         (self.root/'keyframes').mkdir()
         _, jobs = store.plan('image', 1, 'ctx', 42)
@@ -192,7 +192,7 @@ class ProductionIntegrationTests(unittest.TestCase):
         timing = self.root/'output/镜头时长.json'
         timing.write_text('[2]', encoding='utf-8')
         pid = self.approve()
-        with patch('core.production.routing.LocalVisualClient') as service:
+        with patch('ai_studio.core.production.routing.LocalVisualClient') as service:
             pending = self.cli('render', 1, pid, ok=False)
             self.assertIn('approve-storyboard', pending['error'])
             service.assert_not_called()
@@ -208,13 +208,13 @@ class ProductionIntegrationTests(unittest.TestCase):
 
         official_id = approve_formal()
         self.assertEqual(self.cli('plan')['shots'][0]['formal_storyboard']['review_id'], official_id)
-        with patch('core.production.routing.LocalVisualClient', return_value=self.service), patch.object(self.service, 'capabilities', return_value={}) as caps:
+        with patch('ai_studio.core.production.routing.LocalVisualClient', return_value=self.service), patch.object(self.service, 'capabilities', return_value={}) as caps:
             self.cli('render', 1, pid, ok=False)  # same image/time, reaches live preflight
             caps.assert_called_once()
         Image.new('RGB', (128,128), '#ffffff').save(self.root/'alternate.png')
         self.project['shots'][0]['production']['assets']['storyboard_frame'] = 'alternate.png'
         self.save()
-        with patch('core.production.routing.LocalVisualClient') as service:
+        with patch('ai_studio.core.production.routing.LocalVisualClient') as service:
             mismatch = self.cli('plan', ok=False)
             self.assertIn('首帧', str(mismatch['shots'][0]['blocked_reasons']))
             self.cli('render', 1, mismatch['plan_id'], ok=False)
@@ -223,7 +223,7 @@ class ProductionIntegrationTests(unittest.TestCase):
         self.save()
         timing.write_text('[3]', encoding='utf-8')
         self.assertNotEqual(official_id, approve_formal())  # the new window itself is approved
-        with patch('core.production.routing.LocalVisualClient') as service:
+        with patch('ai_studio.core.production.routing.LocalVisualClient') as service:
             mismatch = self.cli('plan', ok=False)
             self.assertIn('帧窗', str(mismatch['shots'][0]['blocked_reasons']))
             self.cli('render', 1, pid, ok=False)
@@ -235,7 +235,7 @@ class ProductionIntegrationTests(unittest.TestCase):
         with (self.root/'workflow.json').open('ab') as f:
             f.write(b' ')
         self.assertEqual(self.cli('plan',ok=False)['status'], 'blocked')
-        with patch('core.production.routing.LocalVisualClient') as client:
+        with patch('ai_studio.core.production.routing.LocalVisualClient') as client:
             self.cli('render',1,pid,ok=False)
             client.assert_not_called()
 
@@ -253,7 +253,7 @@ class ProductionIntegrationTests(unittest.TestCase):
             self.project['title'] = 'changed while checking server'
             self.save()
             return caps
-        with patch('core.production.routing.LocalVisualClient', return_value=self.service), patch.object(self.service, 'capabilities', side_effect=mutate), patch.object(self.service, 'upload_image') as upload:
+        with patch('ai_studio.core.production.routing.LocalVisualClient', return_value=self.service), patch.object(self.service, 'capabilities', side_effect=mutate), patch.object(self.service, 'upload_image') as upload:
             self.cli('render', 1, pid, ok=False)
             upload.assert_not_called()
         self.assertFalse(self.service.jobs)
@@ -262,7 +262,7 @@ class ProductionIntegrationTests(unittest.TestCase):
         self.project['production']['qc'] = {'width':128, 'height':128}
         self.save()
         pid = self.approve()
-        with patch('core.production.routing.LocalVisualClient', return_value=self.service):
+        with patch('ai_studio.core.production.routing.LocalVisualClient', return_value=self.service):
             take = self.cli('render',1,pid)
         self.cli('finish',1,take['attempt_id'],'deliver/invalid.png','--width',64,'--height',64,'--accept-review',ok=False)
         self.assertFalse((self.root/'deliver/invalid.png').exists())
@@ -273,15 +273,15 @@ class ProductionIntegrationTests(unittest.TestCase):
 
     def test_finish_revalidates_plan_before_atomic_publish(self):
         pid = self.approve()
-        with patch('core.production.routing.LocalVisualClient', return_value=self.service):
+        with patch('ai_studio.core.production.routing.LocalVisualClient', return_value=self.service):
             take = self.cli('render', 1, pid)
-        from core.production.finish import finish_visual
+        from ai_studio.core.production.finish import finish_visual
         def changed(*args, **kwargs):
             result = finish_visual(*args, **kwargs)
             self.project['title'] = 'edited during export'
             self.save()
             return result
-        with patch('core.production.finish.finish_visual', side_effect=changed):
+        with patch('ai_studio.core.production.finish.finish_visual', side_effect=changed):
             result = self.cli('finish',1,take['attempt_id'],'deliver/blocked.png','--accept-review',ok=False)
         self.assertIn('过期',result['error'])
         self.assertFalse((self.root/'deliver/blocked.png').exists())

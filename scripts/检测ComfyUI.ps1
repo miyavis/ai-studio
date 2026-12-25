@@ -6,4 +6,4 @@ if ($Workflow) {
     $moduleArgs += @('--workflow', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Workflow))
 }
 if ($Json) { $moduleArgs += '--json' }
-exit (Invoke-StudioModule -StudioDir $StudioDir -Module 'cli.comfy_doctor' -ModuleArgs $moduleArgs)
+exit (Invoke-StudioModule -StudioDir $StudioDir -Module 'ai_studio.cli.comfy_doctor' -ModuleArgs $moduleArgs)

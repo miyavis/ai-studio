@@ -6,7 +6,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from PIL import Image
 from tests.integration import test_production_integration as fixture
-from core.production import upscale
+from ai_studio.core.production import upscale
 
 
 def png(size, color="#6684a2"):
@@ -58,7 +58,7 @@ class UpscaleTests(TestCase):
         source=png((576,1024));(self.root/"frame.png").write_bytes(source)
         self.c.service.png=source
         self.pid=self.c.approve()
-        with patch("core.production.routing.LocalVisualClient",return_value=self.c.service):
+        with patch("ai_studio.core.production.routing.LocalVisualClient",return_value=self.c.service):
             self.parent=self.c.cli("render",1,self.pid)
         self.aid=self.parent["attempt_id"]
         self.api=Service(self.root)
@@ -67,8 +67,8 @@ class UpscaleTests(TestCase):
             data=("not_real_model:"+key).encode();path=self.api.output_root.parent/"models"/key
             path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data);weights[key]=hashlib.sha256(data).hexdigest()
         x=patch.object(upscale,"WEIGHTS",weights);x.start();self.addCleanup(x.stop)
-        x=patch("core.production.routing.LocalVisualClient",return_value=self.api);x.start();self.addCleanup(x.stop)
-        x=patch("core.production.durable.HistoryClient",return_value=self.api);x.start();self.addCleanup(x.stop)
+        x=patch("ai_studio.core.production.routing.LocalVisualClient",return_value=self.api);x.start();self.addCleanup(x.stop)
+        x=patch("ai_studio.core.production.durable.HistoryClient",return_value=self.api);x.start();self.addCleanup(x.stop)
         self.plan=self.c.cli("upscale-plan",1,self.aid)["recipe"];self.uid=self.plan["upscale_id"]
 
     def render(self,ok=True,*extra):

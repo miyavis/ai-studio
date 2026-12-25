@@ -14,9 +14,9 @@ import unittest
 from unittest.mock import patch
 import wave
 
-from core import music
-from core.music import graphs
-from core.music.config import ROUTES, intent
+from ai_studio.core import music
+from ai_studio.core.music import graphs
+from ai_studio.core.music.config import ROUTES, intent
 
 
 def _project(mode="song"):
@@ -215,7 +215,7 @@ class MusicLedgerTests(unittest.TestCase):
 
     def test_local_cli_import_approve_and_status(self):
         def run(*args):
-            result = subprocess.run([sys.executable, "-m", "cli.music", str(self.root), *args],
+            result = subprocess.run([sys.executable, "-m", "ai_studio.cli.music", str(self.root), *args],
                                     capture_output=True, text=True, timeout=12)
             self.assertEqual(0, result.returncode, result.stderr)
             return json.loads(result.stdout)
@@ -372,7 +372,7 @@ class MusicLedgerTests(unittest.TestCase):
                    "COMFY_OUTPUT": str(backend_output)}
 
             def run(*args):
-                return subprocess.run([sys.executable, "-m", "cli.music", str(self.root), *args],
+                return subprocess.run([sys.executable, "-m", "ai_studio.cli.music", str(self.root), *args],
                                       env=env, capture_output=True, text=True, timeout=15)
 
             checked = run("preflight", "ace-step-turbo", "--seed", "0")

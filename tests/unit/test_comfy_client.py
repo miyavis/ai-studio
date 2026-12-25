@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 from unittest.mock import MagicMock, patch
 
-from core.comfy import client as cc
+from ai_studio.core.comfy import client as cc
 
 
 def _response(payload: bytes):

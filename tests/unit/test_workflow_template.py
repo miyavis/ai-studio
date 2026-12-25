@@ -1,11 +1,11 @@
 """Tests for declarative stage numbering and workflow parameter templates."""
 import unittest
 
-from cli import run_comic
-from cli import run_mv
-from core.project.pipeline import stage_banner
-from core.comfy.runner.audio import _apply_acestep_params
-from core.comfy.template import (
+from tests.fixtures import legacy_comic as run_comic
+from tests.fixtures import legacy_mv as run_mv
+from ai_studio.core.project.pipeline import stage_banner
+from ai_studio.core.comfy.runner.audio import _apply_acestep_params
+from ai_studio.core.comfy.template import (
     ROLE_RULES,
     find_nodes,
     matches,

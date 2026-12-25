@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from core.comfy import client
-from core.comfy import environment as env
+from ai_studio.core.comfy import client
+from ai_studio.core.comfy import environment as env
 
 def make_root(path):
     path.mkdir(parents=True, exist_ok=True)
@@ -145,7 +145,7 @@ class EnvironmentTests(unittest.TestCase):
 
     def test_doctor_cli_readonly_and_selected_workflow_missing_node(self):
         import contextlib,io,json
-        from cli import comfy_doctor
+        from ai_studio.cli import comfy_doctor
         with tempfile.TemporaryDirectory() as tmp:
             root=make_root(Path(tmp)/"ComfyUI")
             stats={"system":{"comfyui_version":"0.50.0","argv":[str(root/"main.py")]}}

@@ -14,11 +14,11 @@ import wave
 
 from PIL import Image
 
-from cli import production
-from core.comfy.runner import video_dialogue as dialogue_take
-from core.media.utils import ffmpeg_bin, ffprobe_bin, run_ffmpeg
-from core.music import approve, import_audio
-from core.music_timeline import approve_timeline, plan_timeline
+from ai_studio.cli import production
+from ai_studio.core.comfy.runner import video_dialogue as dialogue_take
+from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin, run_ffmpeg
+from ai_studio.core.music import approve, import_audio
+from ai_studio.core.music_timeline import approve_timeline, plan_timeline
 
 
 def bytes_sha(path):
@@ -96,8 +96,8 @@ class DirectorToolsTests(unittest.TestCase):
             path = root / "project.json"
             path.write_text(dump({"shots": []}))
             original = path.read_bytes()
-            for cmd in (["cli.run_mv", str(root)], ["cli.run_comic", str(root)],
-                        ["cli.review_shots", str(root), "render-images", "--mode", "mv"]):
+            for cmd in (["ai_studio.cli.run_mv", str(root)], ["ai_studio.cli.run_comic", str(root)],
+                        ["ai_studio.cli.review_shots", str(root), "render-images", "--mode", "mv"]):
                 with self.subTest(cmd=cmd):
                     completed = subprocess.run([sys.executable, "-m", *cmd], capture_output=True, timeout=20)
                     self.assertEqual(completed.returncode, 2, completed.stderr)
@@ -175,7 +175,7 @@ class DirectorEndToEnd(unittest.TestCase):
         still_plan = self.plan_and_approve()
         still_p = still_plan["plan_id"]
         service = self.fake("workflows/production_zimage_t2i_api.json")
-        with patch("core.production.routing.LocalVisualClient", return_value=service):
+        with patch("ai_studio.core.production.routing.LocalVisualClient", return_value=service):
             selections = {}
             for row in still_plan["shots"]:
                 sid = row["shot_id"]
@@ -194,7 +194,7 @@ class DirectorEndToEnd(unittest.TestCase):
                     else "workflows/production_director_i2v_api.json")
         vid_service = self.fake(template, movie=video.read_bytes())
         targets = {}
-        with patch("core.production.routing.LocalVisualClient", return_value=vid_service):
+        with patch("ai_studio.core.production.routing.LocalVisualClient", return_value=vid_service):
             for item in plan["shots"]:
                 sid = item["shot_id"]
                 targets[str(sid)] = self.cli("render", sid, plan["plan_id"])["attempt_id"]
@@ -289,7 +289,7 @@ class DirectorEndToEnd(unittest.TestCase):
                             "shots": [shot]})
         still = self.plan_and_approve()
         fake_stills = self.fake("workflows/production_qwen_ref_api.json")
-        with patch("core.production.routing.LocalVisualClient", return_value=fake_stills):
+        with patch("ai_studio.core.production.routing.LocalVisualClient", return_value=fake_stills):
             attempt = self.cli("render", 1, still["plan_id"])
         self.cli("advance", still["plan_id"], "--selection", dump({"1": attempt["attempt_id"]}))
         plan = self.plan_and_approve()
@@ -303,11 +303,11 @@ class DirectorEndToEnd(unittest.TestCase):
         remote.mkdir(parents=True)
         graph = json.loads(dialogue_take._LANDSCAPE.read_bytes())
         service = FakeComfy(graph, self.png.getvalue(), clip.read_bytes())
-        with (patch("core.comfy.client.input_dir", return_value=target),
-              patch("core.comfy.client.output_dir", return_value=remote.parent),
-              patch("core.comfy.client.endpoint", return_value="http://127.0.0.1:8188"),
-              patch("core.comfy.client.object_info", return_value=_caps(graph)),
-              patch("core.production.routing.LocalVisualClient", return_value=service)):
+        with (patch("ai_studio.core.comfy.client.input_dir", return_value=target),
+              patch("ai_studio.core.comfy.client.output_dir", return_value=remote.parent),
+              patch("ai_studio.core.comfy.client.endpoint", return_value="http://127.0.0.1:8188"),
+              patch("ai_studio.core.comfy.client.object_info", return_value=_caps(graph)),
+              patch("ai_studio.core.production.routing.LocalVisualClient", return_value=service)):
             rendition = self.cli("render", 1, plan["plan_id"])
             self.assertEqual(rendition["status"], "rendered")
             self.assertEqual(self.cli("render", 1, plan["plan_id"])["attempt_id"], rendition["attempt_id"])
@@ -319,7 +319,7 @@ class DirectorEndToEnd(unittest.TestCase):
                 pending = self.cli("new-take", 1, plan["plan_id"], success=False)
             self.assertEqual(pending["status"], "submitted")
             self.assertEqual(len(service.jobs), 2)
-            with (patch("core.production.durable.HistoryClient", return_value=service),
+            with (patch("ai_studio.core.production.durable.HistoryClient", return_value=service),
                   patch.object(service, "lookup", service.wait, create=True)):
                 recovered = self.cli("recover", 1, pending["attempt_id"], plan["plan_id"])
             self.assertEqual(recovered["status"], "rendered")
@@ -332,7 +332,7 @@ class DirectorEndToEnd(unittest.TestCase):
             history = {"observed": {"prompt": [0, "observed", manual_graph],
                        "status": {"completed": True, "status_str": "success"},
                        "outputs": {"7": {"images": [{"type": "output", "subfolder": "dialogue_take", "filename": name}]}}}}
-            with patch("core.comfy.client._get_json", return_value=history):
+            with patch("ai_studio.core.comfy.client._get_json", return_value=history):
                 imported = self.cli("take-import", 1, plan["plan_id"], "--take-plan-id", pack["plan_id"],
                                     "--prompt-id", "observed", "--video-sha256", bytes_sha(source))
         self.assertEqual(imported["provenance"], "EXACT_LOCAL_HISTORY_AND_APPROVED_INPUTS")

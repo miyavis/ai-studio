@@ -5,7 +5,7 @@
 ## 0.9.0：提交恢复与可执行待办（整合原计划 0.8.1）
 
 - `render-plan` 仍是显式规划；`render <task_id> <render_plan_id>` 使用已批准相同配方。仍有效的同效果成功候选重复请求复用已存在记录，单独修改预算不会重排；新提交仍受当前预算限制。确需不同候选请明确变动种子/配方重新规划，不盲目消耗预算。
-- 服务返回 job ID 后立即写不可变提交凭据。如果等待中断，`status` / `flow` 会显示 submitted，按其精确参数执行 `python -m cli.asset_tasks <项目> recover <task_id> <attempt_id> <render_plan_id>`。只查询以前的作业；核验原图、当前配方、依赖、输出前缀及尺寸；完成后产生候选，不自动批准或晋升。仅修改预算时仍可用旧提交收据中的原 render_plan_id 恢复同效果任务。已接单后出现本地读写故障或缺少可验证的终态证据时保留 submitted，恢复查询，而不是视同永久失败；只有服务明确报告终态错误才登记失败。即使作业已被接单，其尺寸/审批不合格也不会进入候选。
+- 服务返回 job ID 后立即写不可变提交凭据。如果等待中断，`status` / `flow` 会显示 submitted，按其精确参数执行 `python -m ai_studio.cli.asset_tasks <项目> recover <task_id> <attempt_id> <render_plan_id>`。只查询以前的作业；核验原图、当前配方、依赖、输出前缀及尺寸；完成后产生候选，不自动批准或晋升。仅修改预算时仍可用旧提交收据中的原 render_plan_id 恢复同效果任务。已接单后出现本地读写故障或缺少可验证的终态证据时保留 submitted，恢复查询，而不是视同永久失败；只有服务明确报告终态错误才登记失败。即使作业已被接单，其尺寸/审批不合格也不会进入候选。
 - 对于无可验证 job ID 的 unconfirmed/旧中断，先查看本机 ComfyUI 的队列、历史和输出，不自行补填 ID、不重复提交。如确认已有图可将其作为独立已审导入素材固定 SHA；确需新候选时明确修改配方/种子后重新规划。旧尺寸不正确的候选不能登记。
 - 看板按当前审核页、已批准决定、晋升预览和实际登记证据分别提供 review、approve、promote 和 promote --apply 等显式命令，可供操作者下一步决定；绝不自动提交批准或登记。
 - 只读 plan_project 在单次调用内部复用素材 DAG 和批准文件快照，结束前重新核验；渲染/审批/交付仍实时检查。128 镜共享道具的模拟测试：DAG 129→1 次，素材图读取 129→2 次，原计划 ID 无变化。
@@ -41,15 +41,15 @@
 
 ## 4. 生命周期、依赖与成本
 
-`proposed → pending → rendering → needs_review → approved`；`blocked/failed/stale/cancelled` 为明确分支。审批固定同一候选文件与 SHA、工作流、上游参考及作者意图；保存不可变活动记录。以 `projects/<工程>/output/asset_tasks/` 存任务记录、review HTML 与成本收据（不纳入版本管理），复用现有 `core/review/quality.py` 的 CandidateStore 设计和 `core/production` 的不可变尝试/审批边界；避免把整数镜号硬塞给资产任务，抽取最小可共享原语，而不是复制质量系统。状态导出与诊断可重现；用户显式批准并选择晋升后才登记到 visual_assets，不覆盖旧文件。版本变更将依赖新版本的任务标记 stale，列出受影响镜头；继续遵守全工程现有审批边界。
+`proposed → pending → rendering → needs_review → approved`；`blocked/failed/stale/cancelled` 为明确分支。审批固定同一候选文件与 SHA、工作流、上游参考及作者意图；保存不可变活动记录。以 `projects/<工程>/output/asset_tasks/` 存任务记录、review HTML 与成本收据（不纳入版本管理），复用现有 `src/ai_studio/core/review/quality.py` 的 CandidateStore 设计和 `src/ai_studio/core/production` 的不可变尝试/审批边界；避免把整数镜号硬塞给资产任务，抽取最小可共享原语，而不是复制质量系统。状态导出与诊断可重现；用户显式批准并选择晋升后才登记到 visual_assets，不覆盖旧文件。版本变更将依赖新版本的任务标记 stale，列出受影响镜头；继续遵守全工程现有审批边界。
 
 计划只读、渲染逐任务明确批准、预算有限。优先高复用/关键阻塞节点；低分辨率文生图预览仅在注册路由实际绑定画幅并允许时建议，结构图/遮罩保留审核坐标；已合格候选可复用。失败仅重试该节点，不能用种子变化冒充修复。次数、耗时、真实成本有收据，未知指标不记 0。
 
 ## 5. 已实施能力与验收范围
 
-A. **素材任务规划与缺项闸门**：结构化脚本提取/显式需求、合并重复需求、DAG 循环检查、优先级、`cli.asset_tasks ... plan/status` 只读计划；资产缺失将依赖镜头标为阻塞，不影响独立任务准备。测试同一角色跨 8 镜只提出一次对应服装/视角任务、角色版本变化仅列正确影响、循环和未知依赖拒绝、旧工程不变。
+A. **素材任务规划与缺项闸门**：结构化脚本提取/显式需求、合并重复需求、DAG 循环检查、优先级、`ai_studio.cli.asset_tasks ... plan/status` 只读计划；资产缺失将依赖镜头标为阻塞，不影响独立任务准备。测试同一角色跨 8 镜只提出一次对应服装/视角任务、角色版本变化仅列正确影响、循环和未知依赖拒绝、旧工程不变。
 
-B. **审批、重试与可恢复执行**：`cli.asset_tasks ... review/approve/render/promote` 命令，使用实际注册的视觉工作流与不可变文件指纹；新候选独立保存、重启恢复 pending、重复调用不覆盖、未经批准不排正式镜头。模型许可、输入节点、实际消费链和本机预检缺一不可。定向小样只用虚构/用户授权图像；禁止误用未授权音轨或自动合成媒体。
+B. **审批、重试与可恢复执行**：`ai_studio.cli.asset_tasks ... review/approve/render/promote` 命令，使用实际注册的视觉工作流与不可变文件指纹；新候选独立保存、重启恢复 pending、重复调用不覆盖、未经批准不排正式镜头。模型许可、输入节点、实际消费链和本机预检缺一不可。定向小样只用虚构/用户授权图像；禁止误用未授权音轨或自动合成媒体。
 
 C. **双流程生产入口与可视化进度**：MV 以段落和节拍安排素材/镜头，动画以场次和对白安排；共享角色/道具/场景/风格、导演/previs、continuity、lip-QC 和 video-QC。按阶段输出待办、阻塞原因、预算、实际首轮通过率、复用率/重试数和受影响镜头；展示真实批准参考与相应镜头。目前 CLI JSON 看板和候选 HTML 审核已实现；没有新 Web 服务或数据库。
 
@@ -75,21 +75,21 @@ C. **双流程生产入口与可视化进度**：MV 以段落和节拍安排素�
 `kind` 支持 character/wardrobe/expression（写入 characters）、scene、prop、style；`variant` 使用视角/服装/表情/版本（角色），视角/版本（场景），状态/视角/版本（道具），版本（风格）。人物和场景从 `cast`、`scene_id`、现有 assets selectors / explicit reference_slots / continuity 等推断；道具和风格用 `shot.production.asset_tasks.props/styles:[{"asset_id":"...","variant":{...}}]` 或显式 requirement/required_by。任务 ID 与语义选择器绑定，fingerprint 还绑定提示词、登记图描述及上游任务指纹，预算与无关镜号不改变任务身份。禁止循环、未知依赖、非法 ID、冲突配方及超限输入。预算每任务/指纹 1–5 次（默认 3），中断尝试也有收据和预算，不重复自动发单。
 
 ```powershell
-python -m cli.asset_tasks <项目> plan
-python -m cli.asset_tasks <项目> status
-python -m cli.asset_tasks <项目> render-plan <task_id>
-python -m cli.asset_tasks <项目> render <task_id> <render_plan_id>
-python -m cli.asset_tasks <项目> review <task_id> <attempt_id>
-python -m cli.asset_tasks <项目> approve <task_id> <attempt_id> <approval_id>
-python -m cli.asset_tasks <项目> promote <task_id> <attempt_id> <approval_id>
+python -m ai_studio.cli.asset_tasks <项目> plan
+python -m ai_studio.cli.asset_tasks <项目> status
+python -m ai_studio.cli.asset_tasks <项目> render-plan <task_id>
+python -m ai_studio.cli.asset_tasks <项目> render <task_id> <render_plan_id>
+python -m ai_studio.cli.asset_tasks <项目> review <task_id> <attempt_id>
+python -m ai_studio.cli.asset_tasks <项目> approve <task_id> <attempt_id> <approval_id>
+python -m ai_studio.cli.asset_tasks <项目> promote <task_id> <attempt_id> <approval_id>
 # 查看精确登记条目后，明确选择写入用户自己的 project.json：
-python -m cli.asset_tasks <项目> promote <task_id> <attempt_id> <approval_id> --apply
-python -m cli.asset_tasks <项目> flow
+python -m ai_studio.cli.asset_tasks <项目> promote <task_id> <attempt_id> <approval_id> --apply
+python -m ai_studio.cli.asset_tasks <项目> flow
 ```
 
 `plan/status/flow/render-plan` 只读；仅 `render` 明确匹配当前 render_plan_id 后提交单张视觉图。每个声明的依赖 reference 必须确实进入 Qwen 正向参考编码和真实单张采样/解码/输出链，不能只接无效混合分支；不接受视频/音频节点。尝试目录和素材候选在 `output/asset_tasks/<task_id>/<fingerprint>/...`，不会污染镜头候选目录。候选审核 HTML 显示批准素材的真实字节、SHA、配方及上游证据；`approve` 只冻结候选审批，不自动晋升；`promote` 默认返回精确登记条目而不改 project.json。`--apply` 明确登记且备份项目原字节，接近写入时再次验证批准和原文件；仅当同一精确选择器的旧批准需替换时明确 `--apply --supersede`，旧参考改为未批准但不删除文件，不会把宽/窄范围不同的参考默默替换。不要在外部编辑器并发编辑 project.json。重复登记同一条目不写新版本。
 
-既有导入素材可使用 `visual_assets` 中唯一匹配、明确批准、SHA固定的真实 PNG/JPEG/WebP；有上游依赖的普通导入素材还需在参考记录 `asset_dependencies` 明确记录当前全部上游 task_id → `{path,sha256}`。生成候选在保留命名空间或声称 `asset_task` 来源时必须通过实际 ledger 审批、晋升、当前任务指纹及依赖的重验。撤回上游批准或更改摘要会阻断依赖。角色/场景的实际引用必须就是经批准的路径和 SHA 且真正接入采样；prop/style 仅作为镜头的作者依赖时不声称已经作为图像绑定（在素材渲染中作为显式直接依赖的图才必须实接参考图）。正式生产计划仍使用全工程现行审核，不把局部素材就绪冒充镜头批准。启用新任务/flow 的工程须用此 CLI 与 `cli.production`，旧自动流水线会拒绝绕开闸门。
+既有导入素材可使用 `visual_assets` 中唯一匹配、明确批准、SHA固定的真实 PNG/JPEG/WebP；有上游依赖的普通导入素材还需在参考记录 `asset_dependencies` 明确记录当前全部上游 task_id → `{path,sha256}`。生成候选在保留命名空间或声称 `asset_task` 来源时必须通过实际 ledger 审批、晋升、当前任务指纹及依赖的重验。撤回上游批准或更改摘要会阻断依赖。角色/场景的实际引用必须就是经批准的路径和 SHA 且真正接入采样；prop/style 仅作为镜头的作者依赖时不声称已经作为图像绑定（在素材渲染中作为显式直接依赖的图才必须实接参考图）。正式生产计划仍使用全工程现行审核，不把局部素材就绪冒充镜头批准。启用新任务/flow 的工程须用此 CLI 与 `ai_studio.cli.production`，旧自动流水线会拒绝绕开闸门。
 
 ## 8. MV / 动画双流程配置
 

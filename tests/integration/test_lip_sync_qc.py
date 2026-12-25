@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from core.production import lip_sync_qc as lip
+from ai_studio.core.production import lip_sync_qc as lip
 
 
 class MouthEvidenceTests(unittest.TestCase):
@@ -131,7 +131,7 @@ class MouthEvidenceTests(unittest.TestCase):
 
 
     def test_audio_duration_does_not_borrow_a_video_tracks_duration(self):
-        from core.production.lip_sync_qc import media
+        from ai_studio.core.production.lip_sync_qc import media
         probe = {"streams":[{"codec_type":"audio"},
                             {"codec_type":"video","duration":"500", "disposition":{"attached_pic":0}}],
                  "format":{"duration":"500"}}
@@ -146,7 +146,7 @@ class MouthEvidenceTests(unittest.TestCase):
         self.assertIn("audio_activity_window_conflict", [x["code"] for x in out["findings"]])
 
     def test_real_silent_roi_read_supports_nonzero_video_window(self):
-        from core.production.lip_sync_qc import media
+        from ai_studio.core.production.lip_sync_qc import media
         import subprocess
         if not media.ffmpeg_bin() or not media.ffprobe_bin():
             self.skipTest("FFmpeg and ffprobe unavailable")

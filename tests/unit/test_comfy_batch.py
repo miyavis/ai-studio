@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from core.comfy import client as cc
+from ai_studio.core.comfy import client as cc
 
 
 def _item(prompt_id, status="success"):

@@ -1,5 +1,5 @@
 import unittest
-from core.production.image_contract import expected_canvas
+from ai_studio.core.production.image_contract import expected_canvas
 
 def node(cls, **fields):
     return {"class_type": cls, "inputs": fields}
@@ -49,7 +49,7 @@ class RepairMaskContract(unittest.TestCase):
 
     def test_direct_route_mask_must_be_grayscale_png_with_retain_and_edit_pixels(self):
         from PIL import Image
-        from core.production.qwen_visual import check_repair_input
+        from ai_studio.core.production.qwen_visual import check_repair_input
         color = Image.new("RGB", (8, 8), "black")
         color.putpixel((1, 1), (255, 0, 0))
         for mask, fmt in ((color, "PNG"), (Image.new("L", (8, 8), 0), "PNG"),

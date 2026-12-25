@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import Mock,patch
 from PIL import Image
 
-from core.asset_tasks.flows import plan_flow
-from core.production import pipeline,routing
+from ai_studio.core.asset_tasks.flows import plan_flow
+from ai_studio.core.production import pipeline,routing
 
 
 class FlowPipelineTests(unittest.TestCase):
@@ -82,7 +82,7 @@ class FlowPipelineTests(unittest.TestCase):
         self.prod['flow']['audio']={'path':'sound.wav','approved':True,'offset_seconds':0,'duration_seconds':2,
                                     'sha256':hashlib.sha256(source).hexdigest()}
         self.save()
-        with patch('core.director.dialogue._probe_audio_seconds',return_value=2):
+        with patch('ai_studio.core.director.dialogue._probe_audio_seconds',return_value=2):
             mv=plan_flow(self.root)
         self.assertTrue(mv['intent']['formal_ready'],mv)
         self.assertEqual(mv['intent']['soundtrack']['binding_status'],'advisory_only')
@@ -106,8 +106,8 @@ class FlowPipelineTests(unittest.TestCase):
 
     def test_flow_cli_and_direct_route_gate_refuse_missing_and_stale_source(self):
         import contextlib
-        from cli.asset_tasks import main
-        from core.production.assets import plan_assets
+        from ai_studio.cli.asset_tasks import main
+        from ai_studio.core.production.assets import plan_assets
         self.imported_prop()
         self.prod.update(kind='mv',flow={'enabled':True,'mode':'mv','sections':[
             {'id':'opening','start_seconds':0,'end_seconds':2}]})
@@ -123,7 +123,7 @@ class FlowPipelineTests(unittest.TestCase):
         self.prod['flow']['audio']={'path':'sound.wav','approved':True,'offset_seconds':0,'duration_seconds':2,
                                     'sha256':hashlib.sha256(source).hexdigest()}
         self.save()
-        with patch('core.director.dialogue._probe_audio_seconds',return_value=2):
+        with patch('ai_studio.core.director.dialogue._probe_audio_seconds',return_value=2):
             valid=routing.plan_route(self.project,shot,self.root,assets)
             self.assertEqual(valid['status'],'ready',valid)
             out=io.StringIO()

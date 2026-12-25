@@ -5,8 +5,8 @@ import json
 import unittest
 from unittest.mock import Mock
 from PIL import Image
-from core.asset_tasks import render
-from core.asset_tasks.commands import plan
+from ai_studio.core.asset_tasks import render
+from ai_studio.core.asset_tasks.commands import plan
 from tests.integration import test_asset_render as fixtures
 
 
@@ -121,7 +121,7 @@ class RecoveryTests(unittest.TestCase):
         path=next(self.root.rglob('submitted.json')); raw=path.read_bytes()
         doc=json.loads(raw)
         doc['record']['job_id']='altered-job'
-        from core.asset_tasks.ledger import storage
+        from ai_studio.core.asset_tasks.ledger import storage
         path.write_bytes(storage.encoded(doc))
         self.assertEqual(self.recover()['status'],'blocked')
         self.read.lookup.assert_not_called()
@@ -144,9 +144,9 @@ class RecoveryTests(unittest.TestCase):
         self.read.lookup.assert_called_once()
 
     def test_legacy_wrong_size_never_promotes_and_old_correct_candidate_still_works(self):
-        from core.asset_tasks import commands, ledger
-        from core.asset_tasks.dag import plan_asset_dag
-        from core.asset_tasks.ledger import storage
+        from ai_studio.core.asset_tasks import commands, ledger
+        from ai_studio.core.asset_tasks.dag import plan_asset_dag
+        from ai_studio.core.asset_tasks.ledger import storage
         task=plan_asset_dag(self.project)['tasks'][0]
         tid=task['task_id']; route=render.plan_asset_render(self.root,tid)['route']['route_id']
         for correct in (False,True):
@@ -215,8 +215,8 @@ class RecoveryTests(unittest.TestCase):
         self.read.lookup.assert_not_called()
 
     def test_old_interrupted_attempt_without_job_proof_is_not_reposted(self):
-        from core.asset_tasks import ledger
-        from core.asset_tasks.dag import plan_asset_dag
+        from ai_studio.core.asset_tasks import ledger
+        from ai_studio.core.asset_tasks.dag import plan_asset_dag
         task=plan_asset_dag(self.project)['tasks'][0]; self.t=task['task_id']
         pl=render.plan_asset_render(self.root,self.t); self.p=pl['render_plan_id']
         with ledger.reserve_attempt(self.root,task,route_id=pl['route']['route_id'],dependency_pins={}) as old:

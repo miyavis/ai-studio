@@ -6,8 +6,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from cli.production import main
-from core.production import pipeline, routing
+from ai_studio.cli.production import main
+from ai_studio.core.production import pipeline, routing
 
 ROOT=Path(__file__).resolve().parents[2]
 

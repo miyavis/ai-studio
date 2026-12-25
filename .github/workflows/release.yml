@@ -37,7 +37,7 @@ jobs:
           python-version: '3.12'
       - name: Install offline test dependencies
         run: |
-          python -m pip install Pillow -r requirements-web-test.txt
+          python -m pip install -e . -r requirements/test.txt
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
             sudo apt-get update
             sudo apt-get install -y ffmpeg

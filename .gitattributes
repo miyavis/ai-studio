@@ -1,2 +1,2 @@
-# The packaged native ImageSR recipe has a fixed reviewed SHA-256.
-workflows/image/production_kandinsky_imagesr_2x_api.json text eol=lf
+# Workflow recipes are hashed by exact bytes; preserve canonical LF on all platforms.
+workflows/**/*.json text eol=lf

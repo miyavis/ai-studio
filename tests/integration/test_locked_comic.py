@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cli import run_comic as comic
+from tests.fixtures import legacy_comic as comic
 
 
 class LockedComicTests(unittest.TestCase):

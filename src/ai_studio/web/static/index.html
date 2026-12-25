@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>AI Studio · 本地制作台</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到内容</a>
+  <header class="topbar">
+    <div class="wordmark"><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M3 7.5h18v13H3zM3 7.5l2.5-4 15.5 0-2.5 4M8 3.5 5.5 7.5m8-4L11 7.5m8-4-2.5 4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m10 11 5 3-5 3v-6Z" fill="currentColor"/></svg></span><span>AI Studio <small>制作台</small></span></div>
+    <div class="top-actions">
+      <span class="local-label">本机工作区</span>
+      <span id="connection" class="pill" data-tone="neutral" role="status">连接中</span>
+      <button type="button" id="refresh" class="button compact" title="重新读取项目和生产状态">刷新</button>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-labelledby="projects-title">
+      <div class="sidebar-head"><div><span class="eyebrow">创作空间</span><h2 id="projects-title">项目库</h2></div><span id="project-count" class="counter">0</span></div>
+      <label class="sr-only" for="project-filter">筛选项目</label>
+      <input id="project-filter" type="search" placeholder="查找项目…">
+      <nav aria-label="项目列表" id="project-list"><p class="muted">读取项目中…</p></nav>
+      <p class="sidebar-note">连接本机项目，生成与审批不会自动触发。</p>
+    </aside>
+    <main id="main" tabindex="-1">
+      <section id="project-summary" class="summary">
+        <span class="eyebrow">制作工作台</span>
+        <h1>选择一个项目开始创作</h1>
+        <p>从左侧项目库进入 MV 或漫剧，管理素材、编辑镜头和审核成片。</p>
+      </section>
+      <nav id="studio-nav" class="workspace-nav" aria-label="项目工作区" hidden>
+        <button type="button" data-view="media" aria-current="page"><span aria-hidden="true">01</span> 素材</button>
+        <button type="button" data-view="music"><span aria-hidden="true">02</span> 音乐与节拍</button>
+        <button type="button" data-view="shots"><span aria-hidden="true">03</span> 镜头与提示词</button>
+        <button type="button" data-view="candidates"><span aria-hidden="true">04</span> 候选与审核</button>
+        <button type="button" data-view="monitor"><span aria-hidden="true">05</span> 生产监控</button>
+      </nav>
+      <div id="notice" role="status" aria-live="polite" class="notice" hidden></div>
+      <section id="view-content" aria-label="工作区内容"></section>
+    </main>
+  </div>
+  <dialog id="studio-dialog" aria-labelledby="dialog-heading"></dialog>
+</body>
+</html>

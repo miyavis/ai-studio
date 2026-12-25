@@ -9,7 +9,7 @@ import json
 import pathlib
 import unittest
 
-from core.prompts.lint import (
+from ai_studio.core.prompts.lint import (
     SPEAKER_NATIVE_LANGUAGE,
     lint_project,
     lint_workflow,
@@ -214,7 +214,7 @@ class WorkflowGateTests(unittest.TestCase):
 
 class EnforceTests(unittest.TestCase):
     def test_enforce_raises_on_errors(self):
-        from core.prompts.lint import enforce, findings_text
+        from ai_studio.core.prompts.lint import enforce, findings_text
 
         findings = lint_project(project(shots=[shot(1, duration=3.0)]))
         with self.assertRaises(ValueError) as ctx:
@@ -223,13 +223,13 @@ class EnforceTests(unittest.TestCase):
         self.assertIn("h3_duration_out_of_range", findings_text(findings))
 
     def test_enforce_warn_mode_does_not_raise(self):
-        from core.prompts.lint import enforce
+        from ai_studio.core.prompts.lint import enforce
 
         findings = lint_project(project(shots=[shot(1, duration=3.0)]))
         enforce(findings, mode="warn", source="project.json")
 
     def test_enforce_off_is_silent(self):
-        from core.prompts.lint import enforce
+        from ai_studio.core.prompts.lint import enforce
 
         enforce(lint_project(project(shots=[shot(1, duration=3.0)])), mode="off")
 
@@ -272,10 +272,10 @@ class FixtureShapeTests(unittest.TestCase):
 
 
 class CliReportTests(unittest.TestCase):
-    """手动命令 `python -m core.prompts.lint` 要把 music.seed 认下来。"""
+    """手动命令 `python -m ai_studio.core.prompts.lint` 要把 music.seed 认下来。"""
 
     def _report(self, music, tmp):
-        from core.prompts.lint import main
+        from ai_studio.core.prompts.lint import main
 
         proj_path = pathlib.Path(tmp) / "project.json"
         proj_path.write_text(

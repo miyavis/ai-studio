@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.review.storyboard import (build_timeline, continuity_report, export_storyboard,
+from ai_studio.core.review.storyboard import (build_timeline, continuity_report, export_storyboard,
                              resolve_shot_references, visual_review_key)
-from cli.storyboard import main
+from ai_studio.cli.storyboard import main
 
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/z1sAAAAASUVORK5CYII=")
@@ -178,7 +178,7 @@ class StoryboardTests(unittest.TestCase):
     self.assertEqual(timeline["shots"][0]["frame_source"], "missing")
 
   def test_quality_selected_preview_fallback_and_retry(self):
-    from core.review.quality import CandidateStore
+    from ai_studio.core.review.quality import CandidateStore
     self.project["quality"] = {"enabled": True}
     store = CandidateStore(self.root)
     row = self._candidate(store, "preview")
@@ -191,7 +191,7 @@ class StoryboardTests(unittest.TestCase):
     self.assertIsNone(build_timeline(self.project, self.root)["shots"][0]["image"])
 
   def test_quality_prefers_matching_canonical_and_rejects_corruption(self):
-    from core.review.quality import CandidateStore
+    from ai_studio.core.review.quality import CandidateStore
     self.project["quality"] = {"enabled": True}
     store = CandidateStore(self.root)
     preview = self._candidate(store, "preview")
@@ -208,7 +208,7 @@ class StoryboardTests(unittest.TestCase):
     self.assertIsNone(build_timeline(self.project, self.root)["shots"][0]["image"])
 
   def test_quality_changed_context_invalidates_selected_preview(self):
-    from core.review.quality import CandidateStore
+    from ai_studio.core.review.quality import CandidateStore
     self.project["quality"] = {"enabled": True}
     store = CandidateStore(self.root)
     self._candidate(store, "preview")
@@ -256,7 +256,7 @@ class StoryboardTests(unittest.TestCase):
     self.assertIn("cast_change", {i["code"] for i in report["issues"]})
 
   def _rendered_selection(self, store, stage, shot, preview=None):
-    from core.review.quality import _shot_refs
+    from ai_studio.core.review.quality import _shot_refs
     refs = _shot_refs(self.project, shot, self.root, None)
     if preview:
       refs = [preview["path"], *refs]
@@ -270,7 +270,7 @@ class StoryboardTests(unittest.TestCase):
     return row
 
   def test_visual_brief_and_reference_are_rechecked_without_rerender(self):
-    from core.review.quality import CandidateStore
+    from ai_studio.core.review.quality import CandidateStore
     store = CandidateStore(self.root)
     self.project["quality"] = {"enabled": True}
     shot = self.project["shots"][1]
@@ -290,7 +290,7 @@ class StoryboardTests(unittest.TestCase):
     self.assertIn("visual_brief_changed", {i["code"] for i in build_timeline(self.project, self.root)["continuity"]["issues"]})
 
   def test_export_rechecks_selection_after_timeline_build(self):
-    from core.review.quality import CandidateStore
+    from ai_studio.core.review.quality import CandidateStore
     store = CandidateStore(self.root)
     self.project["quality"] = {"enabled": True}
     self._candidate(store, "image")
@@ -298,24 +298,24 @@ class StoryboardTests(unittest.TestCase):
       result = build_timeline(*args)
       (self.root / "keyframes/001.png").write_bytes(b"changed during export")
       return result
-    with patch("core.review.storyboard.build_timeline", side_effect=raced), self.assertRaisesRegex(ValueError, "重新审核"):
+    with patch("ai_studio.core.review.storyboard.build_timeline", side_effect=raced), self.assertRaisesRegex(ValueError, "重新审核"):
       export_storyboard(self.project, self.root)
 
   def test_audio_probe_warnings_and_no_implicit_source(self):
     audio = self.root / "track.mp3"
     audio.write_bytes(b"opaque fixture for copy test only")
     self.project["music"] = {"path": str(audio)}
-    with patch("core.media.utils.media_dur") as probe:
+    with patch("ai_studio.core.media.utils.media_dur") as probe:
       timeline = export_storyboard(self.project, self.root)
       probe.assert_not_called()
       self.assertIsNone(timeline["audio"])
-    with patch("core.media.utils.media_dur", return_value=10.0):
+    with patch("ai_studio.core.media.utils.media_dur", return_value=10.0):
       timeline = export_storyboard(self.project, self.root, audio_path=audio)
       self.assertEqual(timeline["audio_timing"], {"duration": 10., "difference": .75})
       self.assertIn("audio_timing_mismatch", {i["code"] for i in timeline["continuity"]["issues"]})
       self.assertEqual((self.root / "output/storyboard" / timeline["audio"]).read_bytes(), audio.read_bytes())
     for probe_result in (float("inf"), TimeoutError()):
-      with self.subTest(probe=probe_result), patch("core.media.utils.media_dur",
+      with self.subTest(probe=probe_result), patch("ai_studio.core.media.utils.media_dur",
           side_effect=probe_result if isinstance(probe_result, Exception) else None, return_value=probe_result):
         timeline = export_storyboard(self.project, self.root, audio_path=audio)
         self.assertIn("audio_duration_unknown", {i["code"] for i in timeline["continuity"]["issues"]})
@@ -330,7 +330,7 @@ class StoryboardTests(unittest.TestCase):
 
   @unittest.skipUnless(shutil.which("node"), "requires Node for offline player event simulation")
   def test_player_uses_audio_clock_with_silent_tail_and_seeking(self):
-    from core.review.storyboard import _HTML
+    from ai_studio.core.review.storyboard import _HTML
     timeline = build_timeline(self.project, self.root)
     timeline["audio"] = "fake-audio"
     script = _HTML.rsplit("<script>", 1)[1].split("</script>", 1)[0]

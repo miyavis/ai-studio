@@ -13,8 +13,8 @@ try:
 except ImportError:
     Image = None
 
-from core.production.finish import finish_visual
-from core.production.qc import inspect_shot, summarize_qc
+from ai_studio.core.production.finish import finish_visual
+from ai_studio.core.production.qc import inspect_shot, summarize_qc
 
 
 def issue(result, code):
@@ -69,9 +69,9 @@ class ProductionQcTests(unittest.TestCase):
         file.write_bytes(b"mock")
         route = {"timing": {"duration": 3, "fps": 24, "frames": 72}}
         frames = [bytes([100]) * 64 for _ in range(8)]
-        with patch("core.production.qc._probe_video", return_value={"width": 100, "height": 100,
+        with patch("ai_studio.core.production.qc._probe_video", return_value={"width": 100, "height": 100,
                    "duration": 2.0, "fps": 24.0, "audio_streams": 0}), patch(
-                       "core.production.qc._sample_video", return_value=frames):
+                       "ai_studio.core.production.qc._sample_video", return_value=frames):
             r = self.inspect("shot.mp4", route)
         self.assertEqual(r["status"], "failed")
         self.assertEqual(issue(r, "duration")["status"], "failed")
@@ -83,9 +83,9 @@ class ProductionQcTests(unittest.TestCase):
         file = self.root / "shot.mp4"
         file.write_bytes(b"mock")
         frames = [bytes([v]) * 64 for v in (80, 170, 80, 170, 80, 170, 80, 170)]
-        with patch("core.production.qc._probe_video", return_value={"width": 100, "height": 100,
+        with patch("ai_studio.core.production.qc._probe_video", return_value={"width": 100, "height": 100,
                     "duration": 4.0, "fps": 24.0, "audio_streams": 0}), patch(
-                        "core.production.qc._sample_video", return_value=frames):
+                        "ai_studio.core.production.qc._sample_video", return_value=frames):
             r = self.inspect("shot.mp4")
         self.assertEqual(issue(r, "flicker_proxy")["status"], "needs_review")
         self.assertIn("代理", issue(r, "flicker_proxy")["message"])
@@ -149,7 +149,7 @@ class ProductionQcTests(unittest.TestCase):
             path.write_bytes(b"new data")
             return {"width": 100, "height": 100}, [bytes([120]) * 64]
 
-        with patch("core.production.qc._decode_image", side_effect=decode):
+        with patch("ai_studio.core.production.qc._decode_image", side_effect=decode):
             self.assertEqual(issue(self.inspect(), "integrity")["status"], "blocked")
 
     def test_finish_image_keeps_original_and_never_overwrites(self):
@@ -189,10 +189,10 @@ class ProductionQcTests(unittest.TestCase):
             Path(cmd[-1]).write_bytes(b"mock output")
             return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
-        with patch("core.production.finish.ffmpeg_bin", return_value="ffmpeg"), patch(
-            "core.production.finish._probe_video",
+        with patch("ai_studio.core.production.finish.ffmpeg_bin", return_value="ffmpeg"), patch(
+            "ai_studio.core.production.finish._probe_video",
             side_effect=[{"audio_streams": 1}, {"audio_streams": 1, "width": 128, "height": 128, "duration": 2}],
-        ), patch("core.production.finish.subprocess.run", side_effect=fake_run):
+        ), patch("ai_studio.core.production.finish.subprocess.run", side_effect=fake_run):
             result = finish_visual(self.root, "input.mp4", "out.mp4", preserve_audio=True)
         self.assertEqual(result["audio"], "source_stream_copy")
         cmd = arguments[0]
@@ -209,7 +209,7 @@ class ProductionQcTests(unittest.TestCase):
             tmp.write_bytes(b"candidate")
             return {"audio": "none"}
 
-        with patch("core.production.finish._finish_image", side_effect=won_race):
+        with patch("ai_studio.core.production.finish._finish_image", side_effect=won_race):
             with self.assertRaises(FileExistsError):
                 finish_visual(self.root, "render.png", "out.png")
         self.assertEqual(dst.read_bytes(), b"concurrent output")

@@ -11,8 +11,8 @@ from tempfile import TemporaryDirectory
 import unittest
 import wave
 
-from cli import music, mv_timeline
-from core.music_timeline import TimelineError, require_approved_timeline
+from ai_studio.cli import music, mv_timeline
+from ai_studio.core.music_timeline import TimelineError, require_approved_timeline
 from tests.unit.test_music_timeline import _project
 
 

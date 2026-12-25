@@ -8,10 +8,10 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from PIL import Image
-from cli.asset_tasks import main
-from core.asset_tasks import gate
-from core.asset_tasks.render import plan_asset_render,render_asset
-from core.production import pipeline,routing
+from ai_studio.cli.asset_tasks import main
+from ai_studio.core.asset_tasks import gate
+from ai_studio.core.asset_tasks.render import plan_asset_render,render_asset
+from ai_studio.core.production import pipeline,routing
 
 
 class AssetWorkflowTest(unittest.TestCase):
@@ -98,7 +98,7 @@ class AssetWorkflowTest(unittest.TestCase):
         self.assertEqual(plan['shots'][0]['status'],'blocked',plan['shots'][0])
 
     def test_concurrent_edit_during_final_task_validation_is_not_overwritten(self):
-        from core.asset_tasks import commands
+        from ai_studio.core.asset_tasks import commands
         ids=self.ids(); h=self.render(ids['hero'],'#7945aa'); aid,ap=self.approval(ids['hero'],h)
         original=commands.load_project; edited=False
         def load(path):
@@ -117,7 +117,7 @@ class AssetWorkflowTest(unittest.TestCase):
         self.assertNotIn('visual_assets',self.recover())
 
     def test_approval_revoked_during_final_registration_does_not_mutate_project(self):
-        from core.asset_tasks import commands
+        from ai_studio.core.asset_tasks import commands
         ids=self.ids(); h=self.render(ids['hero'],'#7945aa'); aid,ap=self.approval(ids['hero'],h)
         original=commands.load_project; revoked=False; original_raw=(self.root/'project.json').read_bytes()
         def load(path):
@@ -133,7 +133,7 @@ class AssetWorkflowTest(unittest.TestCase):
         self.assertEqual((self.root/'project.json').read_bytes(),original_raw)
 
     def test_disk_revocation_during_direct_dispatch_blocks_before_upload(self):
-        from core.production.assets import plan_assets
+        from ai_studio.core.production.assets import plan_assets
         ids=self.ids(); h=self.render(ids['hero'],'#7945aa'); aid,ap=self.approval(ids['hero'],h)
         self.command('promote',ids['hero'],aid,ap,'--apply')
         snapshot=self.recover(); shot=snapshot['shots'][0]; assets=plan_assets(snapshot,shot,self.root)

@@ -5,8 +5,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from core.production.assets import plan_assets
-from core.production import routing
+from ai_studio.core.production.assets import plan_assets
+from ai_studio.core.production import routing
 
 
 class ControlRouteIntegration080(unittest.TestCase):

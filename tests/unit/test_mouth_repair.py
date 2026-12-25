@@ -8,8 +8,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from core.media.utils import ffmpeg_bin, ffprobe_bin
-from core.production.qc import sha256_file
+from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin
+from ai_studio.core.production.qc import sha256_file
 
 
 @unittest.skipUnless(ffmpeg_bin() and ffprobe_bin(), "requires local FFmpeg and ffprobe")
@@ -36,8 +36,8 @@ class MouthRepairTests(unittest.TestCase):
         self.candidate["artifact"].pop("approved")
         self.patch_pin = self._pin(self.patch)
         self.mask_pin = self._pin(self.mask)
-        self.assertIsNotNone(importlib.util.find_spec("core.production.mouth_repair"), "mouth repair implementation missing")
-        self.repair = importlib.import_module("core.production.mouth_repair")
+        self.assertIsNotNone(importlib.util.find_spec("ai_studio.core.production.mouth_repair"), "mouth repair implementation missing")
+        self.repair = importlib.import_module("ai_studio.core.production.mouth_repair")
 
     def _pin(self, path):
         return {"path": path.relative_to(self.root).as_posix(), "sha256": sha256_file(path), "approved": True}
@@ -215,8 +215,8 @@ class MouthRepairTests(unittest.TestCase):
         import contextlib
         import hashlib
         import io
-        from cli.production import main
-        from core.production.pipeline import _bytes
+        from ai_studio.cli.production import main
+        from ai_studio.core.production.pipeline import _bytes
 
         starter = self.root / "start.png"
         Image.new("RGB", (32, 32), (12, 34, 56)).save(starter)

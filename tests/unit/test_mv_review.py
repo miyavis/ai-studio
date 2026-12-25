@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.review.mv import approve, check_review
+from ai_studio.core.review.mv import approve, check_review
 
 
 class ReviewTests(unittest.TestCase):

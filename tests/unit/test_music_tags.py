@@ -1,7 +1,7 @@
 """Offline tests for the shared ACE-Step tag sanitizer."""
 import unittest
 
-from core.media.tags import TAG_KEYWORD_LIMIT, sanitize_music_tags
+from ai_studio.core.media.tags import TAG_KEYWORD_LIMIT, sanitize_music_tags
 
 
 class SanitizeTests(unittest.TestCase):

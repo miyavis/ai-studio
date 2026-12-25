@@ -5,10 +5,10 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from cli.asset_tasks import main
-from core.asset_tasks.flows import plan_flow
-from core.asset_tasks.render import render_asset
-from core.production import routing
+from ai_studio.cli.asset_tasks import main
+from ai_studio.core.asset_tasks.flows import plan_flow
+from ai_studio.core.asset_tasks.render import render_asset
+from ai_studio.core.production import routing
 from tests.integration import test_asset_flows_pipeline as fixtures
 
 
@@ -113,9 +113,9 @@ class AssetNextTests(unittest.TestCase):
         self.assertEqual(self.action()['action'], 'inspect_ledger')
 
     def test_legacy_interrupted_attempt_requires_manual_inspection(self):
-        from core.asset_tasks.dag import plan_asset_dag
-        from core.asset_tasks.ledger import reserve_attempt
-        from core.asset_tasks.render import plan_asset_render
+        from ai_studio.core.asset_tasks.dag import plan_asset_dag
+        from ai_studio.core.asset_tasks.ledger import reserve_attempt
+        from ai_studio.core.asset_tasks.render import plan_asset_render
         task = plan_asset_dag(self.project)['tasks'][0]
         plan = plan_asset_render(self.root, task['task_id'])
         with reserve_attempt(self.root, task, route_id=plan['route']['route_id'],
