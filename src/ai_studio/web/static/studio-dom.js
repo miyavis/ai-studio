@@ -39,6 +39,7 @@ const STATUS = {
   running:["运行中","live"], active:["运行中","live"], processing:["处理中","live"],
   queued:["已排队","live"], pending:["待处理","neutral"], available:["可用","good"],
   candidate:["候选","neutral"], awaiting_approval:["待批准","warn"], review:["待复核","warn"],
+  needs_approval:["待批准","warn"], mixed:["已混音","good"], rendering:["渲染中","live"], archived:["已归档","neutral"],
   needs_review:["待审核","warn"], pending_review:["待审核","warn"], unreviewed:["待审核","warn"],
   blocked:["受阻","warn"], interrupted:["已中断","warn"], recoverable:["可恢复","warn"],
   failed:["失败","bad"], error:["异常","bad"], offline:["离线","bad"],
@@ -103,6 +104,22 @@ export function media(project, item, options = {}) {
     return player;
   }
   return null;
+}
+
+// The original media URL retains the candidate hash and version bindings.
+export function imageZoom(ctx, item, player, title) {
+  if (!player || mediaKind(item?.path, item?.kind ?? item?.media_kind) !== "image") return null;
+  const show = () => {
+    const original = media(ctx.state.projectId, {...item, name:title}, {eager:true});
+    if (original) ctx.openDialog(title ?? "图片预览", [
+      element("div", {className:"image-zoom"}, original),
+      element("p", {className:"muted"}, "原图预览 · 按 Esc 或关闭返回"),
+    ]);
+  };
+  player.setAttribute("title", "双击放大预览");
+  player.setAttribute("data-zoomable", "true");
+  player.addEventListener("dblclick", show);
+  return button("放大预览", show, {"aria-label":`放大预览 ${title ?? "图片"}`});
 }
 
 export const formatBytes = bytes => !Number.isFinite(bytes) || bytes < 0 ? null :

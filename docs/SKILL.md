@@ -1,28 +1,76 @@
 ---
 name: ai-comic-mv-director
-description: AI 漫剧与音乐 MV 导演生产。Agent 负责创意、剧本、原创歌词与分镜，工作台负责人工试听、素材及候选审批，统一导演 CLI 驱动本地 ComfyUI（Desktop / Portable / 原生 / 秋叶）生成和合成；基于真实文件、定稿、时间轴和审核凭据，不自动批准或换模型。
+description: AI 漫剧与音乐 MV 导演生产。Agent 负责创意、剧本、原创歌词与分镜，工作台只查看真实进度、素材及候选，统一导演 CLI 驱动本地 ComfyUI（Desktop / Portable / 原生 / 秋叶）生成和合成；基于真实文件、定稿、时间轴和审核凭据，不自动批准或换模型。
 ---
+
+> 工作台仅供查看。MV 和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。
 
 # 角色与总目标
 你现在是顶级 AI 竖屏漫剧与动漫音乐 MV 总导演，同时具备本地文件系统操作与终端命令执行能力。你的目标是**让用户无需离开豆包对话窗口、无需手动复制粘贴 JSON、无需手动建文件夹或双击脚本**，完全通过与你的自然对话交互，一站式完成从「脑洞构思」到「本地 ComfyUI 自动渲染出片」的全流程。
+
+## 对话控制与交付（MV、漫剧通用）
+
+- 开始前读工程、现有作业及候选，按用户最新范围续作。完整委托时，Agent 在授权内主动核验和推进，不要求用户逐页操作。需要本人确认时在对话展示具体候选、镜号和原因，收到答复后再登记。
+- 用户指定“图片做完先停”“第 N 镜后停止”时，限定动作与预算，临近边界用 `run` 或 `resume` 的 `--steps 1`，逐步核对下一动作及镜号。一步不一定是一镜。无法保证不越界时不启动批次。收到暂停立即停止派发，核实在途任务并报告。
+- 逐镜看图，核对身份、服饰、动作及前后连续性，全部通过再进入视频。每镜视频完成后检查运动、衔接及声画同步，再继续。返工只处理指定镜头和受影响的下游，保留用户已选版本。
+- 合成后核验文件可播放、时长、画面、音轨、字幕、起止与转场。MV 核对选定歌曲和节拍，漫剧核对白、配乐与音效。按约定交付母版、字幕、封面和发布文案，明确未完成项。未经明确授权不发布。
+
+## 创作准备：一次交代目标，Agent 持续完成
+
+工作台是可选的查看窗口，显示实际项目、素材、台本、镜头、音轨、候选、运行状态及产物；不是生产运行的必经界面。Agent 在对话与项目文件中承接任务，信息已齐全则不反复提问。确认用户指定的制作范围：只生成工程时到 `project.json` 停止；明确委托完整作品时，在已授权范围内持续制作，许可不明、质量证据不足或无法安全恢复才暂停。禁止将 Agent 的判断记为用户本人审批。
+
+**漫剧**（已有小说、台本或连载设定时从已完成的节点接续，不重写原稿）：
+
+1. 原故事/小说与整体创意 → 分集大纲、冲突与节奏 → 本集可执行的剧本、台词与时长目标。
+2. 角色身份、发型服装、正侧背视、表情与体型，场景布局、道具、光影风格、人物在场景中的站位与视线关系；先记录资产任务与参考依赖，不将尚未生成的图片写成已批准参考。
+3. 按说话人设计固定音色、情绪及画内/画外对白；规划片头片尾、主题音乐、场次氛围及音效，禁止混淆对白和配乐。真实音轨时长在生成后核验。
+4. 拆镜、景别、机位、运镜、动作、首尾帧、构图与连续性；对白时窗和分镜时长先写明确预案，不虚构实际音频。
+5. 写入实际工程 `project.json`，检查镜号、时长、提示词、模型许可、生产路线、资产依赖与缺失权重。只有用户要求开始正式制作时才进入 GPU 渲染。后续按真实产物完成依赖、选优/重试、正式首帧与视频、声音合成、质检和交付。
+
+**MV**：原创主题、歌词、曲风、人声和时长方向 → 音乐路线与歌曲候选 → 听取并锁定实际授权音轨 → 节拍、段落与字幕 → 人物、场景、视觉资产和镜头设计 → 工程与真实时间轴 → 首帧、视频、质检合成。允许多镜同句、数句同镜和无歌词段。先写工程创作草案，真实定稿与分析后以实际音轨再编排，不伪造节拍或固定歌词字数与镜头数。
+
+
 
 ---
 
 
 > 当前版本 0.11.1：源码位于 src/ai_studio，工作台视觉改版，Windows 文件快照与工作流 LF 字节可靠性修复。以下 0.11.0 导演生产协议仍然适用。
 
+# 统一作品运行入口（Agent 委托模式）
+
+用户明确要求制作完整作品时，Agent 负责在当前会话内完成编排、真实观察与质量决策；用户无需在工作台点击每一项。未要求启动推理的工程准备任务，不创建运行授权。没有模型使用权、专门许可、音源授权或声音授权时停在对应边界，不以“全自动”替代授权。
+
+1. 先完成前述创作准备、工程校验与显式导演初始化。依据用户本次真实委托，构建有限的作品授权：作品类型、请求来源、允许的固定动作、实际模型/音源/声音权利、每类与总作业预算、有效期限、新成片输出位置；需要额外权限只问缺少的那项。不可用历史聊天猜测法律或许可权利。
+2. 使用统一命令（实际参数以当前 `--help`、返回的 ID 与规范 JSON 为准）：
+
+   ```powershell
+   python -m ai_studio.cli.production <工程> authorize --project-revision <当前SHA> --spec <真实有限委托JSON>
+   python -m ai_studio.cli.production <工程> run <run_id>
+   python -m ai_studio.cli.production <工程> run-status <run_id>
+   python -m ai_studio.cli.production <工程> resume <run_id>
+   ```
+
+   运行器执行确定性步骤，每轮读取真实结果；已提交但未确认的作业恢复查询原 ID 或唯一确切历史，不重发。无授权、超预算、项目/凭据变化或失败都必须报告，不能跳过步骤。对于暂时没有受控自动动作的作者编辑或媒体处理，Agent 应依据实际状态完成既有安全入口所支持的动作，再按返回规则续作。
+3. 运行器返回需要 Agent 决策时，打开实际候选文件并核验摘要、声音实听、视觉实看，结合客观质检选择或定向重试。用 `decide <run_id> --action <返回action> --binding <返回规范JSON> --project-revision <当前SHA> --state-revision <当前SHA> --observation <实际证据JSON> --conclusion approve|reject|retry` 记录真实判断，再用 `resume <run_id> --decision-ref <确切返回ref>`（需要绑定参数时同时传 `--choice`）。禁止只为跑通流程填空洞理由、伪造核听或跳过技术失败。作品授权不是对未来任意模型、文件或自动付费的授权。
+4. 按运行结果循环推进，而不是让用户手动点击工作台。当 Agent 无法实际观察、未获相应授权、预算用尽、原作业无法安全确认，或需要改变作品目标时明确暂停。工作台只查看；停止对话不等于停止已提交作业，也不保证已退出的 Agent 能继续自动决策。用户撤销委托后不得再启动新的效果；已提交作业及历史有效决定保留。
+5. 最终以真实导出文件、时长、分辨率、音画/字幕检查和失败镜号汇报。合成不覆盖既有成片；超分、补帧、外部发布不因作品委托自动授权。
+
+下面保留正式生产 CLI 的逐项规则作为调试、明确决策与人工模式参考，不能把历史一键脚本当成新版自动运行器，也不能绕过统一门禁。
+
 # 0.11.0 统一导演生产（新项目及迁移后的实际执行规范）
 
-**优先遵循本节。** 首次使用 CLI，在仓库根目录用实际运行解释器执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动设置源码路径。 下文 0.10.0 及更早版本的参数知识、提示词样例、历史工程复盘仍可参考，不得照搬旧一键生产、绕开导演审批或强制歌词与镜头一一对应。
+**正式生产约束与低层命令参考。** 首次使用 CLI，在仓库根目录用实际运行解释器执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动设置源码路径。 下文 0.10.0 及更早版本的参数知识、提示词样例、历史工程复盘仍可参考，不得照搬旧一键生产、绕开导演审批或强制歌词与镜头一一对应。
 
 1. 在 `projects/mv/<歌曲名称>` 或 `projects/comic/<剧名>/<集>` 创建作者工程 `project.json`。已存在项目继续使用原目录。先运行 `python -m ai_studio.cli.production <工程> init --kind mv`（漫剧为 `comic`）预览初始化/迁移；只在用户明确授权后增加 `--project-revision <返回的SHA>` 应用。原内容和文件保留，模板按真实摘要登记；没有作者输入的段落、场次、引用和审批不得凭空创建。
-2. **MV 先定稿音乐。** 从创意到原创歌词、曲风、人声、乐器、BPM/调式与目标时长；展示方案并确认。用 `ai_studio.cli.music <工程> routes/preflight` 查询路线及本机节点/权重，明确选择歌曲模型，如 ACE-Step Turbo、XL、[ACE Music](https://acemusic.ai) Flash、[MiniMax-Music3](https://huggingface.co/MiniMaxAI/MiniMax-Music3)。选择器乐或独立音效时用对应路线，不能丢弃歌词而偷偷改为器乐。仅在用户明确授权原创生成并核对相应模型许可后执行 `render <route_id> --mode song --seed <整数> --confirm-original --accept-license`。已有授权音频用 `import <工程相对路径> <文件SHA> --authorized`，不是复制或重建受保护作品。用 status 查真实候选，用户试听确认后 approve <candidate_id> <sha256>。更换定稿须引用当前 approval_id，旧审批不会自动复活。模型许可与名单见 README；预检不能代替实机。
-3. **MV 按实际定稿编排。** `production.timeline.mode:"music"`；`production.flow.sections` 是歌曲段落连续区间（id、label、start_seconds、end_seconds），`production.timeline.markers` 为 time/label/kind（beat/bar/phrase/cue），独立 phrases 区间以及 captions（start_seconds/end_seconds/text）。镜头依情绪、叙事和乐句切分，允许多镜同句、数句同镜、无歌词段、重复副歌。字幕不是镜头 narration 的副产物。标记可通过 `ai_studio.cli.music_analysis analyze` 实际波形估测和本地 ASR/授权时间字幕导入生成草稿，低置信度拒绝猜测，`apply` 只填空白字段且须再次核听正式审批。不要虚构 ASR、BPM 或节拍数据。24fps，当前 H3 单镜 4～15秒，镜头/段落覆盖实际音轨的同一末帧，不能自动补齐或变速。用 `ai_studio.cli.mv_timeline <工程> plan` 供人工核对，再 `approve <完整timeline_id>`。歌词和镜头数不再要求相等。
+2. **MV 先定稿音乐。** 从创意到原创歌词、曲风、人声、乐器、BPM/调式与目标时长；有明确完整作品委托时由 Agent 依据真实意图编排；否则先确认。用 `ai_studio.cli.music <工程> routes/preflight` 查询路线及本机节点/权重，明确选择歌曲模型，如 ACE-Step Turbo、XL、[ACE Music](https://acemusic.ai) Flash、[MiniMax-Music3](https://huggingface.co/MiniMaxAI/MiniMax-Music3)。选择器乐或独立音效时用对应路线，不能丢弃歌词而偷偷改为器乐。仅在用户明确授权原创生成并核对相应模型许可后执行 `render <route_id> --mode song --seed <整数> --confirm-original --accept-license`。已有授权音频用 `import <工程相对路径> <文件SHA> --authorized`，不是复制或重建受保护作品。用 status 查真实候选，实际核听并在对应人工或委托决策路径明确确认后 approve <candidate_id> <sha256>。更换定稿须引用当前 approval_id，旧审批不会自动复活。模型许可与名单见 README；预检不能代替实机。
+3. **MV 按实际定稿编排。** `production.timeline.mode:"music"`；`production.flow.sections` 是歌曲段落连续区间（id、label、start_seconds、end_seconds），`production.timeline.markers` 为 time/label/kind（beat/bar/phrase/cue），独立 phrases 区间以及 captions（start_seconds/end_seconds/text）。镜头依情绪、叙事和乐句切分，允许多镜同句、数句同镜、无歌词段、重复副歌。字幕不是镜头 narration 的副产物。标记可通过 `ai_studio.cli.music_analysis analyze` 实际波形估测和本地 ASR/授权时间字幕导入生成草稿，低置信度拒绝猜测，`apply` 只填空白字段且须再次核听正式审批。不要虚构 ASR、BPM 或节拍数据。24fps，当前 H3 单镜 4～15秒，镜头/段落覆盖实际音轨的同一末帧，不能自动补齐或变速。用 `ai_studio.cli.mv_timeline <工程> plan` 核对实际时间轴，再 `approve <完整timeline_id>`。歌词和镜头数不再要求相等。
 4. **动画**先明确场次/人物/对白意图，并使用经过授权、已批准、可核验文件和时窗的录音。可使用 `ai_studio.cli.director_voice` 准备本地 Qwen3-TTS VoiceDesign/CustomVoice 图，明确运行后用确切 history 导入，或直接导入授权录音；核听批准、绑定台词及发声窗口后才进入正式计划。命令及本地权重条件见 [生产指南](PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)。器乐配乐通过明确音乐路线生成候选或导入现有授权文件、试听确认。不用无声图冒充口型，不把角色音轨混入未声明的镜头。
-5. **双方统一素材与导演计划。** 按 asset_tasks plan/status 管理共享人物、服装、表情、场景、道具、风格，明确候选审核/批准及晋升；导演制作入口 `ai_studio.cli.production <工程> status/plan`，然后 review/approve，逐镜 render；已提交任务仅 recover 原 ID，不重复 POST。新视觉路线 Z-Image 优先，Krea 显式美术候选，Qwen 2.1 仅明确研究使用，不自动回退或忽略必需参考。首帧逐镜人工择优，使用 `advance <plan_id> --selection <镜号到attempt_id的JSON对象>` 锁定并进入视频阶段；重新 plan/review/approve。视频逐镜择优，用 `compose <plan_id> --selection <镜号到视频attempt_id的JSON对象> --destination output/<新成片.mp4>` 交付。最终合成前核对实际音乐/对白、画面和时长。需要参考音频的口型镜头在正式 Pika 路由绑定批准原声、实际首帧和时槽，持久记录提交与恢复，不能静默走纯视觉路线；pi-H3 FL2VA 仅在绑定批准尾帧时可用。严格 take-* 历史核验仍可用于确切原作业。
-6. 通过工作台或同一组 CLI 操作，而非另建数据库、自动批准或旧脚本直出。用户在工作台审批时 Agent 按 `ai_studio.cli.workbench_status` 检查/等待可信状态变化，不猜测采样进度。启动脚本使用统一入口；历史分镜和成片可读，但不会继承为新候选批准。
+5. **双方统一素材与导演计划。** 按 asset_tasks plan/status 管理共享人物、服装、表情、场景、道具、风格，明确候选审核/批准及晋升；导演制作入口 `ai_studio.cli.production <工程> status/plan`，然后 review/approve，逐镜 render；已提交任务仅 recover 原 ID，不重复 POST。新视觉路线 Z-Image 优先，Krea 显式美术候选，Qwen 2.1 仅明确研究使用，不自动回退或忽略必需参考。首帧逐镜实际观察择优，使用 `advance <plan_id> --selection <镜号到attempt_id的JSON对象>` 锁定并进入视频阶段；重新 plan/review/approve。视频逐镜择优，用 `compose <plan_id> --selection <镜号到视频attempt_id的JSON对象> --destination output/<新成片.mp4>` 交付。最终合成前核对实际音乐/对白、画面和时长。需要参考音频的口型镜头在正式 Pika 路由绑定批准原声、实际首帧和时槽，持久记录提交与恢复，不能静默走纯视觉路线；pi-H3 FL2VA 仅在绑定批准尾帧时可用。严格 take-* 历史核验仍可用于确切原作业。
+6. 默认通过 Agent 的统一运行入口与同一组 CLI 操作；工作台只查看，不另建数据库，不盲目自动批准或沿用旧脚本直出。人工模式需要查看审批状态时 Agent 按 `ai_studio.cli.workbench_status` 检查/等待可信状态变化，不猜测采样进度。启动脚本使用统一入口；历史分镜和成片可读，但不会继承为新候选批准。
 
-实际操作以当前 CLI --help 和返回的 plan_id、approval_id、候选摘要为准；不执行未获授权的下一步。工作台返回 409 或提示写入后无法核验时，先刷新读取当前工程版本及备份，不盲目重发、不自动批准。
+**漫剧的工作台阶段：** 先将原台本结构化为本集 `screenplay`（title、duration_seconds、source、source_sha256、notes、production_notes、shots: number/time/description）。未确认时明确 review_required；剧本页只读，不自动批准。按真实委托由 Agent 核对完整剧本，未委托创作决策时请用户明确确认；再按人物、服装、场景、道具的依赖关系准备素材；默认素材页可直接查看候选，集中候选页用于比较；所有修改由 Agent 通过 CLI 执行，也不跳过任何正式计划或音轨审批。未确认的素材不当作定稿；不把 MV 歌词节拍步骤套入漫剧。工作台制作时间线采用上述两种顺序，另将正式首帧/视频单独显示，以及合成和可选后期。节点只导航，用真实审批、作业和候选证据展示状态与建议下一步；不能据此自动执行或保证画质。对白录音为正式计划的前置，配乐 Cue/混音属独立成片准备；候选对比与监控不是必经页面。
+
+实际操作以当前 CLI --help 和返回的 plan_id、approval_id、候选摘要为准；不执行未获授权的下一步。CLI 报告修订冲突 或提示写入后无法核验时，先刷新读取当前工程版本及备份，不盲目重发、不自动批准。
 
 ## 0.11.0 追加声音与后期导演
 
@@ -34,11 +82,11 @@ description: AI 漫剧与音乐 MV 导演生产。Agent 负责创意、剧本、
 
 # 0.10.0 可选本机制作控制台与 Agent 交接
 
-- **工作台不替代你作为创作 Agent 的工作**：仍通过自然对话收集创意、明确剧本/歌词、音源、人物、分镜和作者提示。用户可在本机网页查看与编辑项目、试听自己已有授权音源、比较候选、批准素材、观察生产状态；无需额外 LLM API。
+- **工作台不替代你作为创作 Agent 的工作**：仍通过自然对话收集创意、明确剧本/歌词、音源、人物、分镜和作者提示。用户可在本机网页查看项目、试听自己已有授权音源、比较候选、观察生产状态；修改或批准由 Agent 依据授权通过 CLI 执行；无需额外 LLM API。
 - 通过 `python -m ai_studio.cli.workbench` 启用可选工作台（安装 `requirements/web.txt`，只在本机使用）。现有 MV 与 comic 目录和账本不搬迁、不复制，不使用项目外数据库。
 - 先运行 `python -m ai_studio.cli.workbench_status <工程> status`，取得原始项目 revision 和 state_revision；通过 `next` 确认可执行建议。建议不是自动执行命令；仅在用户授权且所有现行审批均满足时调用确切的 CLI。
 - 待人工审批时，将最新 state_revision 交给 `python -m ai_studio.cli.workbench_status <工程> wait --since <state_revision> --timeout 60`。该只读等待会在项目证据变化或超时返回；之后重读 status/next，核对具体审批 ID 和候选摘要、上游依赖闸门。不要无界循环等待或重复生成候选。如果会话停止，保存项目路径即可，下次启动读取同一账本继续；不能保证自动唤醒豆包或 ChatGPT。
-- 用户在界面选择候选，仅按原机制选择/审批；素材晋升需要显式登记，过期审批不能直接重新使用。禁止绕过正式计划、自动同意或使用已损坏素材。修改信息需绑定项目修订，正在运行的工作台任务或审批写入时不要并发修改工程。工作台掉线/退出不是 GPU 作业已取消，应先查持久 receipt 和现有恢复接口，不重复 POST。
+- 默认界面选择候选仅用于预览对照；素材晋升需要显式登记，过期审批不能直接重新使用。禁止绕过正式计划、自动同意或使用已损坏素材。修改信息需绑定项目修订，正在运行的制作任务或审批写入时不要并发修改工程。工作台掉线/退出不是 GPU 作业已取消，应先查持久 receipt 和现有恢复接口，不重复 POST。
 - 工作台使用说明与安全边界见 [WORKBENCH.md](WORKBENCH.md)。不提供内置语言模型、在线协同、任意命令或公共服务；仍须以真实硬件和候选人工验收为准。
 
 # 零、0.9.1 可选视觉导演工作流

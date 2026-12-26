@@ -83,10 +83,10 @@ class SeriesCueWebTests(unittest.TestCase):
                 def snapshot():return client.get("/api/project",params=params).json()
                 def action(kind,fields,*,jobs=False,expected=200):
                     snap=snapshot()
-                    response=client.post("/api/jobs" if jobs else "/api/action",params=params,headers=headers,json={
-                        "type":kind,"revision":snap["revision"],**({"state_revision":snap["state_revision"]} if jobs else {}),**fields})
-                    self.assertEqual(response.status_code,expected,response.text)
-                    return response.json()
+                    from ai_studio.web.actions.service import execute_action
+                    execute = client.app.state.jobs.start if jobs else execute_action
+                    return execute(path, {"type":kind,"revision":snap["revision"],
+                                          **({"state_revision":snap["state_revision"]} if jobs else {}),**fields})
                 available=client.get("/api/soundtrack/series",params=params).json()
                 self.assertEqual([row["path"] for row in available["audio"]],["audio/theme.wav"])
                 source=client.get("/api/soundtrack/series-source",params=params | {"path":"audio/theme.wav"}).json()

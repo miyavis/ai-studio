@@ -62,10 +62,15 @@ class WorkbenchMusicTest(unittest.TestCase):
         action = {"type": kind, "revision": snap["revision"], **fields, **overrides}
         if jobs:
             action["state_revision"] = snap["state_revision"]
-        route = "/api/jobs" if jobs else "/api/action"
-        result = self.client.post(route, params={"project":self.project}, headers=self.headers, json=action)
-        self.assertEqual(result.status_code, expect, result.text)
-        return result.json()
+        from ai_studio.web.actions import service
+        execute = self.client.app.state.jobs.start if jobs else service.execute_action
+        if expect in (400, 409):
+            with self.assertRaises((ValueError, RuntimeError)) as caught:
+                execute(self.path, action)
+            conflict = isinstance(caught.exception, service.ActionConflict) or "conflict" in str(caught.exception).lower()
+            self.assertEqual(expect, 409 if conflict else 400)
+            return
+        return execute(self.path, action)
 
     def import_file(self, name, amplitude):
         rel = f"audio/{name}.wav"

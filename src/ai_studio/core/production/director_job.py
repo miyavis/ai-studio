@@ -39,6 +39,12 @@ def launcher(kind):
     from ai_studio.core.comfy.client import BASE_DIR, resolve_target_dir
 
     argv = sys.argv
+    run_id = None
+    # Legacy launchers remain read-only unless an exact authorized run is
+    # explicitly supplied together with an explicit project path.
+    if len(argv)==4 and argv[2]=="--run-id" and not argv[1].startswith("-"):
+        run_id=argv[3]
+        argv=argv[:2]
     if len(argv) > 2 or len(argv) == 2 and argv[1].startswith("-"):
         error = f"用法：python -m ai_studio.cli.run_{kind} [工程路径]（统一导演审批：ai_studio.cli.production）"
         if "--confirm-voice" in argv:
@@ -48,8 +54,16 @@ def launcher(kind):
     try:
         folder = BASE_DIR / "projects" / kind
         root = resolve_target_dir(argv, folder, str(folder.relative_to(BASE_DIR) / "项目名" / "project.json"))
-        result = director_status(root, kind=kind)
+        if run_id is None:
+            result = director_status(root, kind=kind)
+        else:
+            from ai_studio.core.project.decision import read_authorization
+            from ai_studio.core.production.runner import run
+            auth=read_authorization(root,run_id,active=True)
+            if auth["spec"]["kind"]!=kind:
+                raise ValueError("启动器与作品级委托类型不符")
+            result=run(root,run_id)
     except (ValueError, RuntimeError, TypeError, OSError, KeyError) as exc:
         result = {"status": "blocked", "error": str(exc)}
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
-    return 2 if result["status"] in {"blocked", "migration_required"} else 0
+    return 2 if result["status"] in {"blocked", "migration_required", "waiting", "paused", "needs_choice", "needs_decision", "interrupted"} else 0

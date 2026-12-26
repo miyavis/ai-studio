@@ -24,21 +24,15 @@
       <label class="sr-only" for="project-filter">筛选项目</label>
       <input id="project-filter" type="search" placeholder="查找项目…">
       <nav aria-label="项目列表" id="project-list"><p class="muted">读取项目中…</p></nav>
-      <p class="sidebar-note">连接本机项目，生成与审批不会自动触发。</p>
+      <p class="sidebar-note">默认只查看实际项目记录；制作由 Agent 和 SKILL 执行。</p>
     </aside>
     <main id="main" tabindex="-1">
       <section id="project-summary" class="summary">
         <span class="eyebrow">制作工作台</span>
-        <h1>选择一个项目开始创作</h1>
-        <p>从左侧项目库进入 MV 或漫剧，管理素材、编辑镜头和审核成片。</p>
+        <h1>选择一个项目查看进度</h1>
+        <p>从左侧项目库进入 MV 或漫剧，查看素材、镜头和成片。</p>
       </section>
-      <nav id="studio-nav" class="workspace-nav" aria-label="项目工作区" hidden>
-        <button type="button" data-view="media" aria-current="page"><span aria-hidden="true">01</span> 素材</button>
-        <button type="button" data-view="music"><span aria-hidden="true">02</span> 音乐与节拍</button>
-        <button type="button" data-view="shots"><span aria-hidden="true">03</span> 镜头与提示词</button>
-        <button type="button" data-view="candidates"><span aria-hidden="true">04</span> 候选与审核</button>
-        <button type="button" data-view="monitor"><span aria-hidden="true">05</span> 生产监控</button>
-      </nav>
+      <nav id="studio-nav" class="workspace-nav" aria-label="制作时间线" hidden></nav>
       <div id="notice" role="status" aria-live="polite" class="notice" hidden></div>
       <section id="view-content" aria-label="工作区内容"></section>
     </main>

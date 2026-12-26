@@ -1,8 +1,8 @@
 import {
-  button, details, element as e, empty, fact, labeled, list, media, mediaKind,
+  button, details, element as e, empty, fact, labeled, list, media, mediaKind, imageZoom,
   record, sectionTitle, selectInput, status, val,
 } from "./studio-dom.js";
-import {shotLabel, taskRows} from "./studio-views.js";
+import {shotLabel, taskRows, assetDisplayName} from "./studio-views.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const TAKE = /^[0-9a-f]{32}$/;
@@ -65,7 +65,7 @@ async function approveEvidence(ctx, title, evidence, payload, revision, options 
     return e("article", {className:"media-card"}, e("h3", {}, val(item.name ?? item.path)),
       e("div", {className:"media-frame"}, player),
       e("dl", {className:"fact-list"}, fact("SHA-256", item.sha256, true)),
-      e("p", {className:"path-label"}, item.path));
+      details("技术路径", item.path));
   }) : [];
   update();
   ctx.openDialog(title, [
@@ -79,13 +79,13 @@ async function approveEvidence(ctx, title, evidence, payload, revision, options 
   ]);
 }
 
-function groups(candidates) {
+function groups(candidates, snapshot) {
   const result = new Map();
   for (const row of candidates) {
     if (!row || !Object.hasOwn(LABEL, row.type) || typeof row.id !== "string") continue;
     const key = JSON.stringify([row.type, row.stage, row.shot_id, row.task_id]);
     if (!result.has(key)) result.set(key, {key, label:row.type === "asset" ?
-      `素材 · ${val(row.asset_id ?? row.task_id)}` :
+      `素材 · ${assetDisplayName(taskRows(snapshot).find(task => task.task_id === row.task_id) ?? row)}` :
       [LABEL[row.type], row.shot_id === 0 ? "锚点" : shotLabel(row), STAGES[row.stage] ?? row.stage].filter(Boolean).join(" · "), rows:[]});
     result.get(key).rows.push(row);
   }
@@ -159,34 +159,42 @@ function promoteAsset(ctx, row) {
     });
 }
 
+export function assetCandidateActions(ctx, row) {
+  if (ctx.viewer || row?.type !== "asset" || !validHash(row.task_id) || !validTake(row.attempt_id) || !digestItem(row)) return [];
+  const task = taskRows(ctx.state.snapshot).find(task => task.task_id === row.task_id);
+  const registered = task?.status === "approved" && task.reference?.path === row.path &&
+    task.reference?.sha256 === row.sha256;
+  return [
+    row.status === "needs_review" ? button("打开素材审核", () => reviewAsset(ctx, row), {primary:true}) : null,
+    ["approved","promoted"].includes(row.status) && validHash(row.approval_id) && !registered ?
+      button("晋升与登记", () => promoteAsset(ctx, row), {primary:true}) : null,
+  ].filter(Boolean);
+}
+
 function candidateCard(ctx, row, otherRows, label, selectedId, choose, reservedId) {
   const {projectId} = ctx.state;
-  const choices = [["","不显示"], ...otherRows.filter(item => item.id !== reservedId)
-    .map(item => [item.id, `${item.id} · ${val(item.status)}`])];
+  const choices = [["","不显示"], ...otherRows.map((item, index) => [item.id, `候选 ${index + 1} · ${status(item.status).textContent}`]).filter(([id]) => id !== reservedId)];
   const keyboardLabel = `${label}选择候选`;
   const canAsset = validHash(row?.task_id) && validTake(row?.attempt_id) && digestItem(row);
   const task = canAsset ? taskRows(ctx.state.snapshot).find(task => task.task_id === row.task_id) : null;
-  const registered = task?.status === "approved" && task.reference?.path === row?.path &&
-    task.reference?.sha256 === row?.sha256;
   return e("article", {className:"candidate-card"},
     labeled(label, selectInput(choices, selectedId, {"aria-label":keyboardLabel, on:{change:event => choose(event.target.value)}})),
     row ? [
-      previewFrame(projectId, row), e("div", {className:"tag-row"}, status(row.status)),
-      rowFacts(row),
+      (() => {const player = media(projectId, row); const zoom = imageZoom(ctx, row, player, task ? assetDisplayName(task) : label); return [e("div", {className:"media-frame"}, player ?? e("span", {className:"unavailable"}, "没有安全可读的预览")), zoom];})(),
+      e("div", {className:"tag-row"}, status(row.status)),
+      e("details", {className:"raw-details"}, e("summary", {}, "技术详情"), rowFacts(row), e("p", {className:"path-label"}, val(row.path))),
       row.reason ? e("small", {}, val(row.reason)) : null,
       e("div", {className:"actions"},
-        row.type === "quality" && qualitySelectable(row) ? button("复核并选中", () => selectQuality(ctx, row), {primary:true}) : null,
-        row.type === "asset" && canAsset && row.status === "needs_review" ?
-          button("打开素材审核", () => reviewAsset(ctx, row), {primary:true}) : null,
-        row.type === "asset" && canAsset && ["approved","promoted"].includes(row.status) && validHash(row.approval_id) && !registered ?
-          button("晋升与登记", () => promoteAsset(ctx, row), {primary:true}) : null,
+        !ctx.viewer && row.type === "quality" && qualitySelectable(row) ? button("复核并选中", () => selectQuality(ctx, row), {primary:true}) : null,
+        ...assetCandidateActions(ctx, row),
         row.type === "production" && row.status === "needs_human_qc" ?
-          e("small", {}, "已生成不是已验收。请预览并进行独立成片质检。") : null,
+          e("small", {}, ctx.viewer ? "已生成，尚无正式成片质检验收记录。" : "已生成不是已验收。请预览并进行独立成片质检。") : null,
       ),
     ] : empty("未选择预览", "可选择同组的另一个版本进行对照。"));
 }
 
 function retryPanel(ctx) {
+  if (ctx.viewer) return null;
   const {state} = ctx;
   const rows = list(state.snapshot.quality?.stages).filter(row => Number.isInteger(row.request_attempt) &&
     row.status !== "blocked" && row.retryable !== false);
@@ -253,15 +261,16 @@ function formalStoryboard(ctx, snapshot, storyboard) {
   return e("div", {},
     e("div", {className:"head-line"}, e("h3", {}, "正式分镜"), status(state)),
     storyboard.review_id ? e("p", {className:"path-label"}, storyboard.review_id) : null,
+     ctx.viewer && storyboard.evidence ? details("现有分镜证据",storyboard.evidence):null,
     legacyFormal && state !== "approved" && state !== "awaiting_approval" ?
       e("p", {className:"muted"}, "仅冻结已批准真实帧与原流水线提供的真实镜头时长；不会自动补帧、推算时长或批准。") : null,
     list(storyboard.blocked_reasons).length ? e("ul", {className:"warning-list"},
       storyboard.blocked_reasons.map(reason => e("li", {}, val(reason)))) : null,
     legacyFormal && !eligible && state !== "approved" && state !== "awaiting_approval" ?
-      e("p", {className:"muted"}, "请在原生产流程准备或修复已有镜头与实际时长，再刷新工作台。") : null,
-    eligible && state !== "awaiting_approval" && state !== "approved" ?
+      e("p", {className:"muted"}, ctx.viewer ? "当前镜头与时长证据尚不足，正式分镜不可用。" : "请在原生产流程准备或修复已有镜头与实际时长，再刷新工作台。") : null,
+    !ctx.viewer && eligible && state !== "awaiting_approval" && state !== "approved" ?
       e("div", {className:"actions"}, button("冻结正式分镜审核稿", () => freezeStoryboard(ctx, snapshot), {primary:true})) : null,
-    state === "awaiting_approval" && validPlan(storyboard.review_id) ?
+    !ctx.viewer && state === "awaiting_approval" && validPlan(storyboard.review_id) ?
       e("div", {className:"actions"}, button("查看正式分镜证据", () =>
         showStoryboardEvidence(ctx, storyboard, snapshot.revision), {primary:true})) : null);
 }
@@ -271,12 +280,13 @@ export function formalReviewActions(ctx) {
   const plan = record(snapshot.production);
   const storyboard = record(snapshot.storyboard);
   return e("section", {className:"panel section-gap"},
-    sectionTitle("正式计划与分镜审批", "核对已固定的可见证据，再单独确认批准。"),
+    sectionTitle("正式计划与分镜记录", "显示当前计划、分镜状态和证据。"),
     e("div", {className:"comparison"},
       e("div", {},
         e("div", {className:"head-line"}, e("h3", {}, "正式生产计划"), status(plan.approval_status ?? plan.status)),
         plan.plan_id ? e("p", {className:"path-label"}, plan.plan_id) : null,
-        ["awaiting_approval","review_required","needs_review"].includes(plan.approval_status) && validPlan(plan.plan_id) ?
+         ctx.viewer && plan.evidence ? details("现有计划证据",plan.evidence):null,
+        !ctx.viewer && ["awaiting_approval","review_required","needs_review"].includes(plan.approval_status) && validPlan(plan.plan_id) ?
           e("div", {className:"actions"}, button("生成并查看计划证据", async () => {
             const revision = snapshot.revision;
             const result = await ctx.run("action", {type:"production_review", plan_id:plan.plan_id}, {revision, quiet:true});
@@ -299,21 +309,22 @@ function legacyReference(ctx) {
   const ref = quality?.reference;
   if (quality?.editable !== true || !ref) return null;
   return e("section", {className:"panel section-gap"},
-    sectionTitle("已有定妆参考", "这里只核对旧版质量流程声明的已有参考，不用于正式素材依赖审批。"),
+    sectionTitle("已有定妆参考", ctx.viewer?"旧版质量流程中声明的已有参考，不等同于正式素材依赖审批。":"这里只核对旧版质量流程声明的已有参考，不用于正式素材依赖审批。"),
     e("div", {className:"comparison"},
       previewFrame(projectId, ref),
       e("div", {}, status(ref.status), e("dl", {className:"fact-list"},
         fact("参考路径", ref.path, true), fact("SHA-256", ref.sha256, true)),
-        ref.needs_approval === true && ref.status === "awaiting_approval" && digestItem(ref) ? e("div", {className:"actions"},
+        !ctx.viewer && ref.needs_approval === true && ref.status === "awaiting_approval" && digestItem(ref) ? e("div", {className:"actions"},
           button("查看并批准定妆参考", () => approveEvidence(ctx, "审核已有定妆参考",
             {media:[ref], facts:{path:ref.path, sha256:ref.sha256}},
             {type:"quality_approve_reference", path:ref.path, sha256:ref.sha256}, snapshot.revision))) : null,
       )));
 }
 
-export function renderCandidates(ctx) {
+export function renderCandidates(ctx, options = {}) {
   const {state} = ctx;
-  const all = groups(list(state.snapshot.candidates));
+  const rows = list(state.snapshot.candidates).filter(row=>!options.mediaType || (row.type==="production" && row.stage===options.mediaType));
+  const all = groups(rows, state.snapshot);
   const group = all.find(group => group.key === state.candidateGroup) ?? all[0];
   let content = empty("暂无候选", "打开生产监控查看当前队列，或在下方查看正式审批状态。");
   if (group) {
@@ -330,6 +341,6 @@ export function renderCandidates(ctx) {
         candidateCard(ctx, group.rows.find(row => row.id === b), group.rows, "B 版本", b, next => choose([a,next]), a)),
     ];
   }
-  return e("div", {}, sectionTitle("候选与审核", "同一镜头或素材的两个版本并排预览。候选 ID 和 SHA-256 均以记录为准。"),
-    content, legacyReference(ctx), retryPanel(ctx), formalReviewActions(ctx));
+  return e("div", {}, sectionTitle(options.mediaType ? "本阶段候选" : ctx.viewer?"候选对比":"候选与审核", "同一镜头或素材的两个版本并排预览。候选 ID 和 SHA-256 均以记录为准。"),
+    content, options.mediaType ? null : [legacyReference(ctx), retryPanel(ctx), formalReviewActions(ctx)]);
 }

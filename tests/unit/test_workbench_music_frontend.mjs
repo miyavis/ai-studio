@@ -76,6 +76,12 @@ try {
     replace:true,expected_approval_id:approval});
   assert.equal(dialog,null);
 
+  const viewerPage = renderMusic({...ctx,viewer:true});
+  assert.ok(viewerPage.all("audio").length);
+  assert.equal(viewerPage.all("input").length,0);
+  assert.equal(viewerPage.all("textarea").length,0);
+  assert.equal(viewerPage.all("button").length,0);
+  assert.equal(posted.length,3);
   // Server is the authority for approved state; no draft or preview auto-approves.
   snapshot.music.selected = {...snapshot.music.candidates[0],approval_id:approval};
   snapshot.music_timeline = {status:"needs_approval",timeline:{timeline_id:hash,captions:[
@@ -108,6 +114,21 @@ try {
   await dialog.findButton("仅保存所选草稿字段").click();
   assert.deepEqual(posted[4].payload,{type:"analysis_apply",analysis_id:hash,fields:["sections"]});
 
+  const {renderDialogueStage}=await import(pathToFileURL(join(tmp,"studio-music.js")));
+  const voicePath="audio/voice.wav";
+  const dialogueSnapshot={kind:"comic",shots:[{shot_id:1,narration:"真实台词",production:{dialogue:{mode:"dialogue",speaker:"角色"}}}],
+    flow:{intent:{timeline:{shots:[{shot_id:1,dialogue:{audio:{path:voicePath,sha256:hash,approved:true},
+      windows:[{start_seconds:0.25,end_seconds:1.5}]}}]}}},
+    media:[{path:voicePath,sha256:hash,kind:"audio"}]};
+  const voiceCtx={...ctx,viewer:true,state:{projectId:"comic/series/episode",snapshot:dialogueSnapshot}};
+  let voicePage=renderDialogueStage(voiceCtx);
+  assert.match(voicePage.textContent,/录音已绑定并与素材摘要一致/);
+  assert.match(voicePage.textContent,/已记录发声时窗/);
+  assert.match(voicePage.all("audio")[0].attrs.src,new RegExp("sha256="+hash));
+  dialogueSnapshot.media[0].sha256="b".repeat(64);
+  voicePage=renderDialogueStage(voiceCtx);
+  assert.match(voicePage.textContent,/录音未核验/);
+  assert.equal(voicePage.all("audio").length,0);
   // A series source uses its own scoped route and preview, not the episode audio.
   const {soundtrackControls}=await import(pathToFileURL(join(tmp,"studio-soundtrack.js")));
   snapshot.kind="comic";snapshot.soundtrack={assets:[],timeline:{status:"disabled"}};

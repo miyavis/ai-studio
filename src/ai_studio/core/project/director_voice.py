@@ -1,7 +1,7 @@
 """Explicit dialogue preparation/import/approval for the unified director.
 
-No speech generator is submitted here. Prepare a pinned native local graph,
-then import a proven result of its exact ComfyUI history (or authorized audio).
+Prepare a pinned native local graph; manual v1 import remains GET-only.
+Persistent v2 submission/recovery is implemented in director_voice_jobs.
 """
 from __future__ import annotations
 
@@ -114,13 +114,15 @@ def _publish(root, rel, data, guard):
     storage.publish(root, rel, data, guard=guard)
 
 
-def _compile(project_dir, sid, model_dir, mode, seed):
+def _compile(project_dir, sid, model_dir, mode, seed, attempt_nonce=None):
     root, raw, project, shot, draft = _context(project_dir, sid)
     graph, meta = voice_graph.graph(project, shot, draft, model_dir, mode, seed, "pending_voice")
     source = {"schema_version": 1, "shot_id": sid,
               "speech_intent_sha256": _speech_intent(project, shot),
               "intent": {"mode": draft["mode"], "speaker": draft["speaker"], "text": shot["narration"]},
               "recipe": meta, "initial_graph_sha256": audio_store.sha_object(graph)}
+    if attempt_nonce is not None:
+        source.update(schema_version=2, attempt_nonce=storage.ident(attempt_nonce, 32, "voice attempt nonce"))
     ident = audio_store.sha_object(source)
     graph["90"]["inputs"]["filename_prefix"] = "studio_voice_" + ident[:32]
     plan = {**source, "plan_id": ident, "project_revision": storage.sha(raw),
@@ -130,16 +132,16 @@ def _compile(project_dir, sid, model_dir, mode, seed):
     return root, raw, plan, graph
 
 
-def plan(project_dir, sid, model_dir, mode, *, seed=None):
+def plan(project_dir, sid, model_dir, mode, *, seed=None, attempt_nonce=None):
     """Read-only preview; no model load, queue, filesystem creation or license approval."""
-    _, _, info, _ = _compile(project_dir, sid, model_dir, mode, seed)
+    _, _, info, _ = _compile(project_dir, sid, model_dir, mode, seed, attempt_nonce)
     return info | {"status": "preview", "capabilities": "unchecked"}
 
 
 def prepare(project_dir, sid, model_dir, mode, *, project_revision, plan_id,
-            confirm_authorized=False, seed=None, api=None):
+            confirm_authorized=False, seed=None, api=None, attempt_nonce=None):
     storage.fail(confirm_authorized is True, "须确认台词与声线使用权，不进行声音克隆")
-    root, raw, info, graph = _compile(project_dir, sid, model_dir, mode, seed)
+    root, raw, info, graph = _compile(project_dir, sid, model_dir, mode, seed, attempt_nonce)
     _check_revision(raw, project_revision)
     storage.fail(info["plan_id"] == storage.ident(plan_id,64,"voice plan ID"),
                  "配音模型、台词或声线计划已变化")
@@ -150,7 +152,7 @@ def prepare(project_dir, sid, model_dir, mode, *, project_revision, plan_id,
     with _claim(root):
         def guard():
             _guard(root, raw)
-            *_, current, current_graph = _compile(root, sid, model_dir, mode, seed)
+            *_, current, current_graph = _compile(root, sid, model_dir, mode, seed, attempt_nonce)
             storage.fail(current == info and current_graph == graph, "备份期间模型或台词已变化")
         guard()
         record = info | {"backend": api.identity, "authorized": True}
@@ -178,7 +180,7 @@ def _prepared(root, ident):
     storage.fail(saved.get("plan_id") == ident and saved.get("authorized") is True,
                  "不是明确授权准备的配音计划")
     _, raw, current, expected = _compile(root, saved["shot_id"], recipe["model_directory"],
-                                         recipe["voice_route"], recipe["seed"])
+                                         recipe["voice_route"], recipe["seed"], saved.get("attempt_nonce"))
     storage.ident(saved.get("project_revision"), 64, "source project revision")
     storage.fail(saved | {"project_revision": current["project_revision"]}
                  == current | {"backend": saved.get("backend"), "authorized": True}
@@ -190,13 +192,13 @@ def _candidate_id(record):
     return audio_store.sha_object(record)
 
 
-def _publish_candidate(root, raw, sid, proof, data, suffix):
+def _publish_candidate(root, raw, sid, proof, data, suffix, *, source_revision=None):
     storage.fail(0 < len(data) <= _MAX_AUDIO and suffix in (".wav", ".flac", ".mp3"), "配音文件大小或格式不支持")
     meta = audio_store.inspect_bytes(data, suffix)
     storage.fail(meta["duration"] <= 60, "单镜配音候选超过 60 秒，拆分后重新导入")
     _, current_raw, project, shot, _ = _context(root, sid)
     storage.fail(current_raw == raw, "读入期间工程已变化")
-    evidence = {"schema_version": 1, "shot_id": sid, "project_revision": storage.sha(raw),
+    evidence = {"schema_version": 1, "shot_id": sid, "project_revision": source_revision or storage.sha(raw),
                 "speech_intent_sha256": _speech_intent(project, shot),
                 "provenance": proof, "audio": meta, "format": suffix}
     cid = _candidate_id(evidence)
@@ -217,6 +219,7 @@ def import_history(project_dir, plan_id, prompt_id, *, api=None):
     prompt = comfy_api.job_id(prompt_id)
     with _claim(root):
         raw, record = _prepared(root, ident)
+        storage.fail(record.get("schema_version") == 1, "运行器配音必须使用 recover")
         api = api if api is not None else comfy_api.LocalMusicClient()
         storage.fail(api.identity == record["backend"], "只能恢复原本地 ComfyUI 地址")
         history = api.lookup(prompt)
@@ -269,6 +272,25 @@ def _candidate(root, ident, *, decode=True):
     return rec
 
 
+def _agent_voice_decision(root, rec, ref, audio, windows, *, for_apply):
+    # Keep the decision dependency lazy; historical human approvals require
+    # neither a delegated run nor an Agent decision ledger.
+    from .decision import verify_decision
+    binding = {"shot_id": rec["shot_id"], "candidate_id": rec["candidate_id"],
+               "sha256": audio["sha256"], "offset_seconds": audio["offset_seconds"],
+               "duration_seconds": audio["duration_seconds"], "windows": windows}
+    decision = verify_decision(root, ref, action="approve_voice", binding=binding, for_apply=for_apply)
+    obs = decision.get("observation")
+    storage.fail(decision.get("actor") == "delegated_agent" and decision.get("conclusion") == "approve"
+                 and isinstance(obs, dict) and obs.get("method") in ("audio_listen", "mixed_review")
+                 and isinstance(obs.get("notes"), str) and bool(obs["notes"].strip())
+                 and isinstance(obs.get("evidence"), list)
+                 and any(isinstance(e, dict) and e.get("path") == rec["path"]
+                         and e.get("sha256") == rec["audio"]["sha256"] for e in obs["evidence"]),
+                 "Agent 配音审批缺少此候选的实际核听证据")
+    return decision
+
+
 def require_voice_binding(project_dir, project, shot, normalized):
     """Verify only managed voices, even after an otherwise legitimate project edit."""
     audio = normalized.get("audio")
@@ -298,17 +320,28 @@ def require_voice_binding(project_dir, project, shot, normalized):
             receipt = _document(root, _base(ident) + "/approvals/" + item.name)
             storage.fail(audio_store.sha_object(receipt) == rid, "导演配音审批凭据已变化")
             if (receipt.get("candidate_id") == ident and receipt.get("shot_id") == shot["shot_id"]
-                    and receipt.get("confirmed_listen") is True and receipt.get("sha256") == audio["sha256"]
+                    and receipt.get("sha256") == audio["sha256"]
                     and receipt.get("audio") == wanted_audio and receipt.get("windows") == normalized["windows"]):
-                found = True
+                if receipt.get("schema_version") == 2:
+                    storage.fail(receipt.get("actor") == "delegated_agent" and "confirmed_listen" not in receipt,
+                                 "Agent 配音审批不能伪装成人工核听")
+                    _agent_voice_decision(root, rec, receipt["decision_ref"], receipt["audio"], receipt["windows"],
+                                          for_apply=False)
+                    found = True
+                elif receipt.get("confirmed_listen") is True:
+                    storage.fail("decision_ref" not in receipt and "actor" not in receipt,
+                                 "旧人工配音审批凭据无效")
+                    found = True
     storage.fail(found and rec["audio"]["sha256"] == audio["sha256"],
                  "导演配音缺少当前确切音频区间/发声窗口的核听批准")
 
 
 def approve(project_dir, ident, sha256, *, project_revision, offset_seconds,
-            duration_seconds, windows, confirmed_listen=False, replace=False):
+            duration_seconds, windows, confirmed_listen=False, replace=False, decision_ref=None):
     """Bind one listened candidate and explicit timing windows to the actual project."""
-    storage.fail(confirmed_listen is True, "须人工核听此确切配音候选")
+    storage.fail((decision_ref is None and confirmed_listen is True)
+                 or (decision_ref is not None and confirmed_listen is False),
+                 "须明确人工核听或独立 Agent 观察决策，不可混用")
     root = storage.root_path(project_dir)
     storage.ident(ident,64,"voice candidate ID")
     storage.ident(sha256,64,"voice SHA-256")
@@ -333,9 +366,15 @@ def approve(project_dir, ident, sha256, *, project_revision, offset_seconds,
             _guard(root, raw)
             storage.fail(before == storage.version(root, "project.json")
                          and _candidate(root, ident, decode=False) == rec, "批准期间工程或配音已改变")
+            if decision_ref is not None:
+                _agent_voice_decision(root, rec, decision_ref, new["audio"], windows, for_apply=True)
         approval = {"candidate_id": ident, "sha256": sha256, "project_revision": project_revision,
                     "shot_id": rec["shot_id"], "confirmed_listen": True,
                     "audio": new["audio"], "windows": windows}
+        if decision_ref is not None:
+            _agent_voice_decision(root, rec, decision_ref, new["audio"], windows, for_apply=True)
+            del approval["confirmed_listen"]
+            approval.update(schema_version=2, actor="delegated_agent", decision_ref=decision_ref)
         aid = audio_store.sha_object(approval)
         _publish(root, _base(ident) + "/approvals/" + aid + ".json", storage.encoded(approval), guard)
         result = _replace_project(root, raw, proposed, guard)

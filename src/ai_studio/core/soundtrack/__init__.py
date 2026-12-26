@@ -6,6 +6,7 @@ import math
 import tempfile
 
 from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.project import decision as delegation
 from ai_studio.core.music.storage import sha_object, verify_audio
 from .library import (BASE,MAX_AUDIO,assets,approve_asset,import_asset,import_candidate,
                       claim,doc,root_path,write)
@@ -19,8 +20,24 @@ def _approval_path(pid):
     return f"{BASE}/plans/{storage.ident(pid,64,'sound plan ID')}/approval.json"
 
 
-def _approval(value):
-    return {"schema_version":1,"decision":"human-approved-sound-timeline","plan":value}
+def _decision_binding(value):
+    sources = {(row["source"]["path"], row["source"]["sha256"]) for row in
+               value["cues"] + value["dialogue"] if row.get("role") != "silence"}
+    return {"plan_id": value["plan_id"], "plan_sha256": sha_object(value),
+            "sources": [{"path": path, "sha256": digest} for path, digest in sorted(sources)]}
+
+
+def approval_binding(project_dir, plan_id):
+    """Read-only binding of the current exact sound Cue plan."""
+    value = plan(root_path(project_dir))
+    storage.fail(value["plan_id"] == storage.ident(plan_id, 64, "sound plan ID"),
+                 "声音时间轴已变化")
+    return _decision_binding(value)
+
+
+def _approval(value, fields=None):
+    fields = fields if fields is not None else {"decision": "human-approved-sound-timeline"}
+    return {"schema_version": 2 if "decision_ref" in fields else 1, "plan": value, **fields}
 
 
 def _checked_approval(root,value,*,required):
@@ -30,20 +47,28 @@ def _checked_approval(root,value,*,required):
         storage.fail(not required,"声音 Cue 时间轴尚未批准，请核对 plan 后明确 approve")
         return None
     row=doc(root,rel)
-    storage.fail(row==_approval(value),"声音 Cue 时间轴批准凭据已变化")
+    fields = delegation.check_approval_fields(root, row, _decision_binding(value),
+                                              "approve_soundtrack", "human-approved-sound-timeline")
+    storage.fail(row == _approval(value, fields), "声音 Cue 时间轴批准凭据已变化")
     return sha_object(row)
 
 
-def approve(project_dir,plan_id,*,guard=None):
+def approve(project_dir,plan_id,*,guard=None,decision_ref=None):
     root=root_path(project_dir)
     with claim(root):
         value=plan(root)
         storage.fail(storage.ident(plan_id,64,"sound plan ID")==value["plan_id"],"声音时间轴已变化，请重新规划")
+        binding = _decision_binding(value)
+        fields = delegation.approval_fields(root, binding, "approve_soundtrack",
+                                             "human-approved-sound-timeline", decision_ref)
         def current():
             if guard:
                 guard()
+            if decision_ref is not None:
+                delegation.verify_decision(root, decision_ref, action="approve_soundtrack",
+                                           binding=binding, for_apply=True)
             storage.fail(plan(root)==value,"批准期间声音时间轴发生变化")
-        write(root,_approval_path(plan_id),storage.encoded(_approval(value)),current)
+        write(root,_approval_path(plan_id),storage.encoded(_approval(value, fields)),current)
         return {"status":"approved","plan_id":plan_id,"approval_id":_checked_approval(root,value,required=True)}
 
 

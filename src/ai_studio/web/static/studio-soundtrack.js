@@ -56,7 +56,7 @@ function assetCards(ctx,snap,assets) {
       e("div",{className:"head-line"},e("h3",{},val(row.asset_id)),status(row.status)),
       valid(row)?media(ctx.state.projectId,{path:row.path,kind:"audio"},{sha256:row.sha256,preload:"none"}):null,
       e("p",{className:"muted"},formatTime(row.duration_seconds),row.source?.kind === "authorized-series-copy" ? " · 系列素材" : ""),
-      row.status==="candidate"&&valid(row)?button("试听并批准版本",()=>audioConfirm(ctx,"批准声音素材",asAudio(row),
+      !ctx.viewer&&row.status==="candidate"&&valid(row)?button("试听并批准版本",()=>audioConfirm(ctx,"批准声音素材",asAudio(row),
         "明确批准素材",[],()=>ctx.run("action",{type:"soundtrack_approve_asset",asset_id:row.asset_id,sha256:row.sha256},
         {revision:snap.revision}))):null)));
 }
@@ -148,13 +148,13 @@ export function soundtrackControls(ctx,snap) {
   const enabled=snap.project?.production?.enabled===true;
   const pid=timeline.plan_id;
   const mix=timeline.mix;
-  return e("section",{className:"panel section-gap"},sectionTitle("声音素材与 Cue 配乐","场景音乐、角色主题、片头片尾、音效和留白。独立版本审核，不覆盖原音轨。"),
-    addSounds(ctx,snap,assets),assetCards(ctx,snap,assets),
+  return e("section",{className:"panel section-gap"},sectionTitle("声音素材与 Cue 配乐",ctx.viewer?"查看已登记的场景音乐、角色主题、片头片尾、音效、留白及混音记录。":"场景音乐、角色主题、片头片尾、音效和留白。独立版本审核，不覆盖原音轨。"),
+    ctx.viewer?null:addSounds(ctx,snap,assets),assetCards(ctx,snap,assets),
     e("div",{className:"tag-row section-gap"},status(timeline.status),e("span",{},val(timeline.reason ?? design.reason,"当前时间轴"))),
     cuePreview(timeline.plan), details("当前声音计划",timeline.plan,{open:true}),
     valid(mix)?e("div",{className:"media-frame audio"},media(ctx.state.projectId,{path:mix.path,kind:"audio"},{sha256:mix.sha256})):null,
     mix?.metrics?details("实际混音响度与峰值核验",mix.metrics):null,
-    e("div",{className:"actions"},button("编辑 Cue 时间轴",()=>editCues(ctx,snap,assets),{disabled:!enabled}),
+    ctx.viewer?null:e("div",{className:"actions"},button("编辑 Cue 时间轴",()=>editCues(ctx,snap,assets),{disabled:!enabled}),
       timeline.status==="needs_approval"&&HASH.test(pid??"")?button("明确批准配乐计划",()=>ctx.ask("核对声音设计后批准？","只批准本版本及所选的确切声音素材。","批准当前计划",()=>ctx.run("action",{type:"soundtrack_approve",plan_id:pid},{revision:snap.revision}))):null,
       timeline.status==="approved"&&HASH.test(pid??"")?button("生成本地混音",()=>ctx.ask("按此批准计划混音？","只处理已有批准音频，不生成新音乐，不覆盖原素材。","生成混音",()=>ctx.run("jobs",{type:"soundtrack_mix",plan_id:pid},{revision:snap.revision,stateRevision:snap.state_revision})),{primary:true}):null));
 }

@@ -8,6 +8,7 @@ import tempfile
 
 from ai_studio.core.asset_tasks.gate import load_project
 from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.project import decision as delegation
 from . import pipeline as p
 
 DIRECTOR_DIR = "output/production/director"
@@ -60,10 +61,15 @@ def _approved_review(root, pid):
     if expected != pid or plan.get("plan_id") != pid or plan.get("status") != "ready" or p._bytes(plan) != raw:
         raise p.Blocked("正式首帧计划已损坏")
     page = storage.bounded(root, f"{folder}/index.html", 64 << 20)
-    decision = storage.bounded(root, f"{folder}/approval.json", 4096)
-    if decision != p._bytes({"plan_id": pid, "page_sha256": p._sha(page), "plan_sha256": p._sha(raw),
-                            "decision": "explicit-human-approval"}):
-        raise p.Blocked("正式首帧计划审核记录已更改")
+    approved = storage.bounded(root, f"{folder}/approval.json", 4096)
+    binding = {"plan_id": pid, "page_sha256": p._sha(page), "plan_sha256": p._sha(raw)}
+    try:
+        fields = delegation.check_approval_fields(root, json.loads(approved), binding,
+                                                  "approve_plan", "explicit-human-approval")
+        if approved != p._bytes(binding | fields):
+            raise p.Blocked("正式首帧计划审核记录已更改")
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        raise p.Blocked("正式首帧计划审核记录已更改") from exc
     return plan
 
 
@@ -72,7 +78,7 @@ def frame_snapshot(root, project, spec):
         return None
     ident = spec["frames_id"]
     record = storage.document(root, _manifest_path(ident))
-    if (p._sha(p._bytes(record)) != ident or record.get("schema_version") != 1
+    if (p._sha(p._bytes(record)) != ident or record.get("schema_version") not in (1, 2)
             or record.get("project_config_sha256") != _nonphase_hash(project)
             or spec != {**record.get("stills_director", {}), "phase": "video", "frames_id": ident}):
         raise p.Blocked("选定的首帧与当前导演项目不匹配，请 reopen 并重新审核")
@@ -83,6 +89,15 @@ def frame_snapshot(root, project, spec):
     frames = record.get("selection")
     if not isinstance(frames, list) or len(frames) != len(rows):
         raise p.Blocked("正式首帧选择缺项")
+    try:
+        fields = delegation.check_approval_fields(
+            root, record, {"plan_id": record["still_plan_id"], "selection": frames},
+            "select_stills", "explicit-human-storyboard-selection")
+        version = 2 if "decision_ref" in fields else 1
+        if record.get("schema_version") != version:
+            raise p.Blocked("首帧决策版本不匹配")
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        raise p.Blocked("正式首帧选择决策已更改") from exc
     chosen = {}
     for item in frames:
         sid = p._shot_id(item["shot_id"])
@@ -175,8 +190,21 @@ def _replace_project(root, raw, project, guard):
     return {"project_revision": p._sha(data), "project_backup": backup}
 
 
-def advance(project_dir, plan_id, selection):
-    """Explicit human approval of selected stills, then switch to video planning."""
+def selection_binding(project_dir, plan_id, selection):
+    """Read-only exact selected still receipt/bytes and objective QC binding."""
+    root = storage.root_path(project_dir)
+    contracts = {}
+    _, project, plan = p._context(root, _image_contracts=contracts, _reuse_asset_snapshot=True)
+    spec = settings(project)
+    if spec is None or spec["phase"] != "stills":
+        raise p.Blocked("先选择统一导演台首帧阶段")
+    p._match(plan, plan_id)
+    p._review(root, plan, "check")
+    return {"plan_id": plan_id, "selection": selected_attempts(root, project, plan, selection, "image", contracts)}
+
+
+def advance(project_dir, plan_id, selection, *, decision_ref=None):
+    """Explicit selection of stills, then switch to video planning."""
     root = storage.root_path(project_dir)
     with storage.claim(root, PROJECT_CLAIM, create=True) as idle, storage.claim(root, REGISTRY_CLAIM, create=True) as writer:
         if not idle or not writer:
@@ -190,12 +218,18 @@ def advance(project_dir, plan_id, selection):
         p._match(plan, plan_id)
         p._review(root, plan, "check")
         selected = selected_attempts(root, project, plan, selection, "image", contracts)
-        record = {"schema_version": 1, "project_config_sha256": _nonphase_hash(project),
-                  "stills_director": spec, "still_plan_id": plan_id, "selection": selected,
-                  "decision": "explicit-human-storyboard-selection"}
+        binding = {"plan_id": plan_id, "selection": selected}
+        fields = delegation.approval_fields(root, binding, "select_stills",
+                                             "explicit-human-storyboard-selection", decision_ref)
+        record = {"schema_version": 2 if decision_ref is not None else 1,
+                  "project_config_sha256": _nonphase_hash(project),
+                  "stills_director": spec, "still_plan_id": plan_id, "selection": selected, **fields}
         ident = p._sha(p._bytes(record))
 
         def guard():
+            if decision_ref is not None:
+                delegation.require_action(root, decision_ref["run_id"], "select_stills", binding)
+                delegation.verify_decision(root, decision_ref, action="select_stills", binding=binding)
             if load_project(root)[2] != raw or p.plan_project(root)["plan_id"] != plan_id:
                 raise p.Blocked("首帧、音轨、时间轴或工程已发生变化；请重新审核")
             for item in selected:

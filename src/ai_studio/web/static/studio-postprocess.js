@@ -35,9 +35,9 @@ export function postprocessControls(ctx,snapshot) {
           {revision:snapshot.revision,stateRevision:current?.state_revision}))ctx.closeDialog();
       },{primary:true})]);
   },{disabled:!exports.length});
-  return e("section",{className:"panel section-gap"},sectionTitle("最终成片派生","独立输出超分尺寸或插帧成片；保留原始导出，不覆盖。"),
-    exports.length?e("div",{className:"inline-fields"},labeled("历史正式导出记录（选择后复核）",source),
-      labeled("分辨率",profile),labeled("帧率",fps),labeled("新输出文件",destination),prepare):null,
+  return e("section",{className:"panel section-gap"},sectionTitle("最终成片派生",ctx.viewer?"已有正式导出及派生视频的预览记录。":"独立输出超分尺寸或插帧成片；保留原始导出，不覆盖。"),
+    exports.length?e("div",{className:"inline-fields"},labeled(ctx.viewer?"历史正式导出记录（选择预览）":"历史正式导出记录（选择后复核）",source),
+      ctx.viewer ? null : [labeled("分辨率",profile),labeled("帧率",fps),labeled("新输出文件",destination),prepare]):null,
     exports.length?preview:null,
     list(data.derivatives).slice(0,25).map(row=>e("article",{className:"job"},e("h3",{},val(row.destination)),
       typeof row.destination==="string"&&HASH.test(row.sha256??"") ?

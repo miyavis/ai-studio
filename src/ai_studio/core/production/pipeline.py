@@ -21,10 +21,14 @@ def plan_project(project_dir):
     return _context(project_dir, _reuse_asset_snapshot=True)[2]
 
 
-def review_project(project_dir, pid, *, approve=False):
+def review_project(project_dir, pid, *, approve=False, decision_ref=None):
     root, _, plan = _context(project_dir)
     _match(plan, pid)
-    return _review(root, plan, 'approve' if approve else 'review')
+    if decision_ref is not None and not approve:
+        raise Blocked("Agent 决策只用于明确批准")
+    if decision_ref is None:
+        return _review(root, plan, 'approve' if approve else 'review')
+    return _review(root, plan, 'approve', decision_ref=decision_ref)
 
 
 def render_shot(project_dir, sid, pid, *, client=None, new_take=False, acknowledge_unconfirmed=None, acknowledge_prior_job=None):

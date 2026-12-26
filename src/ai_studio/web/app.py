@@ -18,7 +18,7 @@ from ai_studio.web.reads import model as read_model
 from ai_studio.web.actions import service as actions
 from ai_studio.web.jobs.manager import JobManager, monitor
 from ai_studio.web.jobs.next_actions import next_actions
-from ai_studio.web.http_security import allowed_request, read_action, SECURITY_HEADERS
+from ai_studio.web.http_security import allowed_request, SECURITY_HEADERS
 from ai_studio.web.media_http import serve_media
 
 ROOT = REPO_ROOT
@@ -142,18 +142,6 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
     @app.get("/api/jobs")
     def list_jobs(project: str):
         return {"jobs": invoke(jobs.status, project_path(project))}
-
-    @app.post("/api/action")
-    async def action(request: Request, project: str):
-        path = project_path(project)
-        data = await read_action(request)
-        return await run_in_threadpool(invoke, actions.execute_action, path, data)
-
-    @app.post("/api/jobs", status_code=202)
-    async def start(request: Request, project: str):
-        path = project_path(project)
-        data = await read_action(request)
-        return await run_in_threadpool(invoke, jobs.start, path, data)
 
     @app.get("/api/events")
     async def events(request: Request, project: str):

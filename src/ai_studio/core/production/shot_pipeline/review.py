@@ -8,7 +8,9 @@ import json
 
 from PIL import Image
 
-from .evidence import Blocked, _bytes, _new, _path, _sha
+from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.project import decision as delegation
+from .evidence import Blocked, _bytes, _id, _new, _path, _sha
 
 
 def _preview(root, asset):
@@ -78,7 +80,20 @@ def _page(root, plan):
     return ''.join(page).encode('utf-8')
 
 
-def _review(root, plan, mode):
+def review_binding(root, plan_id):
+    """Return the exact already-frozen review evidence for an Agent to observe."""
+    folder = f"output/production/reviews/{_id(plan_id, 64, 'plan_id')}"
+    root = storage.root_path(root)
+    raw = storage.bounded(root, folder + "/plan.json", 16 << 20)
+    plan = json.loads(raw)
+    if (plan.get("plan_id") != plan_id or plan.get("status") != "ready" or _bytes(plan) != raw
+            or _sha(_bytes({k: v for k, v in plan.items() if k != "plan_id"})) != plan_id):
+        raise Blocked("冻结计划证据已改变")
+    page = storage.bounded(root, folder + "/index.html", 64 << 20)
+    return {"plan_id": plan_id, "plan_sha256": _sha(raw), "page_sha256": _sha(page)}
+
+
+def _review(root, plan, mode, *, decision_ref=None):
     pid = plan['plan_id']
     directory = f'output/production/reviews/{pid}'
     index = _path(root, directory + '/index.html')
@@ -93,11 +108,28 @@ def _review(root, plan, mode):
         _new(index, page)
     elif manifest.read_bytes() != data or index.read_bytes() != page:
         raise Blocked('审核页或清单与当前计划不匹配；禁止渲染')
-    decision = _bytes({'plan_id': pid, 'page_sha256': _sha(page), 'plan_sha256': _sha(data),
-                       'decision': 'explicit-human-approval'})
+    binding = {'plan_id': pid, 'page_sha256': _sha(page), 'plan_sha256': _sha(data)}
+    human = 'explicit-human-approval'
     if mode == 'approve':
-        _new(approval, decision)
-    elif mode == 'check' and (not approval.is_file() or approval.read_bytes() != decision):
-        raise Blocked('尚未明确批准本计划')
+        fields = delegation.approval_fields(root, binding, "approve_plan", human, decision_ref)
+        record = _bytes(binding | fields)
+        if decision_ref is None:
+            _new(approval, record)
+        else:
+            def guard():
+                delegation.verify_decision(root, decision_ref, action="approve_plan",
+                                           binding=binding, for_apply=True)
+                if manifest.read_bytes() != data or index.read_bytes() != page:
+                    raise Blocked("审核页或清单已发生变化")
+            storage.publish(root, directory + '/approval.json', record, guard=guard)
+    elif mode == 'check':
+        try:
+            raw = storage.bounded(root, directory + '/approval.json', 4096)
+            row = json.loads(raw)
+            fields = delegation.check_approval_fields(root, row, binding, "approve_plan", human)
+            if raw != _bytes(binding | fields):
+                raise Blocked('尚未明确批准本计划')
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise Blocked('尚未明确批准本计划') from exc
     return {'status': 'approved' if mode == 'approve' else 'review', 'plan_id': pid,
             'path': index.relative_to(root).as_posix()}

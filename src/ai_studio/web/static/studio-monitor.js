@@ -1,8 +1,9 @@
 import {button, details, element as e, empty, fact, list, record, same, sectionTitle, status, val} from "./studio-dom.js";
 import {shotLabel, taskRows} from "./studio-views.js";
-import {formalReviewActions, validPlan, validTake} from "./studio-review.js";
+import {formalReviewActions, renderCandidates, validPlan, validTake} from "./studio-review.js";
 import {postprocessControls} from "./studio-postprocess.js";
 import {directorControls} from "./studio-director.js";
+import {renderSoundtrackStage} from "./studio-music.js";
 
 const JOB = {
   production_render:"生成正式镜头", production_new_take:"生成另一条正式候选", production_recover:"恢复已提交的正式镜头",
@@ -31,6 +32,24 @@ const NEXT = {
   inspect_flow:"检查当前流程", inspect_ledger:"检查真实任务回执", render_plan_blocked:"素材渲染计划受阻",
 };
 
+const OBSERVE = {
+  resolve_flow_intent:"流程、镜头或音轨资料不完整", resolve_requirements:"素材需求不完整",
+  inspect_plan:"正式计划待核验", explicit_approve:"正式计划尚未批准", wait_for_attempt:"等待当前尝试",
+  recover_attempt:"已有尝试等待恢复", propose_candidate:"素材候选尚待准备", inspect_submission:"作业提交尚未核验",
+  prepare_review:"审核证据尚待准备", review:"审核证据待核对", approve:"尚未批准",
+  render_approved_shot:"已批准镜头待渲染", qc_candidate:"候选待质检", apply_promotion:"素材候选待登记",
+  resolve_registration_conflict:"素材登记存在冲突", check_existing_attempt:"已有任务待核验",
+  inspect_candidate_history:"候选历史待核对", render_plan:"渲染计划尚待准备", review_plan:"正式计划待审核",
+  review_candidates:"候选待审核", review_storyboard:"正式分镜待审核", inspect_asset_dag:"素材依赖待核验",
+  inspect_quality:"质量闸门待核验", inspect_missing_images:"首帧记录尚不齐全",
+  review_music_candidate:"音乐候选待试听与定稿", recover_music_candidate:"音乐原作业待恢复",
+  prepare_music:"原创音乐候选或授权音频尚缺", review_music_timeline:"歌曲时间轴待审核",
+  edit_music_timeline:"音乐时间轴编排未完成", director_select_stills:"正式首帧待选择",
+  director_select_final:"正式视频待选择与导出", director_initialize:"统一导演台尚未初始化",
+  review_analysis_draft:"音频分析草稿待核对", review_soundtrack:"声音 Cue 计划待复核",
+  mix_soundtrack:"混音未完成", prepare_derivative:"后期派生尚待规划", director_strict_take:"演唱／对白严格 take 尚待准备",
+  inspect_flow:"当前流程待核验", inspect_ledger:"任务回执待核验", render_plan_blocked:"素材渲染计划受阻",
+};
 function dateLabel(value) {
   if (value == null) return "未知";
   const date = new Date(typeof value === "number" ? value * 1000 : value);
@@ -75,7 +94,7 @@ function jobPanel(ctx) {
   const {state} = ctx;
   const jobs = state.jobs;
   return e("section", {className:"panel section-gap"},
-    sectionTitle("当前项目任务", "恢复只查询或等待已有提交，不会重新提交。"),
+    sectionTitle("当前项目任务", ctx.viewer?"已记录的本项目作业与结果；命令行作业不一定出现在这里。":"恢复只查询或等待已有提交，不会重新提交。"),
     jobs?.length ? jobs.map(job => e("article", {className:"job"},
       e("div", {className:"head-line"}, e("h3", {}, JOB[job.type] ?? val(job.type)), status(job.state)),
       e("dl", {className:"fact-list"}, fact("作业 ID", job.job_id, true), fact("开始时间", dateLabel(job.started_at)),
@@ -108,11 +127,11 @@ function assetTask(ctx, task) {
   const planId = matching?.result?.render_plan_id;
   const compatible = validPlan(task.task_id);
   const buttons = [];
-  if (compatible && latest?.status === "submitted" && validTake(latest.attempt_id) && validPlan(latest.render_plan_id)) {
+  if (!ctx.viewer && compatible && latest?.status === "submitted" && validTake(latest.attempt_id) && validPlan(latest.render_plan_id)) {
     buttons.push(button("恢复已提交素材作业", launch(ctx, "恢复这个素材作业？", {
       type:"asset_recover", task_id:task.task_id, attempt_id:latest.attempt_id, render_plan_id:latest.render_plan_id,
     }, "只继续等待已有作业，不会重新提交到 ComfyUI。")));
-  } else if (compatible && task.status !== "blocked" && task.status !== "approved" &&
+  } else if (!ctx.viewer && compatible && task.status !== "blocked" && task.status !== "approved" &&
     !["candidate","submitted","unconfirmed"].includes(latest?.status) && task.history?.status !== "rendering") {
     buttons.push(button("准备渲染计划", launch(ctx, "准备这个素材的渲染计划？",
       {type:"asset_render_plan", task_id:task.task_id}, "只准备素材参数，不提交 GPU 作业。")));
@@ -137,7 +156,7 @@ function productionOps(ctx, shot, production) {
   const unresolved = list(production.unresolved_attempts).some(row => same(row.shot_id, shot.shot_id));
   const recoveryId = advisory?.action === "recover_attempt" && advisory.plan_id === planId ? advisory.attempt_id : null;
   const strictTake = shot.render_mode === "pika-dialogue-take";
-  if (approved && validPlan(planId) && shot.status === "ready") {
+  if (!ctx.viewer && approved && validPlan(planId) && shot.status === "ready") {
     if (validTake(recoveryId) || (!advisory && durablePending(latest) && shot.recoverable === true)) {
       buttons.push(button("恢复已提交镜头", launch(ctx, "恢复这个镜头的已有作业？", {
         type:"production_recover", shot_id:shot.shot_id, plan_id:planId, attempt_id:recoveryId ?? latest.attempt_id,
@@ -157,7 +176,7 @@ function productionOps(ctx, shot, production) {
     e("div", {className:"head-line"}, e("h3", {}, shotLabel(shot)), status(shot.candidate_status ?? shot.status)),
     e("p", {className:"muted"}, `路由：${val(shot.workflow_id)} · 尝试：${count(shot.attempt_count)}`),
     latest ? e("p", {className:"path-label"}, `最近尝试：${val(latest.attempt_id)}`) : null,
-    latest && !buttons.length && ["pending","submitted","uncertain","unconfirmed"].includes(latest.status) ?
+    latest && !ctx.viewer && !buttons.length && ["pending","submitted","uncertain","unconfirmed"].includes(latest.status) ?
       e("small", {}, "未确认可恢复。请先核对原提交，不要重发。") : null,
     strictTake ? e("p", {className:"muted"}, "Pika 严格导演路线。按已审批的音频参考计划渲染，静音视频候选留待最终混音；需要实际验收口型，不能保证精确同步。") : null,
     list(shot.blocked_reasons).length ? e("p", {className:"muted"}, shot.blocked_reasons.map(value => val(value)).join("；")) : null,
@@ -169,10 +188,10 @@ function nextActions(ctx) {
   const flow = record(ctx.state.snapshot.flow);
   const warnings = [...list(ctx.state.snapshot.warnings), ...list(flow.blocked_reasons)];
   const actions = list(ctx.state.snapshot.next_actions);
-  return e("section", {className:"panel section-gap"}, sectionTitle("下一步", "建议以实际依赖和审核状态为准。"),
+  return e("section", {className:"panel section-gap"}, sectionTitle(ctx.viewer?"生产依赖与状态":"下一步", ctx.viewer?"显示当前项目实际记录的待办和阻断条件，不代表 Agent 已开始执行。":"建议以实际依赖和审核状态为准。"),
     warnings.length ? e("ul", {className:"warning-list"}, [...new Set(warnings)].map(warning => e("li", {}, val(warning)))) : null,
     actions.length ? e("ol", {className:"timeline"}, actions.slice(0,24).map(item =>
-      e("li", {}, e("span", {}, NEXT[item.action] ?? val(item.action)), e("span", {className:"muted"},
+      e("li", {}, e("span", {}, (ctx.viewer ? OBSERVE[item.action] : NEXT[item.action]) ?? val(item.action)), e("span", {className:"muted"},
         [Number.isInteger(item.shot_id) ? shotLabel(item) : "", item.reason ?? item.note ?? list(item.reasons).join("；")].filter(Boolean).join(" · "))))) :
       e("p", {className:"muted"}, "当前没有可确认的后续动作。"));
 }
@@ -189,8 +208,39 @@ export function renderMonitor(ctx) {
     directorControls(ctx),
     postprocessControls(ctx,state.snapshot),
     formalReviewActions(ctx),
-    e("section", {className:"panel section-gap"}, sectionTitle("正式镜头", "先批准正式计划；恢复和新候选都绑定确切尝试。"),
-      shots.length ? shots.map(shot => productionOps(ctx, shot, formal)) : empty("暂无可以操作的正式镜头")),
-    e("section", {className:"panel section-gap"}, sectionTitle("素材任务", "生成只产生候选，不会自动审批或登记。"),
+    e("section", {className:"panel section-gap"}, sectionTitle("正式镜头", ctx.viewer?"正式计划和镜头的实际作业、依赖与质检记录。":"先批准正式计划；恢复和新候选都绑定确切尝试。"),
+      shots.length ? shots.map(shot => productionOps(ctx, shot, formal)) : empty(ctx.viewer?"暂无正式镜头记录":"暂无可以操作的正式镜头")),
+    e("section", {className:"panel section-gap"}, sectionTitle("素材任务", ctx.viewer?"素材任务及最近作业；候选与登记分别记录。":"生成只产生候选，不会自动审批或登记。"),
       tasks.length ? tasks.map(task => assetTask(ctx, task)) : empty("暂无素材任务")));
+}
+
+export function renderVisualStage(ctx, phase) {
+  const {snapshot} = ctx.state;
+  const current = snapshot.project?.production?.director?.phase;
+  const formal = record(snapshot.production);
+  const mediaType = phase === "stills" ? "image" : "video";
+  return e("div",{},sectionTitle(phase==="stills"?"正式首帧":"正式视频",
+    ctx.viewer?(phase==="stills"?"查看正式首帧、计划和实际候选。":"查看已绑定首帧的视频计划、候选与质检记录。"):phase==="stills"?"核对并批准当前计划，逐镜生成首帧，再明确选择进入视频。":"锁定首帧之后重新批准视频计划；逐镜生成并人工检查。"),
+    current === phase ? [
+      directorControls(ctx), formalReviewActions(ctx),
+      e("section",{className:"panel section-gap"},sectionTitle("本阶段镜头","只使用当前正式计划及确切作业记录。"),
+        list(formal.shots).length ? list(formal.shots).map(shot=>productionOps(ctx,shot,formal)) : empty(ctx.viewer?"暂无正式镜头记录":"暂无可以操作的正式镜头")),
+    ] : current ? e("p",{className:"muted"},"当前实际生产阶段："+(current==="stills"?"首帧":"视频")+"。浏览历史不切换生产状态。") :
+      directorControls(ctx),
+    renderCandidates(ctx,{mediaType}));
+}
+
+export function renderDeliveryStage(ctx) {
+  const {snapshot} = ctx.state;
+  const comic = ["comic","animation"].includes(snapshot.kind);
+  const current = snapshot.project?.production?.director?.phase;
+  return e("div",{},sectionTitle("合成成片",ctx.viewer?"查看实际合成所依赖的视频候选、音轨及配乐记录。":"在所有视频候选人工选择及音轨核验后输出新成片。"),
+    comic ? renderSoundtrackStage(ctx) : null,
+    current==="video" ? directorControls(ctx) : e("p",{className:"muted"},"等待正式视频候选与当前审批。"),
+    renderCandidates(ctx,{mediaType:"video"}));
+}
+
+export function renderPostprocessStage(ctx) {
+  return e("div",{},sectionTitle("后期与交付",ctx.viewer?"查看正式导出及已生成的后期派生记录。":"从经过核验的正式导出记录生成可选派生；检查实际画质、切点、音轨与新文件。"),
+    postprocessControls(ctx,ctx.state.snapshot) ?? empty("暂未登记正式成片",ctx.viewer?"正式成片或后期记录尚未生成。":"完成正式合成后，选择已导出的成片再做后期。"));
 }

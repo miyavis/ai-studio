@@ -2,7 +2,7 @@
 
 在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
 
-0.11.0 正式生产由统一导演 CLI、工作台、原工程中的素材及审批账本协作。原 MV/漫剧启动器现在读取导演状态，旧工程先明确初始化/迁移，不进入旧隐式 Qwen 渲染；原作品和审批记录保留供历史查看，不继承为新路线的自动批准。参见 [README 快速开始](../README.md)、[SKILL 现行规范](SKILL.md) 与 [工作台](WORKBENCH.md)。
+MV 和漫剧均由 Agent 按 [制作 Skill](SKILL.md) 调用统一导演 CLI，读取原工程的素材和审批账本。工作台只展示进度与结果。暂停、返工、确认和续作均在对话中提出。原 MV/漫剧启动器现在读取导演状态，旧工程先明确初始化/迁移，不进入旧隐式 Qwen 渲染；原作品和审批记录保留供历史查看，不继承为新路线的自动批准。参见 [README 快速开始](../README.md)、[SKILL 现行规范](SKILL.md) 与 [工作台](WORKBENCH.md)。
 
 - 首次 `python -m ai_studio.cli.production <项目> init --kind mv|comic` 只读预览；确认后再加该项目 `--project-revision <SHA>`。未填写的作者素材、场次、音乐段落和对白审批必须由作者补齐。默认 Z-Image 主力、Krea 显式美术候选，Qwen-Image 2.1 只在明确研究路线及 `production.director.qwen_research_only:true` 下工作。
 - MV：`ai_studio.cli.music` 生成明确授权的原创候选或导入已有授权音轨，试听批准，`ai_studio.cli.mv_timeline` 冻结真实音轨时长、镜头帧窗、段落、节拍/乐句及独立字幕。选曲变更或原文件改变必须重新确认。

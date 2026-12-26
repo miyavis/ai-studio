@@ -33,6 +33,11 @@ function external(label, value) {
   return href ? e("a", {href, target:"_blank", rel:"noopener noreferrer"}, label) : null;
 }
 
+function musicRecipe(ctx) {
+  const spec=record(ctx.state.snapshot.project?.music);
+  return e("section",{className:"panel section-gap"},sectionTitle("当前音乐配方","读取项目实际保存的音乐参数。"),details("音乐配方与 LoRA",spec,{open:true}));
+}
+
 function generateControls(ctx) {
   const snapshot = ctx.state.snapshot;
   const routes = list(snapshot.music?.routes);
@@ -197,7 +202,7 @@ function musicCandidates(ctx) {
   const oldApproval = model.active_approval_id ?? selected?.approval_id ?? null;
   const rows = list(model.candidates);
   return e("section", {className:"panel section-gap"},
-    sectionTitle("试听与定稿", "批准只锁定这个项目的音频版本。更换定稿会使依赖旧音频的时间轴和生产审批失效。"),
+    sectionTitle("试听与定稿", ctx.viewer?"查看当前音频候选、已记录定稿和候选试听。":"批准只锁定这个项目的音频版本。更换定稿会使依赖旧音频的时间轴和生产审批失效。"),
     e("div", {className:"tag-row"}, status(selected ? "approved" : oldApproval ? "stale" : "missing"),
       e("span", {}, selected ? `当前定稿：${val(selected.route_id)} · ${formatTime(selected.duration)}` : "尚无可用定稿")),
     model.reason ? e("p", {className:"muted"}, val(model.reason)) : null,
@@ -217,20 +222,20 @@ function musicCandidates(ctx) {
         audio ? e("div", {className:"media-frame audio"}, audio) : null,
         row.duration ? e("p", {className:"muted"}, formatTime(row.duration), " · ", val(MODE[row.mode] ?? row.mode)) : null,
         row.lora ? details("本次 LoRA 版本", {adapter:row.lora,evidence:row.lora_evidence}) : null,
-        choose ? e("div", {className:"actions"}, button(oldApproval ? "替换项目定稿" : "选为项目定稿", () =>
+        !ctx.viewer && choose ? e("div", {className:"actions"}, button(oldApproval ? "替换项目定稿" : "选为项目定稿", () =>
           audioConfirm(ctx, oldApproval ? "确认替换定稿？" : "确认锁定歌曲？", row, "明确批准",
             [e("p", {className:"muted"}, oldApproval ?
               "现有依赖上一版音频的时间轴和生产审批将失效；历史候选不会删除。" : "之后可基于此原音制作时间轴。")],
             () => ctx.run("action", {type:"music_approve", candidate_id:row.candidate_id, sha256:row.sha256,
               replace:oldApproval !== null, expected_approval_id:oldApproval},
             {revision:snapshot.revision, message:"已锁定当前音频版本。还需要核对时间轴。"})))) : null,
-        pending ? e("div", {className:"actions"}, button(row.state === "submitted" ? "恢复原已提交作业" : "仅查询历史并尝试恢复", () =>
+        !ctx.viewer && pending ? e("div", {className:"actions"}, button(row.state === "submitted" ? "恢复原已提交作业" : "仅查询历史并尝试恢复", () =>
           ctx.ask("恢复这条音乐作业？", "只查询已有原作业，不会再发生成请求。", "恢复原作业",
             () => ctx.run("jobs", {type:"music_recover", candidate_id:row.candidate_id},
               {revision:snapshot.revision, stateRevision:snapshot.state_revision}))),
           SHA.test(row.pending_sha256 ?? "") ? button("本地结束（人工核对后）", () => confirmAbandon(ctx, row, snapshot)) : null) : null,
-        ["unconfirmed","interrupted"].includes(row.state) ? e("small", {}, "提交或结果未确认。请核对原回执与 ComfyUI 历史，不要直接重投。") : null);
-    })) : empty("暂无候选", "按上方模型生成一个候选或导入授权音频。"));
+        ["unconfirmed","interrupted"].includes(row.state) ? e("small", {}, ctx.viewer?"提交或结果仍未确认，原作业尚待核验。":"提交或结果未确认。请核对原回执与 ComfyUI 历史，不要直接重投。") : null);
+    })) : empty("暂无候选", ctx.viewer?"尚无可试听的音乐候选记录。":"按上方模型生成一个候选或导入授权音频。"));
 }
 
 const cueSpecs = {
@@ -336,14 +341,14 @@ function musicTimeline(ctx) {
     if (!audio || !Number.isFinite(audio.duration)) return;
     audio.currentTime = Math.max(0, Math.min(start, audio.duration));
   }
-  const canEdit = mode?.status !== "disabled" && selected;
-  const canApprove = mode?.status === "needs_approval" && SHA.test(timeline?.timeline_id ?? "");
+  const canEdit = !ctx.viewer && mode?.status !== "disabled" && selected;
+  const canApprove = !ctx.viewer && mode?.status === "needs_approval" && SHA.test(timeline?.timeline_id ?? "");
   const approval = canApprove ? button("核对并批准时间轴", () => ctx.ask("批准当前时间轴？",
     `核对所选音轨与节拍、镜头和字幕后，确认批准版本 ${timeline.timeline_id.slice(0,12)}；不会自动提交渲染。`,
     "批准确切版本", () => ctx.run("action", {type:"music_timeline_approve", timeline_id:timeline.timeline_id},
       {revision:snapshot.revision})), {primary:true}) : null;
   return e("section", {className:"panel section-gap"},
-    sectionTitle("乐句、节拍和分镜", "章节、节拍、歌词与画面分开编排。不要为了凑歌词行数强制切镜。"),
+    sectionTitle("乐句、节拍和分镜", ctx.viewer?"查看已有音轨章节、节拍、歌词与画面时窗。":"章节、节拍、歌词与画面分开编排。不要为了凑歌词行数强制切镜。"),
     e("div", {className:"tag-row"}, status(mode?.status), mode?.reason ? e("span", {className:"muted"}, val(mode.reason)) : null),
     canEdit || approval ? e("div", {className:"actions"}, canEdit ? button("编辑时间轴", () => editTimeline(ctx)) : null, approval) : null,
     timeline ? [audio ? e("div", {className:"media-frame audio section-gap"}, audio) : null,
@@ -354,12 +359,64 @@ function musicTimeline(ctx) {
         timedRows("歌词 / 字幕", timeline.captions, jump, r => r.text),
         timedRows("正式镜头", timeline.shots, jump, r => `镜头 ${r.shot_id}`)),
       e("p", {className:"path-label"}, timeline.timeline_id)] : mode?.status === "disabled"
-      ? e("p", {className:"muted"}, "在生产监控初始化导演台后，此处可编辑歌曲时间轴。")
-      : e("p", {className:"muted"}, selected ? "可保留草稿，先修正章节覆盖或镜长。" : "先试听并锁定一首完整授权音频。"));
+      ? e("p", {className:"muted"}, ctx.viewer?"歌曲时间轴尚未启用。":"在生产监控初始化导演台后，此处可编辑歌曲时间轴。")
+      : e("p", {className:"muted"}, ctx.viewer ? (selected?"当前定稿尚无可核验时间轴。":"授权音频定稿尚未记录。") : selected ? "可保留草稿，先修正章节覆盖或镜长。" : "先试听并锁定一首完整授权音频。"));
+}
+
+function dialogueOverview(ctx) {
+  const snapshot=ctx.state.snapshot;
+  const rows = list(snapshot.shots).filter(shot => shot?.narration ||
+    (shot?.production?.dialogue?.mode && shot.production.dialogue.mode !== "none"));
+  return e("section", {className:"panel section-gap"},
+    sectionTitle("台词与配音", ctx.viewer?"显示已登记镜头预案、录音绑定和发声时窗；不代替完整剧本。":"以下来自已登记镜头预案，不是完整剧本的代替品。配音候选由导演语音 CLI 准备及核听；实际录音批准与绑定后才能用于正式制作。"),
+    rows.length ? rows.map(shot => {
+      const dialogue = record(shot.production?.dialogue);
+      const bound=list(snapshot.flow?.intent?.timeline?.shots).find(item=>item.shot_id===shot.shot_id)?.dialogue;
+      const audio=bound?.audio;
+      const attached=audio?.approved===true && SHA.test(audio.sha256??"") &&
+        list(snapshot.media).find(row=>row.kind==="audio" && row.path===audio.path && row.sha256===audio.sha256);
+      const windows=list(bound?.windows);
+      return e("article", {className:"asset-task-row"},
+        e("span", {}, `镜 ${String(shot.shot_id).padStart(2,"0")} · ${val(dialogue.speaker ?? shot.speaker,"未标说话人")}`),
+        e("small", {}, val(shot.narration, "未登记台词")),
+        ctx.viewer ? [
+          e("small",{className:"muted"},attached?"录音已绑定并与素材摘要一致":"录音未核验或未登记可试听素材"),
+          attached?media(ctx.state.projectId,attached,{sha256:audio.sha256,preload:"none"}):null,
+          windows.length?details("已记录发声时窗",windows):e("small",{className:"muted"},"未登记发声时窗")
+        ]:e("small", {className:"muted"}, "实际录音与时窗以导演审批证据为准"));
+    }) : e("p", {className:"muted"}, "当前没有需要配音的已登记镜头。"));
+}
+
+export function renderDialogueStage(ctx) {
+  return e("div",{},sectionTitle("对白与配音",ctx.viewer?"查看对白与实际已绑定录音；配乐不替代对白。":"先核听台词录音并锁定真实时长，再进入正式镜头计划；配乐不能代替对白。"),
+    dialogueOverview(ctx));
+}
+
+export function renderConcept(ctx) {
+  const s = ctx.state.snapshot;
+  const spec = record(s.project?.music);
+  const words = typeof spec.lyrics === "string" ? spec.lyrics : list(spec.lyrics).join("\n");
+  return e("article",{className:"panel"},sectionTitle("创意与歌词",ctx.viewer?"查看主题、曲风、歌词、视觉概念与目标长度的当前草稿。":"请与导演 Agent 核对作品主题、曲风、歌词、视觉概念和目标长度；这里只读取当前作者草稿。"),
+    e("dl",{className:"fact-list"},fact("作品",s.title),fact("曲风",spec.tags),fact("目标时长（秒）",spec.duration),
+      fact("视觉概念",s.project?.style_suffix ?? s.project?.description)),
+    e("h3",{},"歌词 / 器乐意图"),e("pre",{},words || "尚未登记"),
+    e("p",{className:"muted"},ctx.viewer?"音乐候选与定稿另见音乐阶段。":"下一步进入音乐候选试听与定稿。"));
+}
+
+export function renderSoundtrackStage(ctx) {
+  return e("div",{},sectionTitle("配乐与音效","配乐和环境声按 Cue 或明确批准的器乐音轨制作，不替代对白。"),
+    soundtrackControls(ctx,ctx.state.snapshot),
+    e("details",{className:"panel section-gap"},e("summary",{},ctx.viewer?"音乐与音效候选":"音乐、音效候选与授权导入"),
+      ctx.viewer ? musicRecipe(ctx) : e("div",{className:"timeline-layout"},generateControls(ctx),importController(ctx)), musicCandidates(ctx)));
 }
 
 export function renderMusic(ctx) {
-  return e("div", {}, sectionTitle("音乐与节拍", "候选生成、试听、显式定稿和乐句分镜。"),
-    e("div", {className:"timeline-layout"}, generateControls(ctx), importController(ctx)),
+  if (["comic","animation"].includes(ctx.state.snapshot.kind)) return e("div", {},
+    sectionTitle("声音与配乐", "漫剧按已确认的镜头和对白安排配乐、片头片尾与音效，不使用整首 MV 歌词分镜。"),
+    dialogueOverview(ctx),
+    ctx.viewer ? musicRecipe(ctx) : e("div", {className:"timeline-layout"}, generateControls(ctx), importController(ctx)),
+    musicCandidates(ctx), soundtrackControls(ctx,ctx.state.snapshot));
+  return e("div", {}, sectionTitle("音乐与节拍", ctx.viewer?"查看音乐候选、试听、当前定稿及乐句分镜。":"候选生成、试听、显式定稿和乐句分镜。"),
+    ctx.viewer ? musicRecipe(ctx) : e("div", {className:"timeline-layout"}, generateControls(ctx), importController(ctx)),
     musicCandidates(ctx), analysisControls(ctx,ctx.state.snapshot), musicTimeline(ctx), soundtrackControls(ctx,ctx.state.snapshot));
 }

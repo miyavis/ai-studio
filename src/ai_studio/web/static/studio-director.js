@@ -99,7 +99,7 @@ export function directorControls(ctx) {
     if (!["mv","comic"].includes(kind)) return null;
     return e("section", {className:"panel section-gap"},
       sectionTitle("统一导演台", "旧图像生成入口不再提交作业。历史候选、素材和审核记录仍可查阅。"),
-      e("div", {className:"actions"}, button("初始化导演台", () => ctx.ask("将工程接入统一导演台？",
+      ctx.viewer ? null : e("div", {className:"actions"}, button("初始化导演台", () => ctx.ask("将工程接入统一导演台？",
         "显式保存当前项目的导演配置，原 project.json 会备份，现有产物不会覆盖。缺少素材、音乐或许可时仍无法渲染。",
         "确认初始化", () => ctx.run("action", {type:"director_init", kind}, {revision:snapshot.revision})))));
   }
@@ -107,10 +107,10 @@ export function directorControls(ctx) {
   const choice = actions.some(row => row.action === (phase === "stills" ? "director_select_stills" : "director_select_final"));
   const properPhase = ["stills", "video"].includes(phase);
   return e("section", {className:"panel section-gap"},
-    sectionTitle("统一导演台", phase === "stills" ? "通过当前计划生成并审核每一镜的正式首帧。" :
+    sectionTitle("统一导演台", ctx.viewer ? (phase==="stills"?"当前正式首帧阶段及审批状态。":"当前正式视频阶段及审批状态。") : phase === "stills" ? "通过当前计划生成并审核每一镜的正式首帧。" :
       "从已锁定首帧规划、审批和生成视频；演唱或对白镜需严格口型路径。"),
     e("div", {className:"tag-row"}, status(formal.approval_status), e("span", {}, phase === "stills" ? "首帧阶段" : "视频阶段")),
-    e("div", {className:"actions"}, properPhase && choice && validPlan(formal.plan_id) ?
+    ctx.viewer ? null : e("div", {className:"actions"}, properPhase && choice && validPlan(formal.plan_id) ?
       button(phase === "stills" ? "逐镜选定首帧" : "逐镜选定视频", () => deliverSelection(ctx, formal, phase),
         {primary:true}) : null,
       phase === "video" ? button("返回首帧阶段", () => ctx.ask("返回首帧阶段？",

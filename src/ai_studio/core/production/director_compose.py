@@ -12,6 +12,7 @@ import tempfile
 import wave
 
 from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.project import decision as delegation
 from ai_studio.core.director.dialogue import _AUDIO_FORMATS
 from ai_studio.core.media.utils import CFG, ffprobe_bin, parse_target_size, run_ffmpeg, srt_time
 from . import pipeline as p
@@ -182,21 +183,76 @@ def _comic_audio_and_subtitles(root, project, plan, work, total, *, approved_mix
     return args, mapping, total, docs
 
 
-def _destination(root, rel):
+def _destination(root, rel, *, create=True):
     rel = storage.relative(rel)
     parts = rel.split("/")
     if (parts[0] != "output" or len(parts) != 2 or Path(rel).suffix.lower() != ".mp4"
             or parts[-1].lower().startswith(("shot_", "candidate", "_"))):
         raise p.Blocked("正式交付仅可输出到工程 output/ 下新的非镜头 MP4 文件")
-    path = storage.checked(root, rel, mkdir=True)
+    path = storage.checked(root, rel, mkdir=create)
     if path.exists():
         raise FileExistsError("目标成片已存在；取新名称，不覆盖")
     return rel, path
 
 
-def compose(project_dir, plan_id, selection, destination, *, _project_claim_held=False, guard_external=None):
+def _compose_contract(root, plan_id, selection, destination):
+    from ai_studio.core.music_timeline import require_approved_timeline
+    _, project, plan = p._context(root, _reuse_asset_snapshot=True)
+    spec = settings(project)
+    if not spec or spec["phase"] != "video" or project.get("compose", True) is not True:
+        raise p.Blocked("只有明确授权合成的导演台视频阶段可交付成片")
+    p._match(plan, plan_id)
+    p._review(root, plan, "check")
+    shots = selected_attempts(root, project, plan, selection, "video", {})
+    kind = project["production"]["kind"]
+    timeline = None
+    if kind == "mv":
+        timeline = require_approved_timeline(root, expected_timeline_id=plan["production_flow"]["timeline_id"])
+    rows, total_frames = plan["shots"], 0
+    for row in rows:
+        timing = row["route"]["timing"]
+        if timing["fps"] != _FPS or timing["start_frame"] != total_frames:
+            raise p.Blocked("当前镜头时间轴不是完整连续的 24fps 帧窗")
+        total_frames = timing["end_frame"]
+    total_seconds = total_frames / _FPS
+    if not 0 < total_seconds <= _MAX_EXPORT_SECONDS:
+        raise p.Blocked("导出限 1 小时；请按章节拆分")
+    size = parse_target_size(project.get("delivery_size") or (CFG.get("delivery_size") or {}).get(kind)
+                             or ((1376, 768) if kind == "mv" else (768, 1376)))
+    if max(size) > 8192 or any(x < 16 or x % 2 for x in size):
+        raise p.Blocked("MP4 交付宽高必须为 16–8192 的偶数")
+    if timeline is not None and total_frames != timeline["total_frames"]:
+        raise p.Blocked("镜头交付帧数与批准音乐时间轴不一致")
+    approved_mix = None
+    if kind == "comic":
+        from ai_studio.core import soundtrack
+        if soundtrack.enabled(project):
+            approved_mix = soundtrack.require_mix(root)
+            if approved_mix["duration_seconds"] != total_seconds:
+                raise p.Blocked("当前批准的声音混音与正式镜头帧数不一致")
+        elif project.get("music") and plan["production_flow"].get("background_music") is None:
+            raise p.Blocked("工程声明了漫剧配乐；先明确试听并定稿器乐音轨，或明确移除配乐配置")
+    rel, dst = _destination(root, destination, create=False)
+    export_data = {"production_plan_id": plan_id, "selection": shots, "destination": rel,
+                   "size": list(size),
+                   "frames": total_frames, "fps": _FPS,
+                   "soundtrack": timeline["audio"] if timeline is not None else
+                                 ({"kind":"approved-soundtrack-mix",**{key:approved_mix[key] for key in
+                                   ("plan_id","path","sha256","duration_seconds","approval_id")}}
+                                  if approved_mix is not None else
+                                  plan["production_flow"].get("background_music"))}
+    return project, plan, shots, timeline, approved_mix, size, total_frames, export_data
+
+
+def compose_binding(project_dir, plan_id, selection, destination):
+    """Read-only exact selected clips, output and currently authorized audio binding."""
+    root = storage.root_path(project_dir)
+    return _compose_contract(root, plan_id, selection, destination)[-1]
+
+
+def compose(project_dir, plan_id, selection, destination, *, _project_claim_held=False, guard_external=None, decision_ref=None):
     """Explicit selection of each reviewed clip; assemble and publish a new MP4."""
-    from ai_studio.core.music_timeline import require_approved_timeline, subtitle_documents
+    from ai_studio.core.music_timeline import subtitle_documents
 
     root = storage.root_path(project_dir)
     lock = nullcontext(True) if _project_claim_held else storage.claim(root, PROJECT_CLAIM, create=True)
@@ -205,58 +261,28 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
             raise p.Blocked("该工程有运行中的工作台任务或编辑，请重试")
         if guard_external is not None:
             guard_external()
-        _, project, plan = p._context(root, _reuse_asset_snapshot=True)
-        spec = settings(project)
-        if not spec or spec["phase"] != "video" or project.get("compose", True) is not True:
-            raise p.Blocked("只有明确授权合成的导演台视频阶段可交付成片")
-        p._match(plan, plan_id)
-        p._review(root, plan, "check")
-        shots = selected_attempts(root, project, plan, selection, "video", {})
-        kind = project["production"]["kind"]
-        timeline = None
-        if kind == "mv":
-            timeline = require_approved_timeline(root, expected_timeline_id=plan["production_flow"]["timeline_id"])
-        rows, total_frames = plan["shots"], 0
-        for row in rows:
-            timing = row["route"]["timing"]
-            if timing["fps"] != _FPS or timing["start_frame"] != total_frames:
-                raise p.Blocked("当前镜头时间轴不是完整连续的 24fps 帧窗")
-            total_frames = timing["end_frame"]
+        project, plan, shots, timeline, approved_mix, size, total_frames, binding = _compose_contract(
+            root, plan_id, selection, destination)
+        rows = plan["shots"]
         total_seconds = total_frames / _FPS
-        if not 0 < total_seconds <= _MAX_EXPORT_SECONDS:
-            raise p.Blocked("导出限 1 小时；请按章节拆分")
-        size = parse_target_size(project.get("delivery_size") or (CFG.get("delivery_size") or {}).get(kind)
-                                 or ((1376, 768) if kind == "mv" else (768, 1376)))
-        if max(size) > 8192 or any(x < 16 or x % 2 for x in size):
-            raise p.Blocked("MP4 交付宽高必须为 16–8192 的偶数")
-        if timeline is not None and total_frames != timeline["total_frames"]:
-            raise p.Blocked("镜头交付帧数与批准音乐时间轴不一致")
-        approved_mix = None
-        if kind == "comic":
-            from ai_studio.core import soundtrack
-            if soundtrack.enabled(project):
-                approved_mix = soundtrack.require_mix(root)
-                if approved_mix["duration_seconds"] != total_seconds:
-                    raise p.Blocked("当前批准的声音混音与正式镜头帧数不一致")
-        rel, dst = _destination(root, destination)
-        export_data = {"production_plan_id": plan_id, "selection": shots, "destination": rel,
-                       "decision": "explicit-human-video-selection", "size": list(size),
-                       "frames": total_frames, "fps": _FPS,
-                       "soundtrack": timeline["audio"] if timeline is not None else
-                                     ({"kind":"approved-soundtrack-mix",**{key:approved_mix[key] for key in
-                                       ("plan_id","path","sha256","duration_seconds","approval_id")}}
-                                      if approved_mix is not None else
-                                      plan["production_flow"].get("background_music"))}
+        rel, dst = _destination(root, binding["destination"])
+        fields = delegation.approval_fields(root, binding, "select_final",
+                                             "explicit-human-video-selection", decision_ref)
+        export_data = binding | fields
         ident = p._sha(p._bytes(export_data))
         export = f"{DIRECTOR_DIR}/exports/{ident}"
 
         def guard():
             if guard_external is not None:
                 guard_external()
+            if decision_ref is not None:
+                delegation.require_action(root, decision_ref["run_id"], "select_final", binding)
+                delegation.verify_decision(root, decision_ref, action="select_final", binding=binding)
             if p.plan_project(root)["plan_id"] != plan_id:
                 raise p.Blocked("合成期间音轨、镜头或工程已变化，未发布")
             p._review(root, plan, "check")
             if approved_mix is not None:
+                from ai_studio.core import soundtrack
                 if soundtrack.require_mix(root) != approved_mix:
                     raise p.Blocked("合成期间批准的声音混音已变化，未交付")
             for item in shots:

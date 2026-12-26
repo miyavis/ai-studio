@@ -1,6 +1,8 @@
 # AI 漫剧 / 音乐 MV 导演生产工作室
 
-本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责人机审批；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
+> 工作台仅供查看。MV 和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。
+
+本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责查看实际记录；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
 
 > **0.11.1**：整理源码至 src/ai_studio，修复 Windows 文件快照校验、规范工作流行尾，优化制作台项目树、概览、导航和素材预览。模型能力与制作审批不变。
 >
@@ -9,6 +11,8 @@
 > **0.9.1 基线**：官方 Desktop / Portable / 原生 / 秋叶环境检测、已批准对白音轨独立镜头绑定与口型质检修复凭据、Apache-2.0 许可。云端 771 项离线回归（770 通过、1 可选依赖跳过），Astra Ultra 独立终审 73/73 通过。Windows 启动器、真实 H3/MuseTalk 口型与性能仍待实机验收，正式 DAG 自动提交保持原有审批边界。
 
 > **0.10.0 基线**：可选本机 SKILL 制作控制台。原始 MV/comic 工程、审批账本与 CLI 保持唯一业务来源；无需 LLM API，无云服务或重复数据库。不自动开始渲染或审批。842 项云端离线回归（841 通过、1 项可选依赖跳过），独立高推理终审 GO；Windows/GPU/真实浏览器尚待实机验收。见 [工作台使用指南](docs/WORKBENCH.md)。
+
+- 工作台制作时间线分别显示漫剧、MV 的现有核验状态和当前进度；点击节点仅查看对应素材、审批或制作阶段，不自动运行作业或批准。候选对比和生产监控可随时打开。
 
 > **0.8.0 基线**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。既有素材与审核记录保持；使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
 
@@ -41,7 +45,25 @@ python -m pip install -e . -r requirements/web.txt
 python -m ai_studio.cli.workbench
 ```
 
-在本机浏览器打开终端显示的 `http://127.0.0.1:8765`，或用 Windows 的 `scripts/启动制作控制台.bat`。项目发现、图片/音视频预览、提示词编辑、已有候选审核与显式登记、真实队列及工作台任务状态共用原有业务层。Agent 使用 `python -m ai_studio.cli.workbench_status <工程> status/next/wait` 查询共享持久状态，不需要记住之前聊天里的选片结果。界面只处理受支持的显式动作，专业工作流保留 CLI；不支持公网暴露，不自动唤醒已退出的 Agent，也不构造虚假采样进度。
+在本机浏览器打开终端显示的 `http://127.0.0.1:8765`，或用 Windows 的 `scripts/启动制作控制台.bat`。可查看项目、素材、提示词、候选与队列。Agent 用 `python -m ai_studio.cli.workbench_status <工程> status` 读取项目状态，用导演 CLI 运行和恢复任务。关闭浏览器不会取消作业。
+
+## 统一 Agent 委托生产（Unreleased）
+
+延续 0.2.3 的使用体验：通过对话给 Agent 作品需求并明确制作范围，Agent 编写工程；一次作品授权后，运行器在有界预算内驱动现有本机生产阶段。实际审美判断仍由 Agent 观察候选或用户明确核对。工作台是查看窗口，流水线进度与证据来自同一项目，无需额外 LLM API。既有人工确认入口保留，未获委托不自动启动生产。
+
+| 类型 | 创作准备与生产 |
+|---|---|
+| 漫剧 | 小说/原故事 → 分集大纲与台本 → 人物、场景、道具、站位与角色音色 → 背景音乐方向及分镜设计 → 工程 → 本地对白、素材、正式首帧、视频 → 声音合成和交付 |
+| MV | 主题、原创歌词、曲风人声 → 音乐定稿、真实节拍及字幕 → 人物场景、视觉分镜 → 首帧 → 视频 → 音画合成和交付 |
+
+```shell
+python -m ai_studio.cli.production PROJECT authorize --project-revision PROJECT_SHA --spec AUTHORIZATION_JSON
+python -m ai_studio.cli.production PROJECT run RUN_ID
+python -m ai_studio.cli.production PROJECT run-status RUN_ID
+python -m ai_studio.cli.production PROJECT resume RUN_ID
+```
+
+授权 JSON 记录作品、用户请求、限定动作、真实权利、路由/许可、预算、到期时间及新输出。由 Agent 根据本次真实用户委托生成，不能从普通 `project.json` 反推出授权。运行器遇创意判断交回结构化证据，Agent 实际审阅后使用 `decide` 再 `resume`；既有人类审批与受委托 Agent 决策明确区分。原作业不确定时只核验原历史、不能盲重投。授权撤销、超预算、证据不足、未经授权的变更或不能安全继续的异常均明确暂停。新的统一入口不构成模型许可证或远端发布授权；既有创意生成、声音来源、模型许可及质量门禁保留。详见 [SKILL](docs/SKILL.md) 与 `production --help`。
 
 ## 0.11.0 导演生产流程
 
@@ -228,7 +250,7 @@ AI_Studio/
 
 ## 常见问题
 
-- **工作台保存后提示冲突**：若返回 409 或提示已写入但无法复核，先刷新工程并核对当前内容和备份；不要盲目重复提交。Windows 路径与打开句柄的时间戳按各自来源复核，保留文件身份和 SHA 校验。
+- **Agent 写入时发生版本冲突**：若返回 409 或提示已写入但无法复核，先刷新工程并核对当前内容和备份；不要盲目重复提交。Windows 路径与打开句柄的时间戳按各自来源复核，保留文件身份和 SHA 校验。
 
 - **连不上服务或检测到多个实例**：先启动所需 ComfyUI，在配置中填写其实际地址（若只有一个实例可留空），运行检测后再生产。
 - **缺节点/模型**：先运行 `scripts/检测ComfyUI.bat` 或 `python -m ai_studio.cli.comfy_doctor --workflow <API_JSON>`；按照报告和实际实例共用模型目录检查。不会自动下载或切换模型。

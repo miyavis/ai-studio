@@ -60,9 +60,8 @@ class WorkbenchHttpTest(unittest.TestCase):
 
     def action(self, action, **fields):
         body = {"type": action, "revision": self.snapshot()["revision"], **fields}
-        response = self.client.post("/api/action", params={"project": self.id}, json=body, headers=self.headers)
-        self.assertEqual(response.status_code, 200, response.text)
-        return response.json()
+        from ai_studio.web.actions.service import execute_action
+        return execute_action(self.comic, body)
 
     def test_read_only_projects_and_protected_media_ranges(self):
         # Only synthetic, in-project media; no generated HTML or JSON is served as executable content.
@@ -97,6 +96,15 @@ class WorkbenchHttpTest(unittest.TestCase):
             self.assertEqual(self.client.get("/api/media", params={"project":self.id,"path":bad}).status_code, 404, bad)
         self.assertEqual(self.client.get("/api/project", params={"project":"../outside"}).status_code, 404)
 
+    def test_screenplay_is_read_only_and_preserves_full_script(self):
+        screenplay = {"title": "第一集剧本", "duration_seconds": 150, "status": "review_required",
+                      "shots": [{"number": n, "time": "0–4", "description": f"对白 {n}"} for n in range(1, 31)]}
+        self.fx.project["screenplay"] = screenplay
+        self.fx.save()
+        before = (self.comic / "project.json").read_bytes()
+        self.assertEqual(self.snapshot()["project"]["screenplay"], screenplay)
+        self.assertEqual((self.comic / "project.json").read_bytes(), before)
+
     def test_csrf_origin_host_and_revision(self):
         payload = {"type":"edit_shot", "revision":self.snapshot()["revision"],
                    "shot_id":1,"fields":{"keyframe_t2i_prompt":"A changed scene"}}
@@ -109,11 +117,11 @@ class WorkbenchHttpTest(unittest.TestCase):
             self.assertEqual(self.client.post(route,params=params,json=payload,headers=headers).status_code,403)
         self.assertEqual(self.client.get("/api/session",headers={"Host":"attacker.invalid"}).status_code,403)
         self.assertEqual(self.client.get("/api/session",headers={"Sec-Fetch-Site":"cross-site"}).status_code,403)
-        stale={**payload,"revision":"0"*64}
-        self.assertIn(self.client.post(route,params=params,json=stale,headers=self.headers).status_code,(400,409))
+        for endpoint in (route, "/api/jobs"):
+            response = self.client.post(endpoint, params={**params, "mode":"operator"},
+                                        json=payload, headers=self.headers)
+            self.assertIn(response.status_code, (404, 405))
         self.assertEqual((self.comic/"project.json").read_bytes(),original)
-        self.assertEqual(self.client.post(route,params=params,content=b'{"type":"edit_shot","type":"anything"}',
-                                         headers={**self.headers,"Content-Type":"application/json"}).status_code,400)
 
     def test_asset_agent_ui_approval_and_next_step(self):
         ids=self.fx.ids()
@@ -154,7 +162,7 @@ class WorkbenchHttpTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/jobs",params={"project":self.id}).json()["jobs"],[])
         body={"type":"arbitrary_shell","revision":self.snapshot()["revision"],"state_revision":self.snapshot()["state_revision"]}
         r=self.client.post("/api/jobs",params={"project":self.id},json=body,headers=self.headers)
-        self.assertIn(r.status_code,(400,409),r.text)
+        self.assertIn(r.status_code,(405,),r.text)
 
     def test_home_and_no_external_assets(self):
         page=self.client.get("/")

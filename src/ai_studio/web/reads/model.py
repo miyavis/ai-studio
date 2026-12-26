@@ -19,7 +19,7 @@ _PRIVATE_FIELD = re.compile(
 _PROJECT_FIELDS = {
     "title", "name", "kind", "mode", "description", "synopsis", "theme", "style_suffix",
     "negative_prompt", "character_anchor", "character_ref_image", "music", "lyrics", "series",
-    "episode", "scenes", "characters", "locked_comic", "visual_assets", "quality",
+    "episode", "screenplay", "scenes", "characters", "locked_comic", "visual_assets", "quality",
     "production", "production_kind", "shots", "compose",
 }
 _GROUPS = {

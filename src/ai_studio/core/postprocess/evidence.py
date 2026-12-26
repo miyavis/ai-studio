@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.project import decision as delegation
 from ai_studio.core.production.director_phase import DIRECTOR_DIR, _approved_review
 from ai_studio.core.production.pipeline import _bytes, _sha
 
@@ -40,9 +41,13 @@ def export_record(root, export_id):
     storage.ident(export_id, 64, "director export ID")
     record = storage.document(root, f"{EXPORTS}/{export_id}/export.json")
     body = {k: v for k,v in record.items() if k not in {"sha256", "sidecars", "status", "export_id"}}
-    if (_sha(_bytes(body)) != export_id or record.get("export_id", export_id) != export_id
-            or record.get("decision") != "explicit-human-video-selection"):
+    if _sha(_bytes(body)) != export_id or record.get("export_id", export_id) != export_id:
         raise ValueError("导演交付证据与版本标识不一致")
+    binding = {k: v for k, v in body.items() if k not in {"decision", "decision_ref"}}
+    fields = delegation.check_approval_fields(root, record, binding, "select_final",
+                                              "explicit-human-video-selection")
+    if body != binding | fields:
+        raise ValueError("导演交付决策凭据与授权不一致")
     rel = storage.relative(record["destination"])
     parts = rel.split("/")
     if len(parts) != 2 or parts[0] != "output" or Path(rel).suffix.lower() != ".mp4":

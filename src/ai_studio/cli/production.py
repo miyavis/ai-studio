@@ -13,6 +13,29 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
     status = commands.add_parser('status', help='只读说明当前生产阶段及旧工程迁移方式')
     status.add_argument('--kind', choices=('mv', 'comic'))
+    status.add_argument('--run-id', help='只读指定作品运行记录')
+    authorize = commands.add_parser('authorize', help='记录用户明确授予的作品级授权（禁止代造权利）')
+    authorize.add_argument('--spec', required=True, help='完整授权 JSON 对象')
+    authorize.add_argument('--project-revision', required=True)
+    for cmd in ('run', 'resume', 'run-status'):
+        sub=commands.add_parser(cmd, help='显式授权运行/继续/查看')
+        sub.add_argument('run_id')
+        if cmd!='run-status':
+            sub.add_argument('--choice', help='当前固定动作的结构化 JSON 参数')
+            sub.add_argument('--decision-ref', help='记录的实际 Agent 决策引用 JSON')
+            sub.add_argument('--steps',type=int,default=20)
+            sub.add_argument('--wall-seconds',type=int,default=60)
+    decide=commands.add_parser('decide',help='记录 Agent 已实际观察的确切候选/计划证据')
+    decide.add_argument('run_id')
+    decide.add_argument('--action',required=True)
+    decide.add_argument('--binding',required=True)
+    decide.add_argument('--project-revision',required=True)
+    decide.add_argument('--state-revision',required=True)
+    decide.add_argument('--observation',required=True)
+    decide.add_argument('--conclusion',choices=('approve','reject','retry'),default='approve')
+    revoke=commands.add_parser('revoke',help='撤销当前作品运行授权')
+    revoke.add_argument('run_id')
+    revoke.add_argument('--reason',required=True)
     init = commands.add_parser('init', help='预览、或按当前工程版本应用统一导演初始化')
     init.add_argument('--kind', choices=('mv', 'comic'), required=True)
     init.add_argument('--project-revision', help='仅传完整当前工程 SHA 才写入；否则预览')
@@ -109,7 +132,26 @@ def main(argv=None):
     finish.add_argument('--preserve-audio', action='store_true', help='只复制原有、已获授权的输入音轨')
     args = parser.parse_args(argv)
     try:
-        if args.command == 'status':
+        if args.command == 'authorize':
+            from ai_studio.core.project.decision import create_run_authorization
+            res=create_run_authorization(args.project,json.loads(args.spec),expected_revision=args.project_revision)
+        elif args.command == 'decide':
+            from ai_studio.core.project.decision import record_decision
+            res=record_decision(args.project,args.run_id,args.action,json.loads(args.binding),
+                 project_revision=args.project_revision,state_revision=args.state_revision,
+                 observation=json.loads(args.observation),conclusion=args.conclusion)
+        elif args.command == 'revoke':
+            from ai_studio.core.project.decision import revoke
+            res=revoke(args.project,args.run_id,reason=args.reason)
+        elif args.command in ('run','resume','run-status') or args.command=='status' and args.run_id:
+            from ai_studio.core.production import runner
+            if args.command in ('run-status','status'):
+                res=runner.status(args.project,args.run_id)
+            else:
+                res=runner.run(args.project,args.run_id,choice=json.loads(args.choice) if args.choice else None,
+                               decision_ref=json.loads(args.decision_ref) if args.decision_ref else None,
+                               steps=args.steps,wall_seconds=args.wall_seconds)
+        elif args.command == 'status':
             from ai_studio.core.production.director_job import director_status
             res = director_status(args.project, kind=args.kind)
         elif args.command == 'init':
@@ -195,7 +237,7 @@ def main(argv=None):
     except (ValueError, OSError, RuntimeError, KeyError, TypeError, ArithmeticError) as exc:
         res = {'status': 'blocked', 'error': str(exc)}
     print(json.dumps(res, ensure_ascii=False, indent=2, allow_nan=False))
-    return 2 if res.get('status') in ('blocked','failed','migration_required','needs_review','submitted','unconfirmed','interrupted_before_dispatch') else 0
+    return 2 if res.get('status') in ('blocked','failed','migration_required','needs_review','submitted','unconfirmed','interrupted_before_dispatch','interrupted','needs_choice','needs_decision','waiting','paused') else 0
 
 
 if __name__ == '__main__':
