@@ -146,3 +146,39 @@ class AssetWorkflowTest(unittest.TestCase):
         with patch.object(routing,'_live_checks'):
             out=routing.execute_route(snapshot,shot,self.root,assets,client=api,expected_route_id=route['route_id'])
         self.assertEqual(out['status'],'blocked',out); api.upload_image.assert_not_called(); api.submit.assert_not_called()
+
+
+    def _same_card_tasks(self, order):
+        from ai_studio.core.asset_tasks.flows.status import _registration_conflict
+        self.hero['variant']={}
+        outfit={'kind':'wardrobe','asset_id':'hero','variant':{'outfit':'navy'}}
+        self.project['production']['asset_tasks']['requirements']=[
+            {**self.hero,'prompt':'Fictional character base','workflow':'still'},
+            {**outfit,'prompt':'Fictional character navy outfit','workflow':'still'}]
+        self.project['shots'][0]['production']['assets']['characters']['hero']={}
+        self.project['shots'][1].update(cast=['hero'],production={
+            'workflow':'ref','assets':{'characters':{'hero':{'outfit':'navy'}}}})
+        self.save()
+        tasks={t['kind']:t for t in self.command('plan')['tasks']}
+        self.assertEqual(set(tasks),{'character','wardrobe'})
+        colors={'character':'#c8643b','wardrobe':'#283e64'}
+        paths={}
+        for kind in order:
+            task=tasks[kind]; tid=task['task_id']
+            self.assertFalse(_registration_conflict(self.recover(),task))
+            rec=self.render(tid,colors[kind]); aid,ap=self.approval(tid,rec)
+            applied=self.command('promote',tid,aid,ap,'--apply')
+            self.assertTrue(applied['registered'])
+            paths[kind]=applied['registry_entry']['reference']['path']
+        plan=self.command('status')
+        self.assertTrue(plan['all_approved'],plan)
+        self.assertEqual({t['kind']:t['reference']['path'] for t in plan['tasks']},paths)
+        refs=self.recover()['visual_assets']['characters']['hero']['references']
+        self.assertEqual(len(refs),2)
+        self.assertTrue(all(ref['approved'] for ref in refs))
+
+    def test_base_and_wardrobe_promotions_coexist(self):
+        self._same_card_tasks(('character','wardrobe'))
+
+    def test_wardrobe_first_does_not_conflict_with_base_promotion(self):
+        self._same_card_tasks(('wardrobe','character'))

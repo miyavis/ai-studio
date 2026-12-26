@@ -62,3 +62,48 @@ class TaskGateTests(unittest.TestCase):
             Image.new('RGB',(32,32),'#aabbcc').save(root/'hero.png')
             ref['sha256']=hashlib.sha256((root/'hero.png').read_bytes()).hexdigest()
             self.assertEqual(gate.asset_status(project,root,dag=dag)['tasks'][1]['status'],'stale')
+
+
+    def test_generated_task_identity_is_scoped_but_imports_remain_conservative(self):
+        from ai_studio.core.asset_tasks.flows.status import _registration_conflict
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); project,dag,ref=fixture(root)
+            task=dag['tasks'][0]; task['variant']={}; ref.pop('view')
+            imported=dict(ref)
+            def generated(task, aid):
+                provenance={'task_id':task['task_id'],'fingerprint':task['fingerprint'],
+                            'attempt_id':aid,'approval_id':'9'*64}
+                path=f"output/asset_tasks/{task['task_id']}/{task['fingerprint']}/attempts/{aid}/candidate.png"
+                target=root/path; target.parent.mkdir(parents=True)
+                target.write_bytes((root/'hero.png').read_bytes())
+                return {**imported,**task['variant'],'path':path,'asset_task':provenance}
+            ref=generated(task,'8'*32)
+            other={'task_id':'e'*64,'fingerprint':'f'*64,'kind':'wardrobe','asset_id':'hero',
+                   'variant':{'outfit':'navy'},'required_by':[2],'affected_shots':[2],
+                   'dependencies':[]}
+            dag['tasks'].append(other)
+            outfit=generated(other,'7'*32)
+            card=project['visual_assets']['characters']['hero']
+            card['references']=[outfit]
+            self.assertFalse(_registration_conflict(project,task))
+            card['references'].append(ref)
+            with patch.object(gate,'_verify_generated',return_value=True):
+                def statuses():
+                    return {t['task_id']:t['status'] for t in gate.asset_status(project,root,dag=dag)['tasks']}
+                self.assertEqual(statuses()[task['task_id']],'approved')
+                self.assertEqual(statuses()[other['task_id']],'approved')
+                self.assertTrue(_registration_conflict(project,task))
+                card['references'].append({**ref,'view':'side'})
+                self.assertEqual(statuses()[task['task_id']],'blocked')
+                card['references'].pop()
+                # Legacy imported references have no task identity; keep ambiguity checks.
+                card['references'].append(imported)
+                self.assertEqual(statuses()[task['task_id']],'blocked')
+                card['references'].pop()
+                # Malformed provenance is not grounds for silently ignoring an approved reference.
+                card['references'].append({**ref,'asset_task':{'task_id':'malformed'}})
+                self.assertEqual(statuses()[task['task_id']],'blocked')
+                self.assertEqual(statuses()[other['task_id']],'approved')
+                card['references'].pop()
+                card['references'].append({**ref,'asset_task':outfit['asset_task']})
+                self.assertEqual(statuses()[task['task_id']],'blocked')

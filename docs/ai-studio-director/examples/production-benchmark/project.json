@@ -1,0 +1,131 @@
+{
+  "title": "60秒漫剧基准：纸鹤信使（纯视觉）",
+  "production": {
+    "enabled": true,
+    "kind": "comic",
+    "fps": 24,
+    "routes": {
+      "default": "qwen-still"
+    },
+    "workflows": {
+      "qwen-still": {
+        "version": "1",
+        "path": "workflows/t2i_comic_api.json",
+        "sha256": "b9c0d570cac775816af80ce42df436c0e672c8c0111129b4e972b9e948a0df5b",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      }
+    }
+  },
+  "shots": [
+    {
+      "shot_id": 1,
+      "duration": 4,
+      "production": {
+        "shot_type": "establishing"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Wide shot, a misty city street at dawn, warm light from a small stationery shop, empty pavement."
+    },
+    {
+      "shot_id": 2,
+      "duration": 5,
+      "production": {
+        "shot_type": "standard"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Medium shot, young courier in a blue coat and red scarf pauses in front of the stationery shop, holding a sealed envelope."
+    },
+    {
+      "shot_id": 3,
+      "duration": 4,
+      "production": {
+        "shot_type": "dialogue"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Close-up, a shopkeeper with short silver hair quietly looks at the approaching courier, clear face, restrained expression."
+    },
+    {
+      "shot_id": 4,
+      "duration": 5,
+      "production": {
+        "shot_type": "standard"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Reverse angle, courier gently places the envelope on a polished wooden counter, hands and envelope clearly visible."
+    },
+    {
+      "shot_id": 5,
+      "duration": 6,
+      "production": {
+        "shot_type": "action"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Medium-wide shot, courier rushes out through the door as a sudden gust of wind lifts the red scarf."
+    },
+    {
+      "shot_id": 6,
+      "duration": 4,
+      "production": {
+        "shot_type": "establishing"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Wide shot, empty rain-soaked alley with soft reflections, strong perspective, no characters."
+    },
+    {
+      "shot_id": 7,
+      "duration": 5,
+      "production": {
+        "shot_type": "action"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Low-angle tracking composition, blue-coated courier moves past a row of lanterns, scarf trailing naturally."
+    },
+    {
+      "shot_id": 8,
+      "duration": 4,
+      "production": {
+        "shot_type": "standard"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Close-up, courier notices a small paper crane resting on a wet stair, strong shallow depth of field."
+    },
+    {
+      "shot_id": 9,
+      "duration": 5,
+      "production": {
+        "shot_type": "dialogue"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Two characters facing one another from opposite sides of the alley, visual eyelines and clear spatial separation."
+    },
+    {
+      "shot_id": 10,
+      "duration": 6,
+      "production": {
+        "shot_type": "climax"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Hero frame, wind opens a paper umbrella beside the courtyard gate, courier and shopkeeper framed in contrasting warm and cool light."
+    },
+    {
+      "shot_id": 11,
+      "duration": 7,
+      "production": {
+        "shot_type": "standard"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Medium close-up, courier relaxes and smiles, gentle evening light, red scarf and coat retain established colors."
+    },
+    {
+      "shot_id": 12,
+      "duration": 5,
+      "production": {
+        "shot_type": "establishing"
+      },
+      "keyframe_t2i_prompt": "Vertical 9:16, cinematic illustrated comic style. Final wide shot, stationery shop glowing at dusk, folded paper crane on the windowsill, peaceful empty street."
+    }
+  ]
+}

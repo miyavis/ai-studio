@@ -207,6 +207,94 @@ class DirectorEndToEnd(unittest.TestCase):
         self.assertEqual(vid_service.jobs[0]["11"]["inputs"]["first_frame"], ["10", 0])
         return plan, targets
 
+    def test_workbench_keeps_verified_stills_when_video_plan_awaits_review(self):
+        from ai_studio.web.reads.model import project_snapshot
+        self.init("mv", {"title":"Fixture", "music":{"lyrics":"First Second", "duration":8},
+                        "production":{"flow":{"sections":[{"id":"a","start_seconds":0,"end_seconds":8}]}},
+                        "shots":[self.shot(1),self.shot(2)]})
+        self.audio("music.wav", 8, mode="song")
+        timeline = plan_timeline(self.root)
+        approve_timeline(self.root, timeline["timeline_id"])
+        still = self.render_stills_then_advance()
+        snapshot = project_snapshot(self.root)
+        selection = snapshot["flow"]["visual"]["director_stills"]
+        self.assertEqual(selection, {"verified":True,"frames_id":snapshot["project"]["production"]["director"]["frames_id"],
+                                     "still_plan_id":still["plan_id"],"selected_count":2,"shot_ids":[1,2]})
+        self.assertEqual(snapshot["production"]["approval_status"], "review_required")
+        self.assertTrue(all(row["director_source_bound"] for row in snapshot["production"]["shots"]))
+        video = self.plan_and_approve()
+        approved = project_snapshot(self.root)
+        self.assertEqual(approved["production"]["plan_id"],video["plan_id"])
+        self.assertEqual(approved["flow"]["visual"]["director_stills"],selection)
+        # Raw registered workflow pins differ even when only whitespace changes.
+        workflow = self.root / "workflows/production_director_i2v_api.json"
+        graph = workflow.read_bytes()
+        try:
+            workflow.write_bytes(graph + b" ")
+            with patch("subprocess.Popen", side_effect=AssertionError("unexpected subprocess")):
+                changed = project_snapshot(self.root)
+            self.assertEqual(changed["production"]["status"], "blocked")
+            self.assertNotEqual(changed["production"]["plan_id"], video["plan_id"])
+            self.assertNotEqual(changed["production"]["approval_status"], "approved")
+        finally:
+            workflow.write_bytes(graph)
+        # Replacing the authoritative selected manifest invalidates the proof.
+        file = self.root / "output/production/director/frames" / (selection["frames_id"]+".json")
+        raw = json.loads(file.read_text(encoding="utf-8"))
+        artifact = self.root / raw["selection"][0]["artifact"]["path"]
+        original = artifact.read_bytes()
+        try:
+            artifact.write_bytes(original + b"tampered")
+            invalid = project_snapshot(self.root)
+            self.assertNotIn("director_stills",invalid["flow"].get("visual",{}))
+        finally:
+            artifact.write_bytes(original)
+        raw["selection"].pop()
+        file.write_text(json.dumps(raw),encoding="utf-8")
+        invalid = project_snapshot(self.root)
+        self.assertNotIn("director_stills",invalid["flow"].get("visual",{}))
+
+    def test_pika_workbench_requires_live_canonical_template(self):
+        from ai_studio.core.production.pipeline import plan_project
+        from ai_studio.web.reads.model import project_snapshot
+
+        self.init("mv", {"title":"Pika", "h3_backend":"pika_h3_ref2va",
+                        "music":{"lyrics":"[Instrumental]", "duration":4},
+                        "production":{"flow":{"sections":[{"id":"a","start_seconds":0,"end_seconds":4}]}},
+                        "shots":[self.shot(1)]})
+        self.audio("music.wav", 4, mode="instrumental")
+        approve_timeline(self.root, plan_timeline(self.root)["timeline_id"])
+        self.render_stills_then_advance()
+        project = json.loads(self.path.read_bytes())
+        project["production"]["director"]["pika_attention_backend"] = "lowvram-8"
+        self.save(project)
+        plan = self.plan_and_approve()
+        pinned = plan["shots"][0]["route"]["workflow_sha256"]
+        self.assertEqual(pinned, dialogue_take._LANDSCAPE_LOWVRAM_SHA)
+        substitute = self.root / "test-pika-workflow.json"
+        graph = dialogue_take._LANDSCAPE_LOWVRAM.read_bytes()
+        substitute.write_bytes(graph + b" ")  # Pika pins canonical JSON, not whitespace.
+        with patch.object(dialogue_take, "_LANDSCAPE_LOWVRAM", substitute), patch(
+            "subprocess.Popen", side_effect=AssertionError("unexpected subprocess")
+        ), patch("ai_studio.core.production.video_adoption.adopted_candidates",
+                 side_effect=AssertionError("viewer should never run production adoption QC")):
+            current = project_snapshot(self.root)["production"]
+            self.assertEqual((current["plan_id"], current["approval_status"]), (plan["plan_id"], "approved"))
+            self.assertEqual(plan_project(self.root), plan)
+            malformed = json.loads(graph)
+            malformed["16"]["inputs"]["head_chunks"] = 4
+            for payload in (json.dumps(malformed).encode(), b"not json", None):
+                with self.subTest(payload=type(payload).__name__, present=substitute.exists()):
+                    if payload is None:
+                        substitute.unlink()
+                    else:
+                        substitute.write_bytes(payload)
+                    blocked = project_snapshot(self.root)["production"]
+                    self.assertEqual(blocked["status"], "blocked")
+                    self.assertNotEqual(blocked["plan_id"], plan["plan_id"])
+                    self.assertNotEqual(blocked["approval_status"], "approved")
+                    self.assertEqual(plan_project(self.root)["status"], "blocked")
+
     def test_mv_shots_compose_exact_cuts_and_independent_lyrics(self):
         self.init("mv", {"title":"Fixture", "music":{"lyrics":"First\nSecond\nFirst","duration":8},
                          "production":{"flow":{"sections":[{"id":"a","start_seconds":0,"end_seconds":5},

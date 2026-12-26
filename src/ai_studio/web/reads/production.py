@@ -80,6 +80,50 @@ def _frozen_production(root, pid, revision, pipeline):
         return None
 
 
+def _recorded_video_adoptions(root, plan, cards, pipeline):
+    """Join saved carry-forward pins to their original receipts, never admit a take."""
+    from ai_studio.core.production.director_phase import _approved_review
+    from ai_studio.core.production.still_adoption import _checked_manifest
+
+    pins = plan.get("video_carry_forward") or {}
+    if not pins:
+        return
+    pid = plan["plan_id"]
+    for key in pins:
+        cards[int(key)]["candidate_status"] = "adoption_required"
+    manifest = _checked_manifest(root, plan)
+    if manifest is None:
+        return
+    if {str(entry["shot_id"]) for entry in manifest["entries"]} != set(pins):
+        raise ValueError("视频沿用清单与当前计划不匹配")
+    approvals = {pid: paths.document(root, f"output/production/reviews/{pid}/approval.json")[1]}
+    sources = {}
+    rows = {row["shot_id"]: row for row in plan["shots"]}
+    for entry in manifest["entries"]:
+        sid = entry["shot_id"]
+        pin, card = pins[str(sid)], cards[sid]
+        source, take = pin["plan_id"], pin["attempt_id"]
+        try:
+            if source not in sources:
+                original = _approved_review(root, source)
+                approvals[source] = paths.document(root, f"output/production/reviews/{source}/approval.json")[1]
+                sources[source] = {row["shot_id"]: row for row in original["shots"]}
+            rel = f"output/production/attempts/{source}/{sid}/{take}/result.json"
+            _, digest = paths.document(root, rel, limit=1 << 20)
+            if (source == pid or card.get("attempt_count") or sources[source].get(sid) != rows[sid]
+                    or entry["pin"] != pin or entry["source_plan_id"] != source or entry["attempt_id"] != take
+                    or entry["source_approval_sha256"] != approvals[source] or entry["target_approval_sha256"] != approvals[pid]
+                    or entry["row_sha256"] != pipeline._sha(pipeline._bytes(rows[sid]))
+                    or entry["route_id"] != card["route_id"] or entry["artifact"]["kind"] != "video"
+                    or entry["artifact"]["sha256"] != pin["artifact_sha256"] or not _hash(entry["qc_sha256"])
+                    or digest != pin["result_sha256"] or digest != entry["result_sha256"]):
+                raise ValueError("视频沿用记录与原候选不匹配")
+            card.update(candidate=entry["artifact"], attempt_id=take, candidate_status="needs_human_qc",
+                        adoption={"adoption_id": manifest["adoption_id"], "source_plan_id": source})
+        except _ERRORS:
+            card.update(candidate_status="invalid_or_unchecked", candidate_reason="视频沿用记录缺失或与原候选不匹配")
+
+
 def _production_history(root, pid, sid, media, pipeline, current_pid):
     folder = pipeline._attempt_dir(root, pid, sid)
     if folder.is_dir():
@@ -116,6 +160,7 @@ def production_view(root, data, shots, media, flow, storyboard, revision, proble
         return {**result, **blocked}, []
     visual = flow.get("visual") or {}
     spec = data.get("production")
+    frozen = None
     if isinstance(spec, dict) and spec.get("enabled") is True:
         try:
             authored_shots = data.get("shots")
@@ -125,6 +170,8 @@ def production_view(root, data, shots, media, flow, storyboard, revision, proble
             if _hash(visual.get("plan_id")):
                 pid = visual["plan_id"]
                 frozen = _frozen_production(root, pid, revision, pipeline)
+                if visual.get("candidate_source") == "recorded" and not frozen:
+                    raise ValueError("当前视频计划记录缺失或已改变")
                 cards = list(visual.get("shots") or [])
                 if frozen:
                     merged = {row["shot_id"]: _production_card(row) for row in frozen["shots"]}
@@ -208,6 +255,9 @@ def production_view(root, data, shots, media, flow, storyboard, revision, proble
                         attempt_counts[row["status"]] += 1
                     shot["attempt_count"] = len(receipts)
                     latest = rows[-1] if rows else None
+                    if latest and visual.get("candidate_source") == "recorded" and latest["path"]:
+                        shot.update(attempt_id=latest["attempt_id"], candidate={
+                            "kind": latest["stage"], "path": latest["path"], "sha256": latest["sha256"]})
                     shot["candidate_status"] = latest["status"] if latest else (
                         receipts[-1]["status"] if receipts else "not_generated"
                     )
@@ -237,10 +287,43 @@ def production_view(root, data, shots, media, flow, storyboard, revision, proble
                 if shot is not None:
                     shot.update(candidate_status="invalid_or_unchecked", candidate_reason=str(exc))
                 result["history_status"] = "partially_unchecked"
+    recorded = visual.get("candidate_source") == "recorded" and result["approval_status"] == "approved"
+    if recorded:
+        try:
+            _recorded_video_adoptions(root, frozen, cards, pipeline)
+        except _ERRORS:
+            result.update(status="blocked", blocked_reasons=["视频沿用清单缺失或与当前计划不匹配"])
     for shot in result["shots"]:
+        # Keep the source identity even when displayed under a newer plan.
+        adoption=shot.get('adoption')
+        if adoption and result['approval_status']=='approved':
+            old=next((c for c in candidates if c['shot_id']==shot['shot_id']
+                      and c['attempt_id']==shot.get('attempt_id')
+                      and c['plan_id']==adoption['source_plan_id']),None)
+            if (old and old.get('route_id')==shot.get('route_id') and old.get('path')==shot['candidate'].get('path')
+                    and old.get('path') and old.get('sha256')==shot['candidate'].get('sha256')):
+                old.update(plan_id=pid,status='needs_human_qc',adoption=adoption)
+                if recorded:
+                    pin = frozen["video_carry_forward"][str(shot["shot_id"])]
+                    review = pin["review"]
+                    old["qc_record_sha256"] = review.get("record_sha256")
+                    if old["qc_record_sha256"] is None and review.get("basis") == "new-explicit-review":
+                        old["qc_approval_notes"] = review["notes"]
+            else:
+                shot.update(candidate_status='invalid_or_unchecked',
+                            candidate_reason='已采用的原候选缺少可核验预览证据')
         if "candidate_status" not in shot:
             shot["candidate_status"] = ("not_generated" if not result.get("history_status")
                                         else "unchecked")
+    if recorded:
+        visual.update(status=result["status"], blocked_reasons=result["blocked_reasons"],
+                      shots_inspected=len(cards), shots_deferred=0,
+                      candidate_count=sum(row["candidate_status"] == "needs_human_qc" for row in cards.values()))
+        for row in visual["shots"]:
+            card = cards[row["shot_id"]]
+            row.update({key: card[key] for key in ("attempt_id", "candidate", "adoption", "attempt_count",
+                        "candidate_status", "candidate_reason") if key in card})
+        flow["status"] = result["status"]
     result["unresolved_attempts"] = unresolved
     for item in unresolved:
         shot = cards.get(item.get("shot_id")) or {}

@@ -1,0 +1,52 @@
+.song-view { min-width: 0; overflow-wrap: anywhere; }
+.song-view .section-head { align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.song-view summary { cursor: pointer; }
+.song-view audio { display: block; width: 100%; height: 38px; min-width: 0; }
+.song-facts, .song-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.song-facts { color: var(--muted); font-variant-numeric: tabular-nums; }
+.song-facts span + span { border-left: 1px solid var(--border); margin-left: 5px; padding-left: 11px; }
+.song-columns { display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.song-columns > .panel { margin-top: 0; }
+.song-columns > :only-child { grid-column: 1 / -1; }
+.song-brief, .song-lyrics { line-height: 1.75; }
+.song-brief h3:not(:first-child) { margin-top: 18px; }
+.song-brief p, .song-lyrics p, .voice-line p { white-space: pre-line; }
+.song-brief p + p, .song-brief details { margin-top: 6px; }
+.song-brief dl, .song-brief li { display: grid; grid-template-columns: minmax(3em, max-content) minmax(0, 1fr); gap: 8px; }
+.song-brief dl { padding: 12px; border-radius: 8px; background: var(--inset); }
+.song-brief dd, .song-brief ol, .song-cues { margin: 0; padding: 0; list-style: none; }
+.song-brief li + li { margin-top: 8px; }
+.song-brief dt, .song-brief strong, .song-lyrics strong { color: var(--accent); font-weight: 600; }
+.song-lyrics { max-height: min(88dvh, 74rem); overflow: auto; scrollbar-gutter: stable; }
+.song-lyrics strong { display: block; font-size: .85rem; letter-spacing: .03em; text-transform: uppercase; }
+.song-lyrics > div + div { margin-top: 12px; }
+.song-lyrics p { font-size: 1.06rem; }
+.song-choice { display: grid; grid-template-columns: minmax(0, 2fr) minmax(265px, 3fr); gap: 6px 12px; align-items: center; }
+.song-choice + .song-choice, .song-choice:first-of-type:not(:first-child) { padding-top: 9px; margin-top: 7px; border-top: 1px solid var(--border); }
+.song-choice .raw-details { grid-column: 1 / -1; padding: 0; font-size: .85rem; }
+.song-timing { grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); }
+.song-timing h3 { display: flex; align-items: center; min-height: 34px; }
+.song-switch .button { padding: 5px 10px; font-size: .91rem; }
+.song-switch .button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--inset); }
+.song-cues { max-height: clamp(230px, 53dvh, 560px); overflow: auto; margin-top: 8px; scrollbar-gutter: stable; }
+.song-cues li > * { display: grid; grid-template-columns: 5.2em minmax(0, 1fr); gap: 6px; width: 100%; padding: 7px; text-align: left; color: inherit; border: 0; border-radius: 7px; background: none; }
+.song-cues button:hover { background: var(--surface-hover); }
+.song-cues li.with-shot { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+.song-cues li.with-shot .button { display:block; width:auto; font-size:.85rem; color:var(--accent); }
+.song-cues button:focus-visible { outline-offset: -2px; }
+.song-cues button[aria-current="time"] { background: var(--inset); box-shadow: inset 3px 0 var(--accent); }
+.song-cues time { font-variant-numeric: tabular-nums; color: var(--accent); }
+.voice-line { display: grid; grid-template-columns: minmax(62px, .3fr) minmax(0, 2fr) minmax(205px, 1fr); gap: 14px; align-items: center; padding: 11px 0; border-top: 1px solid var(--border); }
+.song-switch + .voice-line { margin-top: 10px; }
+.voice-line small { display: block; font-size: .88rem; color: var(--muted); }
+.voice-line strong { color: var(--accent); }
+.voice-line .button { display:block; font-size:.85rem; padding:2px 6px; margin-bottom:4px; white-space:nowrap; }
+.voice-line p { font-size: 1.07rem; margin-bottom: 3px; }
+.voice-line > small { text-align: right; }
+@media (max-width: 920px) {
+  .song-columns, .song-choice { grid-template-columns: minmax(0, 1fr); }
+  .song-lyrics { max-height: none; }
+  .song-timing > div:not(:only-child):first-child .song-cues { max-height: 190px; }
+  .voice-line { grid-template-columns: 4.5em minmax(0, 1fr); gap: 6px; }
+  .voice-line > :nth-child(3) { grid-column: 2; text-align: left; }
+}

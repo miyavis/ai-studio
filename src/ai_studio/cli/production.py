@@ -58,6 +58,12 @@ def main(argv=None):
             sub.add_argument('--video-sha256', required=True)
         if mode == 'take-import':
             sub.add_argument('plan_id', help='当前已批准的导演视频计划 ID')
+    adopt = commands.add_parser('adopt-stills', help='明确采用未变化镜头的原首帧候选，仅登记独立来源证据')
+    adopt.add_argument('plan_id')
+    adopt.add_argument('--selection', required=True, help='镜号到原计划 plan_id 和 attempt_id 的 JSON 对象')
+    adopt_video = commands.add_parser('adopt-videos', help='Explicitly reuse approved original Pika candidates')
+    adopt_video.add_argument('plan_id')
+    adopt_video.add_argument('--selection', required=True, help='Exact approved video_carry_forward JSON mapping')
     commands.add_parser('plan', help='只读检查素材、绑定、定时、计划 ID；不会提交渲染')
     for cmd in ('review', 'approve'):
         commands.add_parser(cmd, help='冻结审核页' if cmd == 'review' else '人工批准已查看的版本').add_argument('plan_id')
@@ -183,6 +189,12 @@ def main(argv=None):
                 entry = {'take-prepare': take.prepare_take, 'take-stage': take.stage_take, 'take-review': review_take}
                 tail = (args.prompt_id, args.video_sha256) if args.command == 'take-review' else ()
                 res = entry[args.command](args.project, args.shot_id, args.take_plan_id, *tail)
+        elif args.command == 'adopt-videos':
+            from ai_studio.core.production.video_adoption import adopt_videos
+            res=adopt_videos(args.project,args.plan_id,json.loads(args.selection))
+        elif args.command == 'adopt-stills':
+            from ai_studio.core.production.still_adoption import adopt_stills
+            res=adopt_stills(args.project,args.plan_id,json.loads(args.selection))
         elif args.command == 'plan':
             res = pipeline.plan_project(args.project)
         elif args.command in ('review', 'approve'):

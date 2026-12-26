@@ -134,7 +134,10 @@ class Native:
         intent = flow_intent(project,root)
         if not intent or not intent.get("formal_ready"):
             return _block("authoring, approved audio or timeline incomplete", intent=intent)
-        plan=pipeline.plan_project(root)
+        contracts={}
+        root, project, plan=pipeline._context(root, _image_contracts=contracts, _reuse_asset_snapshot=True)
+        if plan["project_sha256"]!=rev:
+            return _block("project changed during observation")
         if plan["status"]!="ready":
             return _block("formal visual plan blocked", plan=plan)
         pid=plan["plan_id"]
@@ -148,32 +151,80 @@ class Native:
                     {"path":f"output/production/reviews/{pid}/plan.json","sha256":binding["plan_sha256"]},
                     {"path":f"output/production/reviews/{pid}/index.html","sha256":binding["page_sha256"]}]})
             return _step("review_plan", {"plan_id":pid}, evidence={"plan_id":pid})
+        approval_path=f"output/production/reviews/{pid}/approval.json"
+        approval=storage.bounded(root,approval_path,4096)
+        historical=storage.directory(root,"output/production/attempts")
+        history_names=sorted(p.name for p in historical.iterdir()) if historical.exists() else []
+        observed_receipts={}
+        checked_artifacts=[]
+        from ai_studio.core.production.video_adoption import adopted_candidates
+        adopted=adopted_candidates(root,project,plan)
+
+        def read_receipts(plan_id,sid):
+            attempts=pipeline._receipts(root,plan_id,sid)
+            observed_receipts[plan_id,sid]=attempts
+            return attempts
+
+        # All cached inputs are scoped to this one read-only observation. The
+        # final fresh plan and evidence check must succeed before exposing any
+        # selection or next action, including early returns in the scan.
+        try:
+            return self._observe_approved_shots(root, spec, rows, choice, project, cfg,
+                                                plan, contracts, read_receipts, history_names,
+                                                checked_artifacts, destination, adopted)
+        finally:
+            current=pipeline.plan_project(root)
+            if current!=plan or storage.bounded(root,approval_path,4096)!=approval:
+                raise pipeline.Blocked("approved plan changed during observation")
+            pipeline._review(root,current,"check")
+            if adopted_candidates(root,project,current)!=adopted:
+                raise pipeline.Blocked("candidate adoption evidence changed during observation")
+            current_names=sorted(p.name for p in historical.iterdir()) if historical.exists() else []
+            if current_names!=history_names or any(pipeline._receipts(root,p,s)!=r
+                                                   for (p,s),r in observed_receipts.items()):
+                raise pipeline.Blocked("shot receipts changed during observation")
+            for artifact in checked_artifacts:
+                pipeline._artifact(root,artifact)
+
+    def _observe_approved_shots(self,root,spec,rows,choice,project,cfg,plan,contracts,
+                                read_receipts,history_names,checked_artifacts,destination,adopted):
+        from ai_studio.core.production import pipeline
+        kind=spec["kind"]
+        pid=plan["plan_id"]
         from ai_studio.core.production.shot_recovery import same_effect_pending
         options={}
         missing=[]
         for shot in plan["shots"]:
             sid=shot["shot_id"]
-            attempts=pipeline._receipts(root,pid,sid)
+            attempts=read_receipts(pid,sid)
             pending=same_effect_pending(root,sid,pid,shot["route"]["route_id"],attempts)
-            historical=storage.directory(root,"output/production/attempts")
-            if historical.exists():
-                for prior in historical.iterdir():
-                    if prior.name==pid: continue
-                    for old in pipeline._receipts(root,prior.name,sid):
-                        if old["status"] in ("submitted","unconfirmed") and old not in pending:
-                            return _block("historical shot job unresolved across plan/route",receipt=old)
+            for prior in history_names:
+                if prior==pid: continue
+                for old in read_receipts(prior,sid):
+                    if old["status"] in ("submitted","unconfirmed") and old not in pending:
+                        return _block("historical shot job unresolved across plan/route",receipt=old)
             if pending:
                 receipt=pending[0]
                 if receipt["status"]=="submitted" and receipt["plan_id"]==pid:
                     return _step("recover_shot",{"shot_id":sid,"attempt_id":receipt["attempt_id"],"plan_id":pid})
                 return _block("unresolved original shot job; use original inspect-job; no resubmission", receipt=receipt)
             eligible=[]
-            for attempt in attempts:
+            imported=adopted.get(sid)
+            if str(sid) in plan.get("video_carry_forward",{}) and (imported is None or attempts):
+                return _block("explicit original video adoption required for approved carry-forward shot",shot_id=sid)
+            candidates=([imported] if imported else [])+attempts
+            for attempt in candidates:
                 if attempt["status"]!="rendered":
                     continue
-                qc=pipeline.inspect_project(root,sid,aid=attempt["attempt_id"])["results"][0]
+                if attempt["route_id"]!=shot["route"]["route_id"]:
+                    return _block("shot receipt route differs from current plan",receipt=attempt)
+                qc=pipeline._inspect(root,project,shot,candidates,attempt,contracts.get(sid))
+                if 'adoption' in attempt:
+                    qc['adoption']=attempt['adoption']
                 if qc["status"] in ("pass","needs_review") and qc["metrics"]["objective_status"]=="pass":
-                    eligible.append({"attempt_id":attempt["attempt_id"],"artifact":attempt["artifact"],"qc":qc})
+                    checked_artifacts.append(attempt["artifact"])
+                    eligible.append({"attempt_id":attempt["attempt_id"],"artifact":attempt["artifact"],"qc":qc,
+                                     **({'adoption':attempt['adoption']} if 'adoption' in attempt else {})})
             if eligible:
                 options[str(sid)]=eligible
             else:
@@ -183,7 +234,9 @@ class Native:
                 if not attempts or attempts[-1]["status"] not in ("rendered","failed"):
                     return _block("new take requires a terminal known original attempt")
                 return _step("new_take",{"shot_id":sid,"plan_id":pid,"previous_attempt_id":attempts[-1]["attempt_id"]},f"shot:{sid}",evidence=attempts[-1])
-            if not attempts:
+            if not attempts and not eligible:
+                if imported:
+                    return _block("adopted still failed current objective QC; choose a new approved plan")
                 return _step("render_shot",{"shot_id":sid,"plan_id":pid},f"shot:{sid}")
             if not eligible:
                 if attempts[-1]["status"]=="failed":

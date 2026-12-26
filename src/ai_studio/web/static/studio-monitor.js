@@ -1,9 +1,11 @@
-import {button, details, element as e, empty, fact, list, record, same, sectionTitle, status, val} from "./studio-dom.js";
-import {shotLabel, taskRows} from "./studio-views.js";
+import {button, details, element as e, empty, fact, labeled, list, media, record, same, sectionTitle, selectInput, status, val} from "./studio-dom.js";
+import {shotLabel, taskRows, assetDisplayName} from "./studio-views.js";
+import {orderedShots} from "./studio-order.js";
 import {formalReviewActions, renderCandidates, validPlan, validTake} from "./studio-review.js";
 import {postprocessControls} from "./studio-postprocess.js";
 import {directorControls} from "./studio-director.js";
 import {renderSoundtrackStage} from "./studio-music.js";
+import {deliveryProof, shotProgress} from "./studio-timeline.js";
 
 const JOB = {
   production_render:"生成正式镜头", production_new_take:"生成另一条正式候选", production_recover:"恢复已提交的正式镜头",
@@ -67,13 +69,12 @@ function monitorPanel(monitor, refresh) {
   const system = record(monitor?.system);
   const gpu = record(monitor?.gpu);
   return e("section", {className:"panel"},
-    sectionTitle("ComfyUI 与本机队列", "队列数来自 ComfyUI 全局，不等同于当前项目。", button("更新监控", refresh)),
+    sectionTitle("ComfyUI 全局队列", null, button("更新监控", refresh)),
     e("div", {className:"stats"},
       e("div", {className:"stat"}, e("span", {className:"muted"}, "连接"), e("strong", {}, status(monitor?.status))),
       e("div", {className:"stat"}, e("span", {className:"muted"}, "全局执行中"), e("strong", {}, count(queue.running))),
-      e("div", {className:"stat"}, e("span", {className:"muted"}, "全局等待"), e("strong", {}, count(queue.pending))),
-      e("div", {className:"stat"}, e("span", {className:"muted"}, "渲染进度"), e("strong", {}, "未知"))),
-    e("p", {className:"muted section-gap"}, `检查时间：${dateLabel(monitor?.checked_at)} · ComfyUI 版本：${val(system.comfyui_version)}`),
+      e("div", {className:"stat"}, e("span", {className:"muted"}, "全局等待"), e("strong", {}, count(queue.pending)))),
+    e("p", {className:"muted section-gap"}, [dateLabel(monitor?.checked_at),system.comfyui_version].filter(Boolean).join(" · ")),
     monitor?.progress?.reason ? e("p", {className:"muted"}, val(monitor.progress.reason)) : null,
     list(system.devices).map(device => e("p", {className:"muted"},
       `${val(device.name ?? device.type)}：可用显存 ${capacity(device.vram_free_bytes)} / ${capacity(device.vram_total_bytes)}`)),
@@ -82,6 +83,28 @@ function monitorPanel(monitor, refresh) {
       return e("p", {className:"muted"}, `GPU ${val(device.index)} 利用率：${utilization}（不是任务进度）`);
     }),
   );
+}
+
+function progressPanel(snapshot,phase) {
+  const p=shotProgress(snapshot,phase);
+  const metrics=p?[
+    ["总镜数",p.total],["质检通过（GO）",p.go],["正式已选",p.selected],["待修",p.repair],
+    ["失败",p.failed],["原作业进行/待恢复",p.running],[phase==="video"?"无匹配质检记录":"待质检",p.review],["未生成",p.pending],
+  ]:[["计划镜头",list(snapshot.shots).length||null],["质检通过（GO）",null],["待修",null],["进行",null],["待质检",null],["未生成",null]];
+  return e("section",{className:"panel section-gap"},sectionTitle("当前计划逐镜进度",p?(phase==="video"?"读取已有质检记录。每镜优先统计正式选用的版本，其次统计当前候选。":"按唯一镜号统计，不累计重复候选。"):"当前计划逐镜证据尚未核验；不以历史候选代替。"),
+    e("div",{className:"stats"},metrics.map(([label,value])=>e("div",{className:"stat"},e("span",{className:"muted"},label),e("strong",{},value==null?"—":String(value))))));
+}
+
+function nativeJobPanel(snapshot) {
+  const jobs=snapshot?.native_jobs;
+  if (!Array.isArray(jobs)) return e("section",{className:"panel section-gap"},sectionTitle("导演 Agent 原作业"),
+    empty("当前原作业证据尚未读取","全局队列不代表本项目。"));
+  return e("section",{className:"panel section-gap"},sectionTitle("导演 Agent 原作业","以下为已记录的具体原作业，不推断 GPU 正在运行。"),
+    jobs.length?jobs.map(job=>e("article",{className:"job"},
+      e("div",{className:"head-line"},e("h3",{},Number.isInteger(job.shot_id)?shotLabel(job):"项目原作业"),status(job.state??job.status)),
+      e("p",{className:"muted"},job.current_plan===true?"当前计划记录":"非当前计划记录",job.recoverable===true?" · 可恢复原作业":""),
+      details("原作业技术信息",{attempt_id:job.attempt_id,job_id:job.job_id,plan_id:job.plan_id,status:job.status}))):
+      empty("无已记录待处理的 Agent 原作业","本项目记录为空；与全局 GPU 队列分开显示。"));
 }
 
 function logs(job) {
@@ -94,7 +117,7 @@ function jobPanel(ctx) {
   const {state} = ctx;
   const jobs = state.jobs;
   return e("section", {className:"panel section-gap"},
-    sectionTitle("当前项目任务", ctx.viewer?"已记录的本项目作业与结果；命令行作业不一定出现在这里。":"恢复只查询或等待已有提交，不会重新提交。"),
+    sectionTitle("本站发起的项目任务", ctx.viewer?null:"恢复只查询或等待已有提交，不会重新提交。"),
     jobs?.length ? jobs.map(job => e("article", {className:"job"},
       e("div", {className:"head-line"}, e("h3", {}, JOB[job.type] ?? val(job.type)), status(job.state)),
       e("dl", {className:"fact-list"}, fact("作业 ID", job.job_id, true), fact("开始时间", dateLabel(job.started_at)),
@@ -105,8 +128,8 @@ function jobPanel(ctx) {
       job.progress?.reason ? e("small", {}, val(job.progress.reason)) : null,
       logs(job) ? details("任务日志与错误", logs(job), {open:job.state === "failed"}) : null,
       job.result && Object.keys(record(job.result)).length ? details("任务结果", job.result) : null,
-    )) : empty(Array.isArray(jobs) ? "应用未记录当前项目的网页任务" : "当前项目任务状态未知",
-      Array.isArray(jobs) ? "从命令行或其他服务发起的任务不会被伪装成本网页任务；可参考全局队列。" : "等待状态服务，或尝试手动更新。"));
+    )) : empty(Array.isArray(jobs) ? "暂无本站任务记录" : "当前项目任务状态未知",
+      Array.isArray(jobs) ? "本站未记录任务；另看导演 Agent 原作业。" : "等待状态服务，或尝试手动更新。"));
 }
 
 function launch(ctx, title, payload, message) {
@@ -122,8 +145,8 @@ function durablePending(attempt) {
 function assetTask(ctx, task) {
   const {state} = ctx;
   const latest = list(task.history?.attempts).at(-1);
-  const matching = state.jobs?.filter(job => job.type === "asset_render_plan" &&
-    job.state === "succeeded" && same(job.result?.task_id, task.task_id)).at(0);
+  const matching = !ctx.viewer && state.jobs?.find(job => job.type === "asset_render_plan" &&
+    job.state === "succeeded" && same(job.result?.task_id, task.task_id));
   const planId = matching?.result?.render_plan_id;
   const compatible = validPlan(task.task_id);
   const buttons = [];
@@ -139,8 +162,8 @@ function assetTask(ctx, task) {
       {type:"asset_render", task_id:task.task_id, render_plan_id:planId}, "使用这条确切计划发起生成，结果仍需复核。"),
       {primary:true}));
   }
-  return e("article", {className:"job"}, e("div", {className:"head-line"}, e("h3", {}, val(task.asset_id ?? task.task_id)), status(task.status)),
-    e("p", {className:"path-label"}, val(task.task_id)),
+  return e("article", {className:"job","data-view-key":"monitor-asset:"+task.task_id}, e("div", {className:"head-line"}, e("h3", {}, assetDisplayName(task,state.snapshot)), status(task.status)),
+    details("任务技术编号",task.task_id),
     latest ? e("p", {className:"muted"}, "最近记录：", status(latest.status)) : null,
     list(task.reasons).length ? e("p", {className:"muted"}, task.reasons.map(value => val(value)).join("；")) : null,
     buttons.length ? e("div", {className:"actions"}, buttons) : null);
@@ -151,9 +174,9 @@ function productionOps(ctx, shot, production) {
   const planId = production.plan_id;
   const latest = shot.latest_attempt;
   const buttons = [];
-  const advisory = list(ctx.state.snapshot.next_actions).find(row => same(row.shot_id, shot.shot_id) &&
+  const advisory = !ctx.viewer && list(ctx.state.snapshot.next_actions).find(row => same(row.shot_id, shot.shot_id) &&
     ["recover_attempt","inspect_submission"].includes(row.action) && row.stage === "visual");
-  const unresolved = list(production.unresolved_attempts).some(row => same(row.shot_id, shot.shot_id));
+  const unresolved = !ctx.viewer && list(production.unresolved_attempts).some(row => same(row.shot_id, shot.shot_id));
   const recoveryId = advisory?.action === "recover_attempt" && advisory.plan_id === planId ? advisory.attempt_id : null;
   const strictTake = shot.render_mode === "pika-dialogue-take";
   if (!ctx.viewer && approved && validPlan(planId) && shot.status === "ready") {
@@ -172,13 +195,13 @@ function productionOps(ctx, shot, production) {
       }, "仅渲染该镜头，使用当前已批准的计划。"), {primary:true}));
     }
   }
-  return e("article", {className:"job"},
+  return e("article", {className:"job shot-status-card","data-view-key":"shot:"+shot.shot_id},
     e("div", {className:"head-line"}, e("h3", {}, shotLabel(shot)), status(shot.candidate_status ?? shot.status)),
     e("p", {className:"muted"}, `路由：${val(shot.workflow_id)} · 尝试：${count(shot.attempt_count)}`),
-    latest ? e("p", {className:"path-label"}, `最近尝试：${val(latest.attempt_id)}`) : null,
+    latest ? details("最近尝试",latest) : null,
     latest && !ctx.viewer && !buttons.length && ["pending","submitted","uncertain","unconfirmed"].includes(latest.status) ?
       e("small", {}, "未确认可恢复。请先核对原提交，不要重发。") : null,
-    strictTake ? e("p", {className:"muted"}, "Pika 严格导演路线。按已审批的音频参考计划渲染，静音视频候选留待最终混音；需要实际验收口型，不能保证精确同步。") : null,
+    strictTake ? e("p", {className:"muted"}, ["comic","animation"].includes(ctx.state.snapshot.kind)?"视频候选静音；有对白时结合最终混音核对口型。":"视频候选静音；最终合成使用定稿歌曲。") : null,
     list(shot.blocked_reasons).length ? e("p", {className:"muted"}, shot.blocked_reasons.map(value => val(value)).join("；")) : null,
     buttons.length ? e("div", {className:"actions"}, buttons) : null,
   );
@@ -188,30 +211,37 @@ function nextActions(ctx) {
   const flow = record(ctx.state.snapshot.flow);
   const warnings = [...list(ctx.state.snapshot.warnings), ...list(flow.blocked_reasons)];
   const actions = list(ctx.state.snapshot.next_actions);
-  return e("section", {className:"panel section-gap"}, sectionTitle(ctx.viewer?"生产依赖与状态":"下一步", ctx.viewer?"显示当前项目实际记录的待办和阻断条件，不代表 Agent 已开始执行。":"建议以实际依赖和审核状态为准。"),
+  return e("section", {className:"panel section-gap"}, sectionTitle(ctx.viewer?"项目待办与阻断":"下一步",ctx.viewer?null:"建议以实际依赖和审核状态为准。"),
     warnings.length ? e("ul", {className:"warning-list"}, [...new Set(warnings)].map(warning => e("li", {}, val(warning)))) : null,
-    actions.length ? e("ol", {className:"timeline"}, actions.slice(0,24).map(item =>
+    actions.length ? e("ol", {className:"timeline"}, actions.map(item =>
       e("li", {}, e("span", {}, (ctx.viewer ? OBSERVE[item.action] : NEXT[item.action]) ?? val(item.action)), e("span", {className:"muted"},
         [Number.isInteger(item.shot_id) ? shotLabel(item) : "", item.reason ?? item.note ?? list(item.reasons).join("；")].filter(Boolean).join(" · "))))) :
-      e("p", {className:"muted"}, "当前没有可确认的后续动作。"));
+      warnings.length ? null : e("p", {className:"muted"}, "暂无待办记录。"));
+}
+
+function shotGrid(ctx, formal) {
+  const shots=orderedShots(formal.shots);
+  if (!shots.length) return null;
+  return e("details",{className:"panel production-fold section-gap"},
+    e("summary",{},"正式镜头 · "+shots.length+" 镜"),
+    e("div",{className:"shot-status-grid"},shots.map(shot=>productionOps(ctx,shot,formal))));
 }
 
 export function renderMonitor(ctx) {
   const {state} = ctx;
   const formal = record(state.snapshot.production);
   const tasks = taskRows(state.snapshot);
-  const shots = list(formal.shots);
-  return e("div", {}, sectionTitle("生产监控", "看见真实队列、作业和审核闸门。未观测到的数据始终显示未知。"),
-    monitorPanel(state.monitor, () => ctx.refreshNow()),
-    jobPanel(ctx),
+  return e("div", {className:"production-view"}, sectionTitle("生产监控"),
+    e("div",{className:"monitor-columns"},
+      monitorPanel(state.monitor, () => ctx.refreshNow()),
+      jobPanel(ctx)),
+    nativeJobPanel(state.snapshot),progressPanel(state.snapshot,state.snapshot.project?.production?.director?.phase),
     nextActions(ctx),
-    directorControls(ctx),
-    postprocessControls(ctx,state.snapshot),
-    formalReviewActions(ctx),
-    e("section", {className:"panel section-gap"}, sectionTitle("正式镜头", ctx.viewer?"正式计划和镜头的实际作业、依赖与质检记录。":"先批准正式计划；恢复和新候选都绑定确切尝试。"),
-      shots.length ? shots.map(shot => productionOps(ctx, shot, formal)) : empty(ctx.viewer?"暂无正式镜头记录":"暂无可以操作的正式镜头")),
-    e("section", {className:"panel section-gap"}, sectionTitle("素材任务", ctx.viewer?"素材任务及最近作业；候选与登记分别记录。":"生成只产生候选，不会自动审批或登记。"),
-      tasks.length ? tasks.map(task => assetTask(ctx, task)) : empty("暂无素材任务")));
+    ctx.viewer ? null : [directorControls(ctx),postprocessControls(ctx,state.snapshot),formalReviewActions(ctx)],
+    shotGrid(ctx,formal),
+    tasks.length ? e("details",{className:"panel production-fold section-gap"},
+      e("summary",{},"素材任务 · "+tasks.length+" 项"),
+      e("div",{className:"shot-status-grid"},tasks.map(task=>assetTask(ctx,task)))) : null);
 }
 
 export function renderVisualStage(ctx, phase) {
@@ -219,28 +249,120 @@ export function renderVisualStage(ctx, phase) {
   const current = snapshot.project?.production?.director?.phase;
   const formal = record(snapshot.production);
   const mediaType = phase === "stills" ? "image" : "video";
+  if (ctx.viewer) {
+    const active=current===phase;
+    const rows=list(snapshot.candidates).filter(row=>row.type==="production" && row.stage===mediaType);
+    const shots=new Set(rows.map(row=>row.shot_id)).size;
+    const summary=rows.length ? "候选记录覆盖 "+shots+" 镜 · "+rows.length+" 个版本" : null;
+    return e("div",{className:"production-view"},
+      sectionTitle(phase==="stills"?"正式首帧":"视频制作",summary,
+        active ? e("div",{className:"tag-row"},"当前计划",status(formal.approval_status??formal.status)) : null),
+      active ? progressPanel(snapshot,phase) : null,
+      active && list(formal.blocked_reasons).length ? e("ul",{className:"warning-list"},
+        formal.blocked_reasons.map(reason=>e("li",{},val(reason)))) : null,
+      renderCandidates(ctx,{mediaType}),
+      active ? [shotGrid(ctx,formal),formalReviewActions(ctx)] : null);
+  }
   return e("div",{},sectionTitle(phase==="stills"?"正式首帧":"正式视频",
-    ctx.viewer?(phase==="stills"?"查看正式首帧、计划和实际候选。":"查看已绑定首帧的视频计划、候选与质检记录。"):phase==="stills"?"核对并批准当前计划，逐镜生成首帧，再明确选择进入视频。":"锁定首帧之后重新批准视频计划；逐镜生成并人工检查。"),
+    phase==="stills"?"核对并批准当前计划，逐镜生成首帧，再明确选择进入视频。":"锁定首帧之后重新批准视频计划；逐镜生成并人工检查。"),
     current === phase ? [
       directorControls(ctx), formalReviewActions(ctx),
-      e("section",{className:"panel section-gap"},sectionTitle("本阶段镜头","只使用当前正式计划及确切作业记录。"),
-        list(formal.shots).length ? list(formal.shots).map(shot=>productionOps(ctx,shot,formal)) : empty(ctx.viewer?"暂无正式镜头记录":"暂无可以操作的正式镜头")),
+      shotGrid(ctx,formal),
     ] : current ? e("p",{className:"muted"},"当前实际生产阶段："+(current==="stills"?"首帧":"视频")+"。浏览历史不切换生产状态。") :
       directorControls(ctx),
     renderCandidates(ctx,{mediaType}));
+}
+
+// Export records describe historical files. The media endpoint checks the
+// recorded hash on playback; a manifest alone never marks a delivery complete.
+function exportPreview(ctx, includeDerivatives) {
+  const {snapshot,projectId,candidateGroups}=ctx.state;
+  const data=record(snapshot.postprocess), proof=deliveryProof(snapshot);
+  const basename=path=>typeof path==="string"?path.split(/[\\/]/).at(-1):"未登记文件";
+  // Current final independent GO first, then actual verified historical final deliveries,
+  // then native exports. No manifest alone becomes a verified preview.
+  let rows=[];
+  if (snapshot.delivery) {
+    rows=[...proof.independent.slice().sort((a,b)=>Number(b===proof.currentFinal)-Number(a===proof.currentFinal)||Number(b.visual_qc_go===true)-Number(a.visual_qc_go===true)).map(row=>({...row,id:"independent:"+row.sha256,label:row.visual_qc_go===true?"最终交付 · 独立验收通过":"独立后期 · 文件已核验",
+      scope:(row===proof.currentFinal || row===proof.currentFormal)?"当前计划":"已核验历史/当前计划未核验"})),
+      ...proof.formal.slice().sort((a,b)=>Number(b===proof.currentFormal)-Number(a===proof.currentFormal)).map(row=>({...row,id:"formal:"+row.export_id,label:"正式合成基准",scope:(row===proof.currentFinal || row===proof.currentFormal)?"当前计划":"已核验历史/当前计划未核验"}))];
+  }
+  // Older service: still allow hash-bound historical preview, but never call it verified or final.
+  if (!snapshot.delivery) rows=list(data.exports).filter(row=>validPlan(row.export_id)).map(row=>({...row,id:row.export_id,path:row.source,sha256:row.source_sha256,label:"历史导出记录",scope:"播放时核验摘要"}));
+  if (includeDerivatives) {
+    for (const row of list(data.derivatives)) if (validPlan(row.plan_id)) rows.push({...row,id:row.plan_id,path:row.destination,label:"历史后期记录",scope:"播放时核验摘要"});
+  }
+  if (snapshot.delivery) {
+    for(const row of [...list(snapshot.delivery.formal_exports),...list(snapshot.delivery.independent)]) if(row?.verified!==true && typeof row.path==="string") rows.push({...row,id:"recorded:"+row.path,label:"历史记录 · 尚未核验",scope:"记录未核验",previewBlocked:true});
+  }
+  if (!rows.length) return null;
+  const key=includeDerivatives?"post":"delivery";
+  const selected=rows.find(row=>row.id===candidateGroups.get(key))??rows[0];
+  candidateGroups.set(key,selected.id);
+  const picker=selectInput(rows.map(row=>[row.id,row.label+" · "+basename(row.path)]),selected.id,
+    {on:{change:event=>{candidateGroups.set(key,event.target.value);ctx.render();}}});
+  const size=list(selected.size);
+  const info=[size.length===2?size.join(" × "):null, Number.isFinite(selected.fps)?selected.fps+" fps":null,
+    Number.isInteger(selected.frames)?selected.frames+" 帧":null,Number.isInteger(selected.frames)&&Number.isFinite(selected.fps)&&selected.fps>0?Math.round(selected.frames/selected.fps)+" 秒":null].filter(Boolean);
+  const player=!selected.previewBlocked&&validPlan(selected.sha256)?media(projectId,{...selected,kind:"video"},{preload:"none"}):null;
+  return e("section",{className:"panel export-preview"},
+    e("div",{className:"head-line"},e("h3",{},selected.label),e("span",{className:"pill","data-tone":selected.verified===true&&selected.visual_qc_go===true?"good":"neutral"},selected.scope)),
+    labeled("查看成片版本",picker),
+    e("div",{className:"media-frame"},player??"暂无可核验的预览"),
+    e("p",{className:"muted"},[...info,"播放时核对文件摘要"].join(" · ")),
+    list(selected.sidecars).length?e("div",{},e("h4",{},"交付附件"),e("ul",{},list(selected.sidecars).map(row=>e("li",{},basename(row.path))))):null,
+    details("技术路径及证据",{path:selected.path,sha256:selected.sha256,verification:selected.verification,sidecars:selected.sidecars}));
 }
 
 export function renderDeliveryStage(ctx) {
   const {snapshot} = ctx.state;
   const comic = ["comic","animation"].includes(snapshot.kind);
   const current = snapshot.project?.production?.director?.phase;
-  return e("div",{},sectionTitle("合成成片",ctx.viewer?"查看实际合成所依赖的视频候选、音轨及配乐记录。":"在所有视频候选人工选择及音轨核验后输出新成片。"),
+  if (ctx.viewer) {
+    const music=snapshot.music;
+    const track=music?.status==="approved" ? music.selected : null;
+    const audio=track?.relpath && validPlan(track.sha256) ?
+      media(ctx.state.projectId,{kind:"audio",path:track.relpath,sha256:track.sha256},{preload:"none"}) : null;
+    const preview=exportPreview(ctx,false);
+    const ids=new Set(list(snapshot.shots).map(shot=>shot.shot_id));
+    const videos=list(snapshot.candidates).filter(row=>row.type==="production" && row.stage==="video" &&
+      current==="video" && validPlan(row.plan_id) && row.plan_id===snapshot.production?.plan_id &&
+      row.status==="needs_human_qc" && validPlan(row.sha256) && ids.has(row.shot_id));
+    const count=new Set(videos.map(row=>row.shot_id)).size;
+    return e("div",{className:"production-view"},
+      sectionTitle(comic?"配乐与合成":"合成成片",preview?null:
+        snapshot.delivery?.status==="blocked"||snapshot.postprocess?.status==="blocked"?"交付记录尚未核验":"暂未登记正式成片"),
+      preview,
+      snapshot.production?.status==="blocked" && preview ? e("p",{className:"muted"},"当前生产计划存在阻断；上方已核验历史输出独立显示。") : null,
+      progressPanel(snapshot,current),
+      e("section",{className:"panel composition-inputs"},
+        e("div",{className:"head-line"},e("h3",{},"当前视频计划"),
+          current==="video" ? status(snapshot.production?.approval_status) : status("pending")),
+        e("p",{className:"muted"},current==="video"?
+          "当前候选覆盖 "+count+" / "+ids.size+" 镜（不等同质检通过）":"尚未进入视频阶段"),
+        comic ? null : [e("div",{className:"head-line"},e("h3",{},"歌曲"),status(music?.status),
+          "时间轴",status(snapshot.music_timeline?.status)),audio]),
+      comic ? renderSoundtrackStage(ctx) : null);
+  }
+  return e("div",{},sectionTitle("合成成片","在所有视频候选人工选择及音轨核验后输出新成片。"),
     comic ? renderSoundtrackStage(ctx) : null,
     current==="video" ? directorControls(ctx) : e("p",{className:"muted"},"等待正式视频候选与当前审批。"),
     renderCandidates(ctx,{mediaType:"video"}));
 }
 
+function snapshotDeliveryLabel(snapshot) {
+  const proof=deliveryProof(snapshot);
+  if(snapshot.delivery) return proof.formal.length+" 个已核验正式基准 · "+proof.independent.length+" 个已核验独立版本";
+  const data=record(snapshot.postprocess);
+  return data.status==="blocked"?null:list(data.exports).length+" 个历史导出 · "+list(data.derivatives).length+" 个历史后期版本";
+}
+
 export function renderPostprocessStage(ctx) {
-  return e("div",{},sectionTitle("后期与交付",ctx.viewer?"查看正式导出及已生成的后期派生记录。":"从经过核验的正式导出记录生成可选派生；检查实际画质、切点、音轨与新文件。"),
-    postprocessControls(ctx,ctx.state.snapshot) ?? empty("暂未登记正式成片",ctx.viewer?"正式成片或后期记录尚未生成。":"完成正式合成后，选择已导出的成片再做后期。"));
+  if (ctx.viewer) {
+    const data=record(ctx.state.snapshot.postprocess);
+    return e("div",{className:"production-view"},sectionTitle("后期与交付",snapshotDeliveryLabel(ctx.state.snapshot)),
+      exportPreview(ctx,true)??empty(data.status==="blocked"||ctx.state.snapshot.delivery?.status==="blocked"?"交付记录尚未核验":"暂未登记正式成片"));
+  }
+  return e("div",{},sectionTitle("后期与交付","从经过核验的正式导出记录生成可选派生；检查实际画质、切点、音轨与新文件。"),
+    postprocessControls(ctx,ctx.state.snapshot) ?? empty("暂未登记正式成片","完成正式合成后，选择已导出的成片再做后期。"));
 }

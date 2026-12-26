@@ -29,19 +29,35 @@ def ffprobe_bin() -> str:
   return shutil.which("ffprobe") or ""
 
 
+def configured_media_binary(name: str, fallback) -> str:
+  """An explicit machine-level executable path, never a project-controlled command."""
+  configured = os.environ.get(name)
+  if configured is None:
+    return fallback()
+  path = Path(configured)
+  if not configured or not path.is_absolute() or not path.is_file():
+    raise FileNotFoundError(f"{name} must point to an existing absolute executable path")
+  return str(path.resolve(strict=True))
+
+
+def encoding_ffmpeg_bin() -> str:
+  return configured_media_binary("AI_STUDIO_ENCODE_FFMPEG", ffmpeg_bin)
+
+
 def run_ffmpeg(
     args: Iterable[str],
     *,
     timeout: Optional[float] = None,
     check: bool = True,
     capture_output: bool = True,
+    binary: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
   """Run FFmpeg consistently, with availability checks and useful errors.
 
   `args` are arguments after the executable. Commands use argv (never a shell),
   so paths and user-provided filenames are not interpreted by a shell.
   """
-  binary = ffmpeg_bin()
+  binary = ffmpeg_bin() if binary is None else binary
   if not binary:
     raise FileNotFoundError(
         "未找到 FFmpeg。请安装 FFmpeg 并加入 PATH，或安装 imageio-ffmpeg。"

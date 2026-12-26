@@ -93,7 +93,7 @@ def live_checks(capabilities, graph):
     _live_checks(caps, graph)
 
 
-def prepare_route(root, project, shot, st, settings, plan, source, camera, caps, intent):
+def prepare_route(root, project, shot, st, settings, plan, source, camera, caps, intent, *, _carry_recipe=None):
     """Compile only recognized local visual graphs; dialogue uses the strict Pika packet."""
     from ai_studio.core.director.dialogue import plan_dialogue
     from ai_studio.core.asset_tasks.ledger import storage
@@ -149,14 +149,25 @@ def prepare_route(root, project, shot, st, settings, plan, source, camera, caps,
         r._need(min(width, height) >= 256 and max(width, height) <= 1536
                 and width * height <= 1_100_000 and width % 32 == height % 32 == 0,
                 "严格口型路线要求每边 256–1536、32 倍数且不超过 110 万像素")
-        template_sha = take._LANDSCAPE_SHA if width > height else take._TEMPLATE_SHA
+        lowvram=settings.get("pika_attention_backend") == "lowvram-8"
+        r._need(not lowvram or width > height, "lowvram-8 requires a landscape source")
+        template, template_sha = ((take._LANDSCAPE_LOWVRAM, take._LANDSCAPE_LOWVRAM_SHA) if lowvram else
+                                  (take._LANDSCAPE, take._LANDSCAPE_SHA) if width > height else
+                                  (take._TEMPLATE, take._TEMPLATE_SHA))
+        # The packet runner pins canonical JSON, not whitespace. Bind the
+        # actual template during planning too, without building or running it.
+        r._need(take._hash(take._json(json.loads(take._read(template, 2 << 20)))) == template_sha,
+                "Pika 模板与已审查绑定结构不匹配")
         plan.update(status="ready", capability_status="manual_packet_preflight",
                     workflow_id="pika-dialogue-take", workflow_type="video", media_type="video",
-                    workflow_sha256=template_sha, workflow_version="director-strict-take-v1",
+                    workflow_sha256=template_sha, workflow_version="director-strict-take-lowvram8-v1" if lowvram else "director-strict-take-v1",
                     render_mode="pika-dialogue-take", render_frames=snap_h3_frames(timing["frames"]),
                     director_source=source, audio_guide=design if audio_guided else None,
                     opening_binding="approved-image-reference-not-pixel-exact",
                     next_step="批准视觉计划后显式 render；也可准备 Pika 包并核验人工运行的原作业")
+        override = settings.get("video_overrides", {}).get(str(shot["shot_id"]), _carry_recipe)
+        if override is not None:
+            plan["pika_recipe_override"] = override
         # Manual packet generation and verification dispatch no unreviewed
         # backend requests. No generic visual adapter may pretend to run it.
         compiled = (root, None, {}, assets, {"media_type": "video"})

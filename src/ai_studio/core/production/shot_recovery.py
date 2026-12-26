@@ -10,7 +10,9 @@ from .image_contract import require_canvas
 
 
 def approved_context(project_dir, sid, pid, contracts=None):
-    root, project, plan = p._context(project_dir, _image_contracts=contracts)
+    # Fresh full plan with asset evidence rechecked at the end of this read;
+    # never retain the snapshot across a dispatch/recovery guard.
+    root, project, plan = p._context(project_dir, _image_contracts=contracts, _reuse_asset_snapshot=True)
     row = p._select(plan, sid)
     p._match(plan, pid)
     p._review(root, plan, 'check')
@@ -27,7 +29,9 @@ def lock_dir(sid):
 def recover_shot(project_dir, sid, aid, pid, *, client=None):
     p._id(aid, 32, "attempt_id")
     contracts = {}
-    root, project, _, row = approved_context(project_dir, sid, pid, contracts)
+    root, project, plan, row = approved_context(project_dir, sid, pid, contracts)
+    if str(sid) in plan.get("video_carry_forward", {}):
+        raise p.Blocked("carried video requires its original adoption, not current-plan recovery")
     def current():
         approved_context(root, sid, pid)
     with storage.claim(root, lock_dir(sid), create=True) as acquired:

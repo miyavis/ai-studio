@@ -76,7 +76,7 @@ def candidate_action(project_dir, task_id, attempt_id, action, approval_id=None,
             matching=[]
             for i,r in enumerate(refs):
                 normalized={'path':r} if isinstance(r,str) else r
-                if reference_matches(card,normalized,task['variant']): matching.append(i)
+                if reference_matches(card,normalized,task): matching.append(i)
             if matching:
                 storage.fail(supersede and len(matching)==1,'已有匹配的批准参考，拒绝覆盖；需明确版本或 --apply --supersede')
                 old=refs[matching[0]]

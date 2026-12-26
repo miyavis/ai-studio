@@ -17,6 +17,30 @@ python -m ai_studio.cli.comfy_doctor --workflow workflows/image/production_zimag
 
 配置文件字段：`studio_python`（独立解释器）、`comfy_url`（所选实例地址）、`comfy_root`（实际含 main.py 的目录）、`comfy_input`、`comfy_output`（输入输出独立绝对路径）。当前 Windows 探测以实际监听进程为证据，多个服务时要求明确地址，不自动选择另一套安装。相对启动目录无法安全推断时请明确路径。已有 `aki_python` 继续有效。Desktop 允许共享模型但输入与输出可以分别指定，不应由模型目录或解释器反推。
 
+## FFmpeg：质检复现与成片编码分离
+
+不同 FFmpeg/ffprobe 构建即使读取同一视频，取样亮度等数值也可能不同。不要通过全局更换 PATH、修改历史记录或放宽 QC 来让旧采用记录通过。导演台支持以下可选的进程环境变量，值为本机可信且存在的绝对可执行文件路径（不写入工程 JSON）：
+
+- `AI_STUDIO_QC_FFMPEG`：生产 QC 取样解码器。
+- `AI_STUDIO_QC_FFPROBE`：生产 QC 视频流探测器。
+- `AI_STUDIO_ENCODE_FFMPEG`：导演台正式合成的 FFmpeg 编码器；需要具备实际使用的编码器（如 libx264 和 AAC）。未设置这些变量时保持原有工具发现方式。
+
+新视频采用记录固定实际 QC 两个可执行文件的 SHA-256，并继续核验完整客观 QC 指纹；换工具或结果变化都应阻断。旧记录没有工具 SHA 时，只能用实际原工具链重算并证明完整历史 QC 指纹完全相同。找不到原工具或不能精确重现时保持阻断，不假定任一版本等价，也不修改旧证据；仅更换成片编码器不会改变 QC 工具。
+
+Windows PowerShell 示例（在真实仓库根目录运行，将示例路径替换为本机实际工具；对旧工程使用原先实际质检工具）：
+
+```powershell
+$env:AI_STUDIO_QC_FFMPEG = 'C:\Tools\OriginalQC\bin\ffmpeg.exe'
+$env:AI_STUDIO_QC_FFPROBE = 'C:\Tools\OriginalQC\bin\ffprobe.exe'
+$env:AI_STUDIO_ENCODE_FFMPEG = 'C:\Tools\FullFFmpeg\bin\ffmpeg.exe'
+& $env:AI_STUDIO_QC_FFMPEG -version
+& $env:AI_STUDIO_QC_FFPROBE -version
+& $env:AI_STUDIO_ENCODE_FFMPEG -encoders
+.\scripts\启动制作控制台.bat
+```
+
+这些赋值仅对当前 PowerShell 会话及它启动的子进程有效；工作台/生产 CLI 在同一进程环境内继承。已有工作台服务不会自动获得设置，需要在安全的空闲状态下用此环境重新启动。无需写入系统或用户级环境变量或改写私人配置；若缺少合适工具，先核验安装选择，不在启动时自动下载安装。
+
 ## 启动参数配置原则
 
 诊断会报告实际 ComfyUI/PyTorch 版本、显存/RAM 与识别的启动参数，并给出建议；**不改写启动设置**。以下是实测方案，不是已经验证的最优组合。

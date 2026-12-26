@@ -109,6 +109,9 @@ def _formal_without_flow(snapshot, production, pending_shots):
             suggestions.append(_action("visual", "inspect_candidate_history", "ai_studio.cli.production", "report",
                                        "--shot", sid, shot_id=sid, plan_id=pid, attempt_id=latest.get("attempt_id")))
         elif sid in candidates:
+            if shot.get("media_type") == "video" and (snapshot.get("shot_progress") or {}).get("stage") == "video":
+                # Recorded per-take results are displayed directly by the viewer.
+                continue
             suggestions.append(_action("visual", "qc_candidate", "ai_studio.cli.production", "qc", "--shot", sid,
                                        "--attempt", candidates[sid], shot_id=sid, plan_id=pid,
                                        attempt_id=candidates[sid], note="仍需人工检查画面。"))
@@ -176,6 +179,9 @@ def _director_steps(snapshot, phase, production):
     if phase == "stills":
         return [_action("visual", "director_select_stills", plan_id=pid,
                         note="逐镜选定并核验静帧后，明确切换到视频阶段。")]
+    if any(item.get("verified") and item.get("plan_id") == pid
+           for item in (snapshot.get("delivery") or {}).get("formal_exports", [])):
+        return []
     if (snapshot.get("project") or {}).get("compose", True) is not True:
         return []
     return [_action("visual", "director_select_final", plan_id=pid,

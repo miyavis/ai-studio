@@ -45,6 +45,8 @@ def render_shot(project_dir, sid, pid, *, client=None, new_take=False, acknowled
         if not acquired:
             raise Blocked('镜头正在渲染或恢复')
         still_approved()
+        if str(sid) in plan.get("video_carry_forward", {}):
+            raise Blocked("carried video must be explicitly adopted, not re-rendered")
         attempts = _receipts(root, pid, sid)
         outstanding = same_effect_pending(root,sid,pid,route['route_id'],attempts)
         if outstanding:
@@ -79,6 +81,9 @@ def render_shot(project_dir, sid, pid, *, client=None, new_take=False, acknowled
             if previous:
                 _artifact(root, previous['artifact'])
                 return previous
+            from .still_adoption import adopted_stills
+            if sid in adopted_stills(root,plan,only_ids={sid}):
+                raise Blocked('此镜已有明确采用的原首帧候选，请检查 QC 或选择首帧；不重复提交')
             terminal = next((x for x in reversed(attempts) if x['status'] == 'failed' and x.get('job_id')), None)
             if terminal:
                 return terminal | {'next_step':'明确执行 new-take 才会新提交'}
@@ -204,18 +209,31 @@ def inspect_project(project_dir, sid=None, *, report=False, aid=None, finished_s
         if sid is None:
             raise Blocked('检查指定候选必须同时提供镜号 --shot')
     rows = plan['shots'] if sid is None else [_select(plan, sid)]
+    from .video_adoption import adopted_candidates
+    adopted=adopted_candidates(root,project,plan,only_ids={row['shot_id'] for row in rows})
     results, counts, all_attempts = [], {}, []
     for row in rows:
         attempts = _receipts(root, plan['plan_id'], row['shot_id'])
         for a in attempts:
             counts[a['status']] = counts.get(a['status'], 0) + 1
         all_attempts.extend(attempts)
-        latest = next((x for x in reversed(attempts) if x['status'] == 'rendered'
+        imported=adopted.get(row['shot_id'])
+        if str(row['shot_id']) in plan.get('video_carry_forward',{}) and (imported is None or attempts):
+            if aid is not None or attempts:
+                raise Blocked('carried video requires its original adoption before inspection')
+        candidates=([imported] if imported is not None else [])+attempts
+        latest = next((x for x in reversed(candidates) if x['status'] == 'rendered'
                        and (aid is None or x['attempt_id'] == aid)), None)
         if aid is not None and latest is None:
             raise Blocked('指定候选未成功渲染或不在当前计划中')
-        results.append(_inspect(root, project, row, attempts, latest, contracts.get(row["shot_id"])))
-    out = {'scope': 'current-plan-only', 'plan_id': plan['plan_id'], 'results': results, 'attempt_counts': counts}
+        result=_inspect(root, project, row, candidates, latest, contracts.get(row["shot_id"]))
+        if latest is not None and 'adoption' in latest:
+            result['adoption']=latest['adoption']
+        results.append(result)
+    out = {'scope': ('current-plan-with-explicit-video-adoptions' if plan.get('director_phase')=='video' else 'current-plan-with-explicit-still-adoptions') if adopted else 'current-plan-only',
+           'plan_id': plan['plan_id'], 'results': results, 'attempt_counts': counts}
+    if adopted:
+        out['adopted_count']=len(adopted)
     if not report:
         states = {r['status'] for r in results}
         out['status'] = next((state for state in ('blocked', 'failed', 'needs_review') if state in states), 'pass')

@@ -176,7 +176,31 @@ def _declared(project):
     return set(paths.author_paths(public))
 
 
-def _observed(root, project, revision):
+def _pika_template_revisions(project):
+    spec = project.get("production")
+    director = spec.get("director") if isinstance(spec, dict) else None
+    if not (isinstance(director, dict) and director.get("phase") == "video"
+            and director.get("video_workflow") == "pika-dialogue-take"):
+        return None
+    from ai_studio.core.comfy.runner import video_dialogue as take
+
+    # These are the runner's fixed repo-owned files, never authored paths.
+    # Observe byte changes even if their metadata was preserved. The planner
+    # separately checks the selected template's canonical graph SHA.
+    stamps = []
+    for template in (take._TEMPLATE, take._LANDSCAPE, take._LANDSCAPE_LOWVRAM):
+        try:
+            with paths.stream(template.parent, template.name, limit=2 << 20) as (handle, info):
+                raw = handle.read(info.st_size + 1)
+                if len(raw) != info.st_size:
+                    raise paths.ReadBoundary("Pika 模板在读取期间发生变化")
+            stamps.append(hashlib.sha256(raw).hexdigest())
+        except _ERRORS:
+            stamps.append(None)
+    return stamps
+
+
+def _observed(root, project, revision, *, _asset_versions=None):
     groups = dict(_GROUPS)
     authored = _declared(project)
     groups["authored"] = [(rel, False) for rel in sorted(authored)][:4096]
@@ -201,6 +225,14 @@ def _observed(root, project, revision):
             # Error text from system exceptions can contain full absolute paths.
             problems[key] = str(exc) if isinstance(exc, paths.ReadBoundary) else type(exc).__name__
             states[key] = [["unavailable", problems[key]]]
+    # Independent local delivery is observational only. Broken independent
+    # evidence must never block or authorize the native production planner.
+    states["local_delivery"] = paths.local_delivery_observation(root)
+    if (pika_templates := _pika_template_revisions(project)) is not None:
+        states["pika_templates"] = pika_templates
+    if _asset_versions is not None:
+        _asset_versions.update(asset_tasks=states["asset_tasks"], authored=states["authored"],
+                               local_delivery=states["local_delivery"], pika_templates=pika_templates)
     # The legacy quality reader falls back to repository-relative input or will
     # accept an absolute reference. Do not invoke it with either in the web view.
     legacy = [project.get("character_ref_image")]
@@ -250,6 +282,13 @@ def open_media(project: Path, relative: str, *, expected_sha256=None):
     from .music import is_candidate_path, permit_candidate_media
 
     declared = _declared(data)
+    relative = paths.relative(relative)
+    if paths.is_local_delivery_path(relative):
+        from .delivery import permit_independent_media
+        permit_independent_media(root, relative, expected_sha256)
+        with paths.open_media_file(root, relative, {relative}, verified_delivery=True) as result:
+            yield result
+        return
     if is_candidate_path(relative):
         permit_candidate_media(root, relative, expected_sha256)
         declared = declared | {relative}
@@ -297,16 +336,40 @@ def _shots(data, warnings):
     return result
 
 
+def _reading_fields(data):
+    fields = {key: data[key] for key in
+              ("music", "lyrics", "screenplay", "description", "synopsis", "theme", "style_suffix") if key in data}
+    brief = data.get("creative_brief")
+    if isinstance(brief, dict):
+        fields["creative_brief"] = {key: brief[key] for key in
+                                    ("perspective", "story", "characters", "visual_direction",
+                                     "meeting", "ending", "rituals") if key in brief}
+    return fields
+
+
+def project_outline(project: Path) -> dict:
+    """Read only authored text. This response never certifies media or production status."""
+    root = _project_root(project)
+    data, revision = paths.document(root, "project.json")
+    warnings = []
+    shots = _shots(data, warnings)
+    return _scrub({
+        "outline": True, "revision": revision, "title": _title(data, root.name), "kind": _kind(root, data),
+        "project": _reading_fields(data), "shots": shots, "counts": {"shots": len(shots)}, "warnings": warnings,
+    }, root)
+
+
 def project_snapshot(project: Path) -> dict:
     from .states import asset_view, storyboard_view
     from .production import production_view
     from .quality import quality_view
     from .music import music_view, timeline_view
-    from ai_studio.core.asset_tasks.flows import plan_flow
+    from ai_studio.core.asset_tasks.flows.status import observe_flow
 
     root = _project_root(project)
     data, revision = paths.document(root, "project.json")
-    state, problems = _observed(root, data, revision)
+    asset_versions = {}
+    state, problems = _observed(root, data, revision, _asset_versions=asset_versions)
     warnings = [f"{key}：{problem}" for key, problem in sorted(problems.items())]
     shots = _shots(data, warnings)
     declared = _declared(data)
@@ -318,16 +381,24 @@ def project_snapshot(project: Path) -> dict:
     media_paths = {row["path"] for row in media}
     production = data.get("production")
     flow_spec = production.get("flow") if isinstance(production, dict) else None
+    flow_report = None
+
+    def observe_assets(project_sha, report):
+        nonlocal flow_report
+        if project_sha == revision:
+            flow_report = report
+
     try:
         if flow_spec and problems:
             flow = {"status": "blocked", "read_only": True, "blocked_reasons": ["部分流程证据不可安全读取"]}
         elif flow_spec and not isinstance(data.get("shots"), list):
             flow = {"status": "blocked", "read_only": True, "blocked_reasons": ["镜头结构无效或超限"]}
         else:
-            flow = plan_flow(root)
+            flow = observe_flow(root, observe_assets=observe_assets)
     except _ERRORS as exc:
+        flow_report = None
         flow = {"status": "blocked", "read_only": True, "blocked_reasons": [str(exc)]}
-    asset_tasks, asset_rows = asset_view(root, data, media_paths, problems)
+    asset_tasks, asset_rows = asset_view(root, data, media_paths, problems, _flow_report=flow_report)
     quality, quality_rows = quality_view(root, data, shots, media_paths, problems)
     storyboard = storyboard_view(root, data, media_paths, problems)
     formal, formal_rows = production_view(root, data, shots, media_paths, flow, storyboard, revision, problems)
@@ -339,6 +410,19 @@ def project_snapshot(project: Path) -> dict:
     soundtrack = soundtrack_view(root, problems)
     from ai_studio.web.actions.postprocess import postprocess_view
     postprocess = postprocess_view(root, problems)
+    from .delivery import delivery_view, progress_view
+    delivery = delivery_view(root, formal, postprocess)
+    # Direct, proof-bound video only. The directory itself is never inventoried
+    # as a trusted media namespace; unbound cover/other attachments stay private.
+    for row in delivery["independent"]:
+        if row["verified"]:
+            try:
+                _, info = paths.checked(root, row["path"])
+                media.append({"path": row["path"], "name": Path(row["path"]).name,
+                              "kind": "video", "role": "independent_delivery", "sha256": row["sha256"],
+                              "size": info.st_size, "version": f"{info.st_mtime_ns:x}-{info.st_ctime_ns:x}"})
+            except _ERRORS:
+                pass
     from .music import is_candidate_path
     from .soundtrack import is_soundtrack_media
     locked_media = {row["relpath"]: row["sha256"] for row in music.get("candidates", [])
@@ -355,7 +439,10 @@ def project_snapshot(project: Path) -> dict:
              for row in media if not (is_soundtrack_media(row["path"]) or is_candidate_path(row["path"]))
              or row["path"] in locked_media]
     candidates = quality_rows + asset_rows + formal_rows
+    director = production.get("director") if isinstance(production, dict) else None
+    shot_progress, native_jobs = progress_view(root, formal, candidates, shots, director, delivery)
     display = {key: value for key, value in data.items() if key in _PROJECT_FIELDS}
+    display.update(_reading_fields(data))
     if "shots" in display:
         display["shots"] = shots
     counts = {"shots": len(shots), "media": len(media), "candidates": len(candidates),
@@ -363,6 +450,19 @@ def project_snapshot(project: Path) -> dict:
               "candidate_statuses": dict(Counter(row["status"] for row in candidates)),
               "asset_tasks": len(asset_tasks.get("tasks", []))}
     # Reject publication of a contradictory snapshot if the author saved while we read.
+    if flow_report is not None:
+        # We reused one fully verified asset read inside this request, not a
+        # cross-request cache. Reject mixed evidence if an asset/photo, its
+        # approval or an authored input changes during projection. Other
+        # production receipt updates need not invalidate this asset reuse.
+        current_assets = paths.check_evidence(root, _GROUPS["asset_tasks"])
+        current_authored = paths.check_evidence(root, [(rel, False) for rel in sorted(declared)][:4096])
+        if current_assets != asset_versions["asset_tasks"] or current_authored != asset_versions["authored"]:
+            raise paths.ReadBoundary("素材证据在生成工作台快照期间已发生变化，请刷新")
+    if asset_versions["local_delivery"] != paths.local_delivery_observation(root):
+        raise paths.ReadBoundary("独立交付证据在生成工作台快照期间发生变化，请刷新")
+    if asset_versions["pika_templates"] != _pika_template_revisions(data):
+        raise paths.ReadBoundary("Pika 模板在生成工作台快照期间发生变化，请刷新")
     if paths.document(root, "project.json")[1] != revision:
         raise paths.ReadBoundary("工程在生成工作台快照期间已发生变化，请刷新")
     return _scrub({
@@ -372,5 +472,6 @@ def project_snapshot(project: Path) -> dict:
         "media": media, "candidates": candidates, "asset_tasks": asset_tasks, "flow": flow,
         "quality": quality, "production": formal, "storyboard": storyboard,
         "music": music, "music_timeline": music_timeline, "music_analysis": music_analysis, "soundtrack": soundtrack, "postprocess": postprocess,
+        "delivery": delivery, "shot_progress": shot_progress, "native_jobs": native_jobs,
         "counts": counts, "warnings": warnings,
     }, root)

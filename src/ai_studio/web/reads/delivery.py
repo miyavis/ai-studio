@@ -1,0 +1,375 @@
+"""Bounded, read-only delivery and per-shot evidence for the director viewer."""
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+from . import paths
+
+HASH = re.compile(r"[0-9a-f]{64}")
+TAKE = re.compile(r"[0-9a-f]{32}")
+ERRORS = (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, IndexError, OverflowError)
+LOCAL_DELIVERY_DIRS = paths.LOCAL_DELIVERY_DIRS
+RECORD_FILES = ("creative-manifest.json", "independent-final-acceptance.json")
+MAX_SHOTS = 256
+MAX_EXPORTS = 16
+MAX_VERIFY_BYTES = 512 << 20
+MAX_SIDECAR_BYTES = 8 << 20
+
+
+class DeliveryLimit(ValueError):
+    """A bounded observation cannot verify more evidence in this request."""
+
+
+def _hash(value):
+    return isinstance(value, str) and HASH.fullmatch(value) is not None
+
+
+def _take(value):
+    return isinstance(value, str) and TAKE.fullmatch(value) is not None
+
+
+def _exact(root, rel, digest, budget):
+    if not _hash(digest):
+        raise ValueError("invalid evidence digest")
+    data, actual = _record(root, rel, budget)
+    if actual != digest:
+        raise ValueError("evidence changed")
+    return data
+
+
+def _selection_rows(record):
+    return [{"shot_id": row["shot_id"], "attempt_id": row["attempt_id"],
+             "artifact_sha256": row["artifact"]["sha256"],
+             "source_plan_id": (row.get("adoption") or {}).get("source_plan_id", record["production_plan_id"])}
+            for row in record["selection"]]
+
+
+def _reserve(root, rel, budget, *, maximum=MAX_VERIFY_BYTES):
+    paths.reject_nested(root, rel)
+    _, info = paths.checked(root, rel)
+    if not 0 < info.st_size <= min(budget[0], maximum):
+        raise DeliveryLimit("delivery verification exceeds read budget")
+    budget[0] -= info.st_size
+    return info.st_size
+
+
+def _record(root, rel, budget):
+    size = _reserve(root, rel, budget, maximum=paths.JSON_LIMIT)
+    return paths.document(root, rel, limit=size)
+
+
+def _bounded_digest(root, rel, budget, *, maximum=MAX_VERIFY_BYTES):
+    # Stream limit uses the observed size, so a replacement after reservation
+    # cannot silently increase the amount read. paths.stream pins the inode.
+    size = _reserve(root, rel, budget, maximum=maximum)
+    digest = hashlib.sha256()
+    with paths.stream(root, rel, limit=size) as (handle, _):
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _independent(root, folder, exports, formal, budget):
+    """Observe a known local manifest/report pair, never follow external paths in reports.
+
+    Verification means bound project-local source evidence and media bytes, not rerunning
+    an independent human/Agent QC report or accepting a production approval.
+    """
+    from ai_studio.core.postprocess.evidence import EXPORTS
+    from ai_studio.core.production.pipeline import _bytes, _sha
+
+    base, _ = paths.checked(root, folder, directory=True)
+    paths.reject_nested(root, folder, directory=True)
+    files = paths.children(base, limit=32)
+    names = {f.name for f in files}
+    if not names.intersection(RECORD_FILES):
+        return None
+    manifest, md = _record(root, f"{folder}/{RECORD_FILES[0]}", budget)
+    report, rd = _record(root, f"{folder}/{RECORD_FILES[1]}", budget)
+    if (report.get("manifest_sha256") != md or report.get("final_review") != "GO"
+            or report.get("status") != "independent_final_qc_GO_evidence_only_not_release"):
+        raise ValueError("independent acceptance record does not bind manifest")
+    required = ("audio_exact_packet_equality", "sidecar_byte_equality",
+                "all_selected_source_artifact_result_qc_hashes_verified",
+                "all_17_derivative_output_manifest_hashes_verified",
+                "all_36_source_order_and_frame_intervals_verified")
+    if not all(report.get(key) is True for key in required):
+        raise ValueError("independent report lacks recorded verification")
+    export_path = paths.relative(manifest["official_export"])
+    export_id = Path(export_path).parent.name
+    if not _hash(export_id) or export_path != f"{EXPORTS}/{export_id}/export.json":
+        raise ValueError("unexpected export evidence path")
+    match = next((x for x in exports if x["export_id"] == export_id and x["verified"]), None)
+    if not match:
+        raise ValueError("formal source export was not verified")
+    export = _exact(root, export_path, manifest["official_export_sha256"], budget)
+    if (manifest["official_mp4_sha256"] != match["sha256"] or report["baseline_sha256"] != match["sha256"]
+            or manifest["timeline_id"] == "" or not _hash(manifest["timeline_id"])):
+        raise ValueError("formal source binding changed")
+    song = export["soundtrack"]
+    audio_path = paths.relative(song["relpath"])
+    if (song.get("mode") != "song" or not audio_path.startswith("output/music/")
+            or song["sha256"] != report.get("approved_song_flac_sha256")):
+        raise ValueError("recorded song proof does not match frozen export")
+    if _bounded_digest(root, audio_path, budget) != song["sha256"]:
+        raise ValueError("approved song bytes changed")
+    selections, rows = export["selection"], manifest["shots"]
+    if not isinstance(rows, list) or not 0 < len(rows) == len(selections) <= MAX_SHOTS:
+        raise ValueError("invalid independent shot coverage")
+    # All source entries must point at the exact original selected receipt/QC
+    # paths and byte-identical artifact; no externally supplied path is followed.
+    if (len(match["cuts"]) != len(rows)
+            or not isinstance(report.get("derivatives"), list)
+            or len(report["derivatives"]) != sum("derivative" in row for row in rows)
+            or not isinstance(report.get("shot_sample_compare"), list)
+            or [x["shot"] for x in report["shot_sample_compare"]] != [x["shot_id"] for x in selections]):
+        raise ValueError("independent report does not cover all selected shots")
+    cursor = 0
+    for row, selected, cut in zip(rows, selections, match["cuts"]):
+        sid, take = selected["shot_id"], selected["attempt_id"]
+        plan = (selected.get("adoption") or {}).get("source_plan_id", match["plan_id"])
+        if (type(sid) is not int or sid <= 0 or not _take(take) or not _hash(plan)
+                or row["shot_id"] != sid or row["selection"] != selected
+                or row["start_frame"] != cursor or row["start_frame"] != cut["start_frame"]
+                or row["end_frame"] != cut["end_frame"] or row["end_frame"] <= cursor):
+            raise ValueError("shot selection or frame interval changed")
+        cursor = row["end_frame"]
+        artifact = selected["artifact"]
+        receipt_path = f"output/production/attempts/{plan}/{sid}/{take}/result.json"
+        qc_path = f"output/production/video_visual_qc/{plan}/{sid:02d}-{take}.json"
+        source, qc = row["source_result"], row["source_review"]
+        if (source["path"] != receipt_path or qc["qc_path"] != qc_path
+                or qc["conclusion"] != "GO" or qc["source_attempt_id"] != take
+                or qc["source_sha256"] != artifact["sha256"]):
+            raise ValueError("source proof is not the selected attempt")
+        result = _exact(root, receipt_path, source["sha256"], budget)
+        receipt = result["receipt"]
+        if (result["sha256"] != _sha(_bytes(receipt)) or receipt["plan_id"] != plan
+                or receipt["shot_id"] != sid or receipt["attempt_id"] != take
+                or receipt["status"] != "rendered" or receipt["artifact"] != artifact
+                or not _take(receipt["render_id"])):
+            raise ValueError("source receipt binding changed")
+        if artifact["path"] != f"output/production/candidates/{sid}/{receipt['render_id']}/candidate.mp4":
+            raise ValueError("source artifact path is not the original candidate")
+        if _bounded_digest(root, artifact["path"], budget) != artifact["sha256"]:
+            raise ValueError("source candidate bytes changed")
+        observed = _exact(root, qc_path, qc["qc_sha256"], budget)
+        if (observed.get("plan_id") != plan or observed.get("shot_id") != sid
+                or observed.get("attempt_id") != take or observed.get("artifact") != artifact
+                or observed.get("visual_result") != "pass"):
+            raise ValueError("source QC binding changed")
+    final = manifest["result"]
+    if (cursor != match["frames"] or final["frames"] != cursor or final["fps"] != match["fps"]
+            or len(match["cuts"]) != len(rows) or report["file_sha256"] != final["output_sha256"]
+            or not _hash(final["output_sha256"]) or report["video"]["nb_read_frames"] != str(cursor)
+            or [report["video"]["width"], report["video"]["height"]] != final["size"]):
+        raise ValueError("final delivery record does not match frame coverage")
+    # Exact digest match, not a guessed final filename. Bounded to a recognized local directory.
+    videos = [f for f in files if f.suffix.casefold() == ".mp4"]
+    if not 0 < len(videos) <= 4:
+        raise ValueError("ambiguous local final media")
+    found = []
+    for f in videos:
+        rel = f"{folder}/{f.name}"
+        if _bounded_digest(root, rel, budget) == final["output_sha256"]:
+            found.append(rel)
+    if len(found) != 1:
+        raise ValueError("independent final media missing, ambiguous or changed")
+    if not isinstance(manifest["sidecars"], dict) or manifest["sidecars"] != report["sidecars"] or len(manifest["sidecars"]) > 8:
+        raise ValueError("sidecar evidence mismatch")
+    sidecars = []
+    for name, digest in sorted(manifest["sidecars"].items()):
+        if paths.relative(name) != name or "/" in name or Path(name).suffix.lower() not in {".srt", ".lrc", ".txt"}:
+            raise ValueError("invalid sidecar path")
+        rel = f"{folder}/{name}"
+        if _bounded_digest(root, rel, budget, maximum=MAX_SIDECAR_BYTES) != digest:
+            raise ValueError("sidecar changed")
+        sidecars.append({"path": rel, "sha256": digest})
+    # External independent supplements and temporary review image paths are
+    # not accessed. They are historical report assertions, not local authorization.
+    if _record(root, f"{folder}/{RECORD_FILES[0]}", budget)[1] != md or _record(root, f"{folder}/{RECORD_FILES[1]}", budget)[1] != rd:
+        raise ValueError("independent records changed during observation")
+    return {"path": found[0], "sha256": final["output_sha256"], "frames": cursor,
+            "fps": final["fps"], "size": final["size"], "verified": True,
+            "visual_qc_go": True, "plan_id": match["plan_id"], "current_plan": match["current_plan"],
+            "export_id": export_id, "sidecars": sidecars, "report_sha256": rd,
+            "verification": "independent_record_and_local_sources_verified",
+            "note": "独立验收报告记录 GO；已核对工程内凭据和媒体，未重新运行报告中的外部实验或视觉验收，不是原生批准。"}
+
+
+def delivery_view(root, formal, postprocess):
+    """Verify existing historical native exports separately from the current live plan."""
+    from ai_studio.core.postprocess.evidence import EXPORTS, export_record
+
+    rows = []
+    budget = [MAX_VERIFY_BYTES]
+    for row in postprocess.get("exports", [])[:MAX_EXPORTS]:
+        eid = row.get("export_id")
+        if not _hash(eid):
+            continue
+        item = {"export_id": eid, "path": row.get("source"), "sha256": row.get("source_sha256"),
+                "verified": False, "current_plan": False, "visual_qc_go": False,
+                "verification": "recorded_manifest_only"}
+        try:
+            record, digest = _record(root, f"{EXPORTS}/{eid}/export.json", budget)
+            source = paths.relative(record["destination"])
+            if len(source.split("/")) != 2 or not source.startswith("output/") or Path(source).suffix.casefold() != ".mp4":
+                raise ValueError("unexpected formal export path")
+            _reserve(root, source, budget)
+            proof = export_record(root, eid)
+            if _record(root, f"{EXPORTS}/{eid}/export.json", budget)[1] != digest:
+                raise ValueError("formal export record changed")
+            if proof["relpath"] != source or proof["sha256"] != record["sha256"]:
+                raise ValueError("formal export media binding changed")
+            item.update(path=proof["relpath"], sha256=proof["sha256"], plan_id=proof["production_plan_id"],
+                        current_plan=proof["production_plan_id"] == formal.get("plan_id"),
+                        frames=proof["frames"], fps=proof["fps"], size=proof["size"], cuts=proof["cuts"],
+                        selection=_selection_rows(record), selected_shot_ids=[x["shot_id"] for x in record["selection"]],
+                        verified=True, verification="director_export_record_and_media_verified")
+        except DeliveryLimit:
+            item["verification"] = "verification_budget_exceeded"
+        except ERRORS:
+            item["verification"] = "recorded_export_unverified"
+        rows.append(item)
+    independent, issue, limited = [], False, False
+    for folder in LOCAL_DELIVERY_DIRS:
+        try:
+            item = _independent(root, folder, rows, formal, budget)
+            if item is not None:
+                independent.append(item)
+        except FileNotFoundError:
+            # Missing directory is ordinary; missing member of an existing pair is not.
+            try:
+                base, _ = paths.checked(root, folder, directory=True)
+                issue |= bool({f.name for f in paths.children(base, limit=32)}.intersection(RECORD_FILES))
+            except FileNotFoundError:
+                pass
+            except ERRORS:
+                issue = True
+        except DeliveryLimit:
+            issue, limited = True, True
+        except ERRORS:
+            issue = True
+    verified = any(row["verified"] for row in rows)
+    return {"status": "verified" if verified else "blocked" if rows or issue or postprocess.get("status") == "blocked" else "none",
+            "formal_exports": rows, "independent": independent,
+            "exports_truncated": len(postprocess.get("exports", [])) > MAX_EXPORTS,
+            "independent_status": "verified" if independent else "blocked" if issue else "none",
+            "reason": "独立交付证据超出单文件或总读取预算" if limited else "独立交付证据不完整或发生变化" if issue else None}
+
+
+def permit_independent_media(root, rel, expected_sha256):
+    """Revalidate the entire local proof on every media request, never trust a declaration."""
+    from ai_studio.core.postprocess import status
+
+    rel = paths.relative(rel)
+    if (not paths.is_local_delivery_path(rel) or len(rel.split("/")) != 3
+            or Path(rel).suffix.lower() != ".mp4" or not _hash(expected_sha256)):
+        raise paths.ReadBoundary("独立成片预览需要实际证据及匹配 SHA-256")
+    try:
+        result = delivery_view(root, {}, status(root))
+    except ERRORS as exc:
+        raise paths.ReadBoundary("独立交付证据不可核验") from exc
+    if not any(row["verified"] and row["path"] == rel and row["sha256"] == expected_sha256
+               for row in result["independent"]):
+        raise paths.ReadBoundary("独立成片或验收证据已失效")
+    return rel
+
+
+def _qc(root, row, plan_id):
+    """Read only the saved visual result belonging to these exact video bytes."""
+    sid, take = row.get("shot_id"), row.get("attempt_id")
+    adoption = row.get("adoption")
+    source = adoption.get("source_plan_id") if isinstance(adoption, dict) else plan_id
+    pin = row.get("qc_record_sha256")
+    if not _take(take) or not _hash(source) or (adoption is not None and not isinstance(adoption, dict)):
+        return {}, source, "mismatch"
+    try:
+        q, digest = paths.document(root, f"output/production/video_visual_qc/{source}/{sid:02d}-{take}.json",limit=64<<10)
+        if ((adoption is not None and not _hash(pin)) or (pin is not None and pin != digest)
+                or type(q.get("shot_id")) is not int or q["shot_id"] != sid
+                or q.get("plan_id") != source or q.get("attempt_id") != take
+                or q.get("artifact") != {"kind": "video", "path":row.get("path"), "sha256":row.get("sha256")}
+                or q.get("visual_result") not in {"pass", "fail"}):
+            return {}, source, "mismatch"
+        return q, source, q["visual_result"]
+    except FileNotFoundError:
+        return {}, source, "missing"
+    except ERRORS:
+        return {}, source, "mismatch"
+
+
+def progress_view(root, formal, candidates, shots, director, delivery):
+    plan_id = formal.get("plan_id")
+    phase = director.get("phase") if isinstance(director, dict) else None
+    ids = {x["shot_id"] for x in shots if type(x.get("shot_id")) is int and x["shot_id"] > 0}
+    jobs = [{"shot_id": x.get("shot_id"), "attempt_id": x.get("attempt_id"), "job_id": x.get("job_id"),
+             "plan_id": x.get("plan_id"), "state": x.get("status"), "status": x.get("status"),
+             "current_plan": x.get("current_plan") is True, "recoverable": x.get("recoverable") is True}
+            for x in formal.get("unresolved_attempts", []) if x.get("shot_id") in ids]
+    names = ("candidate_shots", "selected_shots", "pending_shots", "failed_shots",
+             "inflight_shots", "review_required_shots", "go_shots", "needs_repair_shots")
+    result = {"stage": phase, "plan_id": plan_id, "total": len(ids), "shots": [],
+              **dict.fromkeys(names, None)}
+    if formal.get("status") == "blocked" or formal.get("history_status"):
+        return {**result, "proof_status":"blocked"}, jobs
+    if not _hash(plan_id) or formal.get("approval_status") != "approved":
+        return {**result, "proof_status":"unknown"}, jobs
+    kind = "video" if phase == "video" else "image" if phase == "stills" else None
+    if not kind:
+        return {**result, "proof_status":"unknown"}, jobs
+    exports = [x for x in delivery["formal_exports"] if x.get("verified") and x.get("plan_id")==plan_id]
+    maps = [{x["shot_id"]:(x["attempt_id"],x["artifact_sha256"],x["source_plan_id"])
+             for x in export.get("selection",[])} for export in exports]
+    ambiguous = bool(maps and any(x != maps[0] for x in maps[1:]))
+    choices = maps[0] if maps and not ambiguous else {}
+    result["selection_status"] = "multiple_exports" if ambiguous else "verified" if maps else "not_recorded"
+    selected, current = set(), {}
+    cards = {x["shot_id"]: x for x in formal.get("shots", []) if x.get("shot_id") in ids}
+    latest = {sid: x["latest_attempt"] for sid, x in cards.items() if "latest_attempt" in x}
+    receipts = {sid: x for sid, x in latest.items() if isinstance(x, dict)
+                and _take(x.get("attempt_id")) and x.get("plan_id", plan_id) == plan_id}
+    for row in candidates:
+        sid = row.get("shot_id")
+        if (row.get("type") != "production" or row.get("stage") != kind or row.get("plan_id") != plan_id
+                or row.get("status") != "needs_human_qc" or sid not in ids or not _hash(row.get("sha256"))):
+            continue
+        q, source, state = _qc(root, row, plan_id) if kind == "video" else ({},plan_id,"unknown")
+        choice = choices.get(sid) == (row.get("attempt_id"),row["sha256"],source)
+        if choice:
+            selected.add(sid)
+        # Count the selected take, otherwise the current one. An older GO
+        # must never clear a new take that has no matching review.
+        receipt = receipts.get(sid, {})
+        legacy_take = cards.get(sid, {}).get("attempt_id")
+        is_latest = (receipt.get("status") == "rendered" and receipt["attempt_id"] == row.get("attempt_id")
+                     if sid in latest else not legacy_take or legacy_take == row.get("attempt_id"))
+        if choice or (sid not in choices and is_latest):
+            current[sid] = state
+        notes = q.get("visual_notes") or q.get("actual_observation")
+        approved_notes = row.get("qc_approval_notes")
+        if (not notes and isinstance(row.get("adoption"), dict) and _hash(source)
+                and row.get("qc_record_sha256") is None and isinstance(approved_notes, list)
+                and approved_notes and all(isinstance(note, str) for note in approved_notes)):
+            notes = "\n".join(approved_notes)
+        result["shots"].append({"shot_id":sid,"attempt_id":row.get("attempt_id"),"artifact_sha256":row["sha256"],
+                                "source_plan_id":source,"qc_status":state,"selected":choice,
+                                "postproduction_required":q.get("postproduction_required"),
+                                "visual_notes":notes if isinstance(notes,str) else None})
+    go = {sid for sid, state in current.items() if state == "pass"}
+    fail = {sid for sid, state in current.items() if state == "fail"}
+    # Production status follows the most recent receipt, independently of an
+    # already published selection. Keep unrelated unfinished jobs in the job list.
+    inflight = {j["shot_id"] for j in jobs if j["current_plan"] and (
+        j["shot_id"] not in latest or (j["shot_id"] in receipts
+        and receipts[j["shot_id"]]["attempt_id"] == j["attempt_id"]
+        and receipts[j["shot_id"]].get("status") == j["status"]))}
+    failed = {sid for sid, receipt in receipts.items() if receipt.get("status") == "failed"}
+    have = set(current)
+    result.update(proof_status="verified", candidate_shots=len(have),selected_shots=None if ambiguous else len(selected),
+                  inflight_shots=len(inflight), failed_shots=len(failed),
+                  pending_shots=len(ids-have-inflight-failed),review_required_shots=len(have-go-fail),
+                  go_shots=len(go),needs_repair_shots=len(fail))
+    return result,jobs

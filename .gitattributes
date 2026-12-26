@@ -1,2 +1,20 @@
 # Workflow recipes are hashed by exact bytes; preserve canonical LF on all platforms.
 workflows/**/*.json text eol=lf
+
+# Freeze text bytes used by the portable Agent Skill manifest.
+/README.md text eol=lf
+/LICENSE text eol=lf
+/NOTICE text eol=lf
+/pyproject.toml text eol=lf
+/docs/ROADMAP.md text eol=lf
+/examples/asset-flow-animation/project.json text eol=lf
+/examples/asset-flow-mv/project.json text eol=lf
+/examples/director-previs/project.json text eol=lf
+/examples/production-benchmark/project.json text eol=lf
+/examples/production-control/project.json text eol=lf
+/examples/production-visual/project.json text eol=lf
+/examples/production-zimage/project.json text eol=lf
+/docs/ai-studio-director/**/*.md text eol=lf
+/docs/ai-studio-director/**/*.json text eol=lf
+/docs/ai-studio-director/LICENSE text eol=lf
+/docs/ai-studio-director/NOTICE text eol=lf

@@ -2,7 +2,7 @@
 
 在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
 
-MV 和漫剧均由 Agent 按 [制作 Skill](SKILL.md) 调用统一导演 CLI，读取原工程的素材和审批账本。工作台只展示进度与结果。暂停、返工、确认和续作均在对话中提出。原 MV/漫剧启动器现在读取导演状态，旧工程先明确初始化/迁移，不进入旧隐式 Qwen 渲染；原作品和审批记录保留供历史查看，不继承为新路线的自动批准。参见 [README 快速开始](../README.md)、[SKILL 现行规范](SKILL.md) 与 [工作台](WORKBENCH.md)。
+MV 和漫剧均由 Agent 按 [制作 Skill](../SKILL.md) 调用统一导演 CLI，读取原工程的素材和审批账本。工作台只展示进度与结果。暂停、返工、确认和续作均在对话中提出。原 MV/漫剧启动器现在读取导演状态，旧工程先明确初始化/迁移，不进入旧隐式 Qwen 渲染；原作品和审批记录保留供历史查看，不继承为新路线的自动批准。参见 [README 快速开始](PROJECT_COMMANDS.md)、[SKILL 现行规范](../SKILL.md) 与 [工作台](WORKBENCH.md)。
 
 - 首次 `python -m ai_studio.cli.production <项目> init --kind mv|comic` 只读预览；确认后再加该项目 `--project-revision <SHA>`。未填写的作者素材、场次、音乐段落和对白审批必须由作者补齐。默认 Z-Image 主力、Krea 显式美术候选，Qwen-Image 2.1 只在明确研究路线及 `production.director.qwen_research_only:true` 下工作。
 - MV：`ai_studio.cli.music` 生成明确授权的原创候选或导入已有授权音轨，试听批准，`ai_studio.cli.mv_timeline` 冻结真实音轨时长、镜头帧窗、段落、节拍/乐句及独立字幕。选曲变更或原文件改变必须重新确认。
@@ -57,7 +57,7 @@ python -m ai_studio.cli.director_voice <工程> approve <candidate_id> <SHA> --p
 
 `ai_studio.cli.music_analysis` 分析当前定稿的真实波形，支持显式本地 faster-whisper CTranslate2 模型（先运行 `python -m pip install -r requirements/asr.txt`，并准备完整本地权重目录）或经授权已识别的 JSON 时间字幕，不调用远端 ASR/MediaKit，也不补造未检测节拍或识别文字。按 `show` 查看实际分析结果，再 `apply` 明确把选中空白字段填入工程，保持原作者输入；独立音乐时间轴审批仍必需。ACE-Step LoRA 权重名、SHA、基座与授权强度必须通过原生兼容性预检，不能把不同配方的历史候选当当前批准。
 
-`ai_studio.cli.postprocess` 从正式 export_id 及批准的切点生成独立成片：传统 FFmpeg Lanczos 1080p/2K/4K 和 motion 48/60fps，先 plan 再用 plan_id render。只处理每个真实镜头的时间范围，不跨切点插值，AAC 音轨包数据/时间戳匹配，母片不覆盖。实际 1080p、48/60fps 合成测试通过；2K/4K 真实编码、Windows 性能和运动伪影需实机核对。神经网络超分与传统方式不同，不可把普通缩放当成 AI 恢复细节。命令详见 [README](../README.md)。原生 SeedVR2 的实验技术候选 `ai_studio.cli.video_sr` 限批准同镜 5–96 帧、比例/像素帧上限、原始帧率，明确预检和准备后手工运行确切图，再按真实 history/输出 SHA 导入；不自动 GPU 提交、跨镜拼接或批准。已知 INT8 黑帧、周期卡顿风险，详见 README 官方链接。
+`ai_studio.cli.postprocess` 从正式 export_id 及批准的切点生成独立成片：传统 FFmpeg Lanczos 1080p/2K/4K 和 motion 48/60fps，先 plan 再用 plan_id render。只处理每个真实镜头的时间范围，不跨切点插值，AAC 音轨包数据/时间戳匹配，母片不覆盖。实际 1080p、48/60fps 合成测试通过；2K/4K 真实编码、Windows 性能和运动伪影需实机核对。神经网络超分与传统方式不同，不可把普通缩放当成 AI 恢复细节。命令详见 [README](PROJECT_COMMANDS.md)。原生 SeedVR2 的实验技术候选 `ai_studio.cli.video_sr` 限批准同镜 5–96 帧、比例/像素帧上限、原始帧率，明确预检和准备后手工运行确切图，再按真实 history/输出 SHA 导入；不自动 GPU 提交、跨镜拼接或批准。已知 INT8 黑帧、周期卡顿风险，详见 README 官方链接。
 
 以下为 0.9.x–0.8.x 历史技术说明与组件参考；遇到入口、审批和时间轴描述不一致，以本节及 0.11.0 CLI 为准。
 
@@ -84,7 +84,7 @@ python -m ai_studio.cli.production <项目> new-take <镜号> <plan_id>
 - FLUX.1 Schnell AE（[Comfy-Org 同字节发布](https://huggingface.co/Comfy-Org/Z-Image-Turbo/tree/main/split_files/vae)），`models/vae/ae.safetensors`，SHA256 `afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38`。检查文件内容，不按同名推定。使用与实际本机 ComfyUI output 同级的 models 目录；外部额外模型目录暂不支持，缺失则安全阻断。替换权重后重启 ComfyUI，避免旧内存缓存。
 - 模型卡标注 transformer/pipeline MIT，FLUX.1-Schnell VAE Apache-2.0；原始图及原模型许可不因超分改变。未在本机 RTX 5070 12GB 测试该模型，不保证 VRAM/速度/画质。
 
-原生 [固定 API 图](../workflows/image/production_kandinsky_imagesr_2x_api.json) 是 bicubic 2× → 1024px 分块/256px overlap → FLUX VAE encode → 单步 Euler/空 conditioning/DisableNoise → VAE decode → 合片。不是作者第三方节点或文字重绘流程；不增加普通 route 的白名单。对同一来源和同一配方只生成一个派生，独立审批和质检：
+原生 [固定 API 图](../examples/reference-workflow/production_kandinsky_imagesr_2x_api.json) 是 bicubic 2× → 1024px 分块/256px overlap → FLUX VAE encode → 单步 Euler/空 conditioning/DisableNoise → VAE decode → 合片。不是作者第三方节点或文字重绘流程；不增加普通 route 的白名单。对同一来源和同一配方只生成一个派生，独立审批和质检：
 
 ```text
 python -m ai_studio.cli.production <项目> upscale-plan <镜号> <原候选 attempt_id> --creativity 2
@@ -443,3 +443,20 @@ python -m ai_studio.cli.production <项目> video-qc 1 <attempt_id>
 本地 FFmpeg 有界抽取真实 PTS 帧（最多 73 个），报告采样间隔/覆盖、疑似亮度闪烁、冻结或突发画面变化；若本机 OpenCV 可用，则按局部/整体位移代理提示固定机位偏移。只在当前计划相邻同连续性组且有可验证候选时对照上一镜的末尾与当前首帧；不同组不比较，有意切镜只调整衔接告警解释。采样不能覆盖全部帧，也不能证明人物身份、动作合格或高质量运镜。此命令只读，不会发 GPU 或自动重抽；缺陷仍由人工决定是否 `repair-plan`、修改导演计划或局部修复。
 
 **第5–8项验证边界**：本机最终 607/607 完整测试及独立复审通过。实际只使用无音轨的合成视觉小样验证 FFmpeg 解码、口部无损合成和视频时序/位移；对白时序、活动偏移、低置信度及批准竞态通过数值/模拟回归。未做真实授权台词或演唱片段的原生 H3 对口型、MuseTalk 推理、动画成片人工验收，也不据此报告口型准确率。下一阶段素材任务管理及 MV/动画双编排已经独立实现，见 [素材任务开发版指南](ASSET_TASKS_PLAN.md)。
+
+## 工作流定位及外部剪辑（按需排障，不是额外生产入口）
+
+下列路径均相对实际 AI Studio 仓库（不在技能安装目录）。仅为识别真实模板，存在文件不代表该图已通过所选 ComfyUI 依赖预检或实机质量验收；不可凭文件名绕过当前路线、计划、审批、实际节点与源哈希绑定。
+
+| 用途 | 仓库内模板 |
+|---|---|
+| 主力静帧、结构、原生遮罩 | `workflows/image/production_zimage_t2i_api.json`、`workflows/image/production_control_zimage_fun_api.json`、`workflows/image/production_zimage_fun_inpaint_api.json` |
+| 独立美术候选 | `workflows/image/production_krea2_turbo_api.json` |
+| 研究备用 Qwen | `workflows/image/production_qwen_ref_api.json` 及同目录 `production_qwen_ref_2_api.json` / `_3_api.json` / `_4_api.json`；`production_qwen_masked_repair_api.json`、`production_qwen_fun_inpaint_api.json`、`production_control_qwen_fun_api.json`、`production_qwen_fun_ref_1_api.json` / `_2_api.json`；基座及 patch 各自核验许可 |
+| 视频模板定位 | `workflows/video/h3_pika_ref2va_mv_api.json`、`h3_pika_ref2va_api.json`、`h3_pika_ref2va_mv_lowvram8_api.json`、`production_director_i2v_api.json`、`production_mv_fl2va_api.json`；现行路由只用实际批准图，不默认加歌曲与 TTS 参考，不静默切换后端 |
+| 兼容/历史低层图（非默认） | `workflows/image/t2i_mv_api.json`、`t2i_comic_api.json`；`workflows/video/h3_api_mv.json`、`h3_api.json`；`workflows/audio/acestep_api.json`，不要代替当前音乐候选/导演命令 |
+| 本地配音模板定位 | `workflows/audio/tts_qwen3_api.json`、`tts_qwen3_custom_api.json`；仅实际支持及明确授权路线 |
+
+新音乐候选图使用受验证的 `SaveAudioAdvanced` 输出，试听节点并非正式产物；当前导演视频图要求唯一 `SaveVideo` 输出，不能以旧 `VHS_VideoCombine` 描述替代。确认模板及节点用 [环境指南](COMFYUI_ENVIRONMENT.md) 的只读预检，继续按 [主技能](../SKILL.md) 处理授权、真实候选、失败恢复与交付。
+
+外部剪辑（如剪映）仅在正式合成与交付证据成立后，复制真实 export 中的成片、独立镜头、授权音轨和已生成的 SRT 等字幕（以实际导出清单为准）；导入时间轴复核切点、字幕与声音，不重复混入同一对白，不覆盖正式母版。不要沿用旧手册的固定输出路径、旧会员权益、自动配音或直接删除 keyframes/output 以返工的指令。

@@ -1,0 +1,49 @@
+.production-view, .take-viewer { min-width: 0; overflow-wrap: anywhere; }
+.production-view .section-head, .take-viewer .section-head { align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.production-view .panel h2, .take-viewer .panel h2 { font-size: 1.05rem; }
+.take-picker, .take-stepper, .take-picker .field, .take-viewer .candidate-card .field {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+}
+.take-picker { flex-wrap: wrap; }
+.take-picker .shot-context { flex:1 0 100%; font-size:.92rem; }
+.take-picker .shot-context p { display:inline; margin:0 12px 0 0; }
+.take-picker .field { flex: 1 1 280px; }
+.take-picker .field span, .take-viewer .candidate-card .field span { white-space: nowrap; color: var(--muted); }
+.take-picker select, .take-viewer .candidate-card select { flex: 1; width: 0; min-width: 0; }
+.take-stepper { margin-left: auto; font-variant-numeric: tabular-nums; }
+.take-stepper span { color: var(--muted); white-space: nowrap; }
+.take-viewer .candidate-card { gap: 10px; }
+.take-viewer .candidate-card .tag-row .button { margin-left: auto; }
+.take-viewer .candidate-card .actions { margin-top: 0; }
+.take-viewer .candidate-card .actions:empty { display: none; }
+.take-viewer .candidate-card .raw-details { padding: 0; }
+.take-viewer .media-frame :is(img,video), .export-preview .media-frame video {
+  height: auto; aspect-ratio: 16 / 9; max-height: 60dvh; object-fit: contain;
+}
+.take-viewer .comparison .media-frame :is(img,video) { max-height: 48dvh; }
+[data-orientation="portrait"] :is(.shot-preview,.take-viewer,.export-preview,.media-card) .media-frame :is(img,video) {
+  height:auto; aspect-ratio:9 / 16; max-height:56dvh; object-fit:contain;
+}
+[data-orientation="portrait"] .media-card .media-frame :is(img,video) { max-height:285px; }
+.production-fold > summary { cursor: pointer; font-weight: 650; }
+.production-fold[open] > summary { margin-bottom: 12px; }
+.production-fold .job { min-width: 0; align-content: start; gap: 4px; }
+.production-fold .job .raw-details { padding: 0; }
+.monitor-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 395px), 1fr)); gap: 14px; }
+.monitor-columns > .panel + .panel { margin: 0; max-height: 380px; overflow: auto; }
+.monitor-columns .stats { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.monitor-columns .stat { padding: 9px; font-size: .86rem; }
+.monitor-columns .stat strong { font-size: 1.2rem; }
+.monitor-columns .empty { min-height: 102px; }
+.export-preview { display: grid; gap: 10px; }
+.export-preview .muted { font-variant-numeric: tabular-nums; }
+.composition-inputs { display: grid; gap: 10px 18px; align-items: center; margin-bottom: 16px; }
+.composition-inputs .head-line { justify-content: start; }
+.composition-inputs audio { width: 100%; min-width: 0; height: 38px; }
+@media (min-width: 990px) {
+  .composition-inputs { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr); }
+}
+@media (max-width: 560px) {
+  .take-stepper { width: 100%; justify-content: space-between; gap: 5px; }
+  .monitor-columns .stat { padding: 7px; }
+}

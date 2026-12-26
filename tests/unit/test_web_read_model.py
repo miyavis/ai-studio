@@ -15,7 +15,7 @@ from ai_studio.core.review.quality import CandidateStore, QualityPending, approv
 from ai_studio.core.review.storyboard import export_storyboard
 from tests.integration import test_asset_commands, test_production_integration
 from ai_studio.web.reads.model import (
-    discover_projects, load_project, observation_revision, open_media, project_snapshot, resolve_media,
+    discover_projects, load_project, observation_revision, open_media, project_outline, project_snapshot, resolve_media,
     resolve_project, state_revision,
 )
 
@@ -51,6 +51,23 @@ class WorkbenchReadTests(unittest.TestCase):
             path.symlink_to(target, target_is_directory=directory)
         except (NotImplementedError, OSError):
             self.skipTest("symlinks unavailable on this test host")
+
+    def test_outline_is_authored_text_without_media_or_planning(self):
+        self.data.update(creative_brief={"story": ["scene one"], "meeting": {"token": "private", "map": "coast"},
+                                         "unrelated": "omitted"},
+                         music={"lyrics": "verse", "path": "C:/outside/song.wav"})
+        self.write(self.project, self.data)
+        before = tree(self.project)
+        with patch("ai_studio.web.reads.model._observed", side_effect=AssertionError), \
+                patch("ai_studio.web.reads.paths.inventory", side_effect=AssertionError):
+            outline = project_outline(self.project)
+        self.assertTrue(outline["outline"])
+        self.assertEqual(outline["counts"], {"shots": 1})
+        self.assertEqual(outline["shots"], self.data["shots"])
+        self.assertEqual(outline["project"]["creative_brief"], {"story": ["scene one"], "meeting": {"map": "coast"}})
+        self.assertNotIn("outside", json.dumps(outline))
+        self.assertFalse({"media", "production", "candidates", "observation_revision"} & outline.keys())
+        self.assertEqual(tree(self.project), before)
 
     def test_project_depth_and_project_id_validation(self):
         self.write(self.projects / "comic" / "剧", self.data)

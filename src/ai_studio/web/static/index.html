@@ -5,26 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>AI Studio · 本地制作台</title>
+  <link rel="icon" type="image/vnd.microsoft.icon" href="/favicon.ico">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/studio-audio.css">
+  <link rel="stylesheet" href="/static/shot-viewer.css">
+  <link rel="stylesheet" href="/static/studio-production.css">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="topbar">
     <div class="wordmark"><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M3 7.5h18v13H3zM3 7.5l2.5-4 15.5 0-2.5 4M8 3.5 5.5 7.5m8-4L11 7.5m8-4-2.5 4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m10 11 5 3-5 3v-6Z" fill="currentColor"/></svg></span><span>AI Studio <small>制作台</small></span></div>
+    <button type="button" id="switch-project" class="button compact" aria-expanded="true" aria-controls="library" hidden>项目库</button>
+    <select id="jump-stage" aria-label="快速切换制作阶段" hidden></select>
     <div class="top-actions">
-      <span class="local-label">本机工作区</span>
+      <span class="local-label">本机 · 只读</span>
       <span id="connection" class="pill" data-tone="neutral" role="status">连接中</span>
       <button type="button" id="refresh" class="button compact" title="重新读取项目和生产状态">刷新</button>
     </div>
   </header>
   <div class="layout">
-    <aside class="sidebar" aria-labelledby="projects-title">
+    <aside id="library" class="sidebar" aria-labelledby="projects-title">
       <div class="sidebar-head"><div><span class="eyebrow">创作空间</span><h2 id="projects-title">项目库</h2></div><span id="project-count" class="counter">0</span></div>
       <label class="sr-only" for="project-filter">筛选项目</label>
       <input id="project-filter" type="search" placeholder="查找项目…">
       <nav aria-label="项目列表" id="project-list"><p class="muted">读取项目中…</p></nav>
-      <p class="sidebar-note">默认只查看实际项目记录；制作由 Agent 和 SKILL 执行。</p>
+      <p class="sidebar-note">在这里查阅进度和预览作品。需要制作或修改时，在对话中告诉 Agent。</p>
     </aside>
     <main id="main" tabindex="-1">
       <section id="project-summary" class="summary">

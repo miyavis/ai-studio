@@ -220,7 +220,14 @@ try {
     tab("shots"); assert.match(host.textContent,/原稿 1/);
     tab("media"); assert.ok(host.querySelectorAll("img").length); assert.ok(host.querySelectorAll("audio").length);
     button("放大预览").click(); assert.equal(dialog.open,true); button("关闭",dialog).click();
-    tab("candidates"); assert.ok(host.querySelectorAll("select").length>=3);
+    const history=host.querySelectorAll("details").find(node=>node.getAttribute("data-view-key")==="asset-history");
+    assert.ok(history);assert.equal(history.querySelectorAll("img").length,0,"history does not preload");
+    history.restoreContents();assert.ok(history.querySelectorAll("img").length,"historical evidence remains accessible");
+    button("放大预览",history).click();assert.equal(dialog.open,true);button("关闭",dialog).click();
+    tab("candidates");assert.ok(host.querySelectorAll("select").length>=1,"default current group independently navigable");
+    assert.match(host.textContent,/已选与当前（1）/);
+    button("历史候选（3）").click();assert.ok(host.querySelectorAll("select").length>=1,"historical groups explicitly viewable");
+    button("全部对比（4）").click();assert.ok(host.querySelectorAll("select").length>=3,"explicit comparison still supports A/B selectors");
     button("更新监控", (tab("monitor"),host)).click();
     await pause(50); assert.equal(posted.length,0);
     console.log("default viewer DOM: every comic stage, prompts, media, comparison, refresh, no POST");

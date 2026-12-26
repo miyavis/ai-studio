@@ -1,0 +1,154 @@
+# AI Studio 导演按需参考（0.12.1）
+
+入口是 [制作 SKILL](../SKILL.md)。此文件只在需要细节时阅读，不作为附加流程；不要求用户手工点击/逐镜审批，不改变授权、工作台只读、模型/素材许可、审批或事实核验要求。命令与示例以当前仓库实际 `--help` 和经过批准的工作流为准。旧 0.x 的命令、默认值及硬性创作公式不得用作现行生产指令。
+
+- [当前命令与阶段契约](#当前命令与阶段契约)：按需查看真实 CLI 形状和授权、音乐、台本、资产、后期操作。
+- [模型提示词与镜头写法](#模型提示词与镜头写法)：Z-Image 主力、Qwen 研究参考、H3、语音、ACE-Step。
+- 本目录只提供当前制作所需的参考，不传播旧执行口径。
+- 详细实现及验证范围：[生产指南](PRODUCTION_GUIDE.md)、[素材任务](ASSET_TASKS_PLAN.md)、[环境](COMFYUI_ENVIRONMENT.md)、[工作台](WORKBENCH.md)、[后续规划](ROADMAP.md)。
+
+## 当前命令与阶段契约
+
+以下迁移的是原 SKILL 的 0.12 统一委托和 0.11 底层合同（前者优先）。CLI `--help` 已确认 `authorize/run/run-status/decide/resume/init/advance/compose/new-take/recover/reopen/adopt-videos` 等命令以及参数；没有统一 `video-revision` 入口。不要把文档结构整理说成增加任何执行功能、进一步实机验证或发布。
+
+在本次明确授权内，Agent 核听/核看片并记录委托决策；低层 `approve` 仍遵循实际 CLI 与人类审核身份限制，不能把 Agent 结论伪装成用户本人批准。`--spec` 等参数的实际数据格式是 CLI 说明中的完整 JSON 对象，不猜测参数。初始化/迁移仅在有相应授权时写入；失败/不确定原作业先核验确切原 ID 和 history，不盲重投。需要迁移固有资产、参考与视频时只走现行确切证据绑定的入口。以下底层参考并非额外审批层。
+# 统一作品运行入口（Agent 委托模式）
+
+用户明确要求制作完整作品时，Agent 负责在当前会话内完成编排、真实观察与质量决策；用户无需在工作台点击每一项。未要求启动推理的工程准备任务，不创建运行授权。没有模型使用权、专门许可、音源授权或声音授权时停在对应边界，不以“全自动”替代授权。
+
+1. 先完成前述创作准备、工程校验与显式导演初始化。依据用户本次真实委托，构建有限的作品授权：作品类型、请求来源、允许的固定动作、实际模型/音源/声音权利、每类与总作业预算、有效期限、新成片输出位置；需要额外权限只问缺少的那项。不可用历史聊天猜测法律或许可权利。
+2. 使用统一命令（实际参数以当前 `--help`、返回的 ID 与规范 JSON 为准）：
+
+   ```powershell
+   python -m ai_studio.cli.production <工程> authorize --project-revision <当前SHA> --spec <真实有限委托JSON>
+   python -m ai_studio.cli.production <工程> run <run_id>
+   python -m ai_studio.cli.production <工程> run-status <run_id>
+   python -m ai_studio.cli.production <工程> resume <run_id>
+   ```
+
+   运行器执行确定性步骤，每轮读取真实结果；已提交但未确认的作业恢复查询原 ID 或唯一确切历史，不重发。无授权、超预算、项目/凭据变化或失败都必须报告，不能跳过步骤。对于暂时没有受控自动动作的作者编辑或媒体处理，Agent 应依据实际状态完成既有安全入口所支持的动作，再按返回规则续作。
+3. 运行器返回需要 Agent 决策时，打开实际候选文件并核验摘要、声音实听、视觉实看，结合客观质检选择或定向重试。用 `decide <run_id> --action <返回action> --binding <返回规范JSON> --project-revision <当前SHA> --state-revision <当前SHA> --observation <实际证据JSON> --conclusion approve|reject|retry` 记录真实判断，再用 `resume <run_id> --decision-ref <确切返回ref>`（需要绑定参数时同时传 `--choice`）。禁止只为跑通流程填空洞理由、伪造核听或跳过技术失败。作品授权不是对未来任意模型、文件或自动付费的授权。
+4. 按运行结果循环推进，而不是让用户手动点击工作台。当 Agent 无法实际观察、未获相应授权、预算用尽、原作业无法安全确认，或需要改变作品目标时明确暂停。工作台只查看；停止对话不等于停止已提交作业，也不保证已退出的 Agent 能继续自动决策。用户撤销委托后不得再启动新的效果；已提交作业及历史有效决定保留。
+5. 最终以真实导出文件、时长、分辨率、音画/字幕检查和失败镜号汇报。合成不覆盖既有成片；超分、补帧、外部发布不因作品委托自动授权。
+
+下面保留正式生产 CLI 的逐项规则作为调试、明确决策与人工模式参考，不能把历史一键脚本当成新版自动运行器，也不能绕过统一门禁。
+
+# 0.11.0 统一导演生产（新项目及迁移后的实际执行规范）
+
+**正式生产约束与低层命令参考。** 首次使用 CLI，在仓库根目录用实际运行解释器执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动设置源码路径。 下文 0.10.0 及更早版本的参数知识、提示词样例、历史工程复盘仍可参考，不得照搬旧一键生产、绕开导演审批或强制歌词与镜头一一对应。
+
+1. 在 `projects/mv/<歌曲名称>` 或 `projects/comic/<剧名>/<集>` 创建作者工程 `project.json`。已存在项目继续使用原目录。先运行 `python -m ai_studio.cli.production <工程> init --kind mv`（漫剧为 `comic`）预览初始化/迁移；只在用户明确授权后增加 `--project-revision <返回的SHA>` 应用。原内容和文件保留，模板按真实摘要登记；没有作者输入的段落、场次、引用和审批不得凭空创建。
+2. **MV 先定稿音乐。** 从创意到原创歌词、曲风、人声、乐器、BPM/调式与目标时长；有明确完整作品委托时由 Agent 依据真实意图编排；否则先确认。用 `ai_studio.cli.music <工程> routes/preflight` 查询路线及本机节点/权重，明确选择歌曲模型，如 ACE-Step Turbo、XL、[ACE Music](https://acemusic.ai) Flash、[MiniMax-Music3](https://huggingface.co/MiniMaxAI/MiniMax-Music3)。选择器乐或独立音效时用对应路线，不能丢弃歌词而偷偷改为器乐。仅在用户明确授权原创生成并核对相应模型许可后执行 `render <route_id> --mode song --seed <整数> --confirm-original --accept-license`。已有授权音频用 `import <工程相对路径> <文件SHA> --authorized`，不是复制或重建受保护作品。用 status 查真实候选，实际核听并在对应人工或委托决策路径明确确认后 approve <candidate_id> <sha256>。更换定稿须引用当前 approval_id，旧审批不会自动复活。模型许可与名单见 README；预检不能代替实机。
+3. **MV 按实际定稿编排。** `production.timeline.mode:"music"`；`production.flow.sections` 是歌曲段落连续区间（id、label、start_seconds、end_seconds），`production.timeline.markers` 为 time/label/kind（beat/bar/phrase/cue），独立 phrases 区间以及 captions（start_seconds/end_seconds/text）。镜头依情绪、叙事和乐句切分，允许多镜同句、数句同镜、无歌词段、重复副歌。字幕不是镜头 narration 的副产物。标记可通过 `ai_studio.cli.music_analysis analyze` 实际波形估测和本地 ASR/授权时间字幕导入生成草稿，低置信度拒绝猜测，`apply` 只填空白字段且须再次核听正式审批。不要虚构 ASR、BPM 或节拍数据。24fps，当前 H3 单镜 4～15秒，镜头/段落覆盖实际音轨的同一末帧，不能自动补齐或变速。用 `ai_studio.cli.mv_timeline <工程> plan` 核对实际时间轴，再 `approve <完整timeline_id>`。歌词和镜头数不再要求相等。
+4. **动画**先明确场次/人物/对白意图，并使用经过授权、已批准、可核验文件和时窗的录音。可使用 `ai_studio.cli.director_voice` 准备本地 Qwen3-TTS VoiceDesign/CustomVoice 图，明确运行后用确切 history 导入，或直接导入授权录音；核听批准、绑定台词及发声窗口后才进入正式计划。命令及本地权重条件见 [生产指南](PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)。器乐配乐通过明确音乐路线生成候选或导入现有授权文件、试听确认。不用无声图冒充口型，不把角色音轨混入未声明的镜头。
+5. **双方统一素材与导演计划。** 按 asset_tasks plan/status 管理共享人物、服装、表情、场景、道具、风格，明确候选审核/批准及晋升；导演制作入口 `ai_studio.cli.production <工程> status/plan`，然后 review/approve，逐镜 render；已提交任务仅 recover 原 ID，不重复 POST。新视觉路线 Z-Image 优先，Krea 显式美术候选，Qwen 2.1 仅明确研究使用，不自动回退或忽略必需参考。首帧逐镜实际观察择优，使用 `advance <plan_id> --selection <镜号到attempt_id的JSON对象>` 锁定并进入视频阶段；重新 plan/review/approve。视频逐镜择优，用 `compose <plan_id> --selection <镜号到视频attempt_id的JSON对象> --destination output/<新成片.mp4>` 交付。最终合成前核对实际音乐/对白、画面和时长。需要参考音频的口型镜头在正式 Pika 路由绑定批准原声、实际首帧和时槽，持久记录提交与恢复，不能静默走纯视觉路线；pi-H3 FL2VA 仅在绑定批准尾帧时可用。严格 take-* 历史核验仍可用于确切原作业。
+6. 默认通过 Agent 的统一运行入口与同一组 CLI 操作；工作台只查看，不另建数据库，不盲目自动批准或沿用旧脚本直出。人工模式需要查看审批状态时 Agent 按 `ai_studio.cli.workbench_status` 检查/等待可信状态变化，不猜测采样进度。启动脚本使用统一入口；历史分镜和成片可读，但不会继承为新候选批准。
+
+**漫剧的工作台阶段：** 先将原台本结构化为本集 `screenplay`（title、duration_seconds、source、source_sha256、notes、production_notes、shots: number/time/description）。未确认时明确 review_required；剧本页只读，不自动批准。按真实委托由 Agent 核对完整剧本，未委托创作决策时请用户明确确认；再按人物、服装、场景、道具的依赖关系准备素材；默认素材页可直接查看候选，集中候选页用于比较；所有修改由 Agent 通过 CLI 执行，也不跳过任何正式计划或音轨审批。未确认的素材不当作定稿；不把 MV 歌词节拍步骤套入漫剧。工作台制作时间线采用上述两种顺序，另将正式首帧/视频单独显示，以及合成和可选后期。节点只导航，用真实审批、作业和候选证据展示状态与建议下一步；不能据此自动执行或保证画质。对白录音为正式计划的前置，配乐 Cue/混音属独立成片准备；候选对比与监控不是必经页面。
+
+实际操作以当前 CLI --help 和返回的 plan_id、approval_id、候选摘要为准；不执行未获授权的下一步。CLI 报告修订冲突 或提示写入后无法核验时，先刷新读取当前工程版本及备份，不盲目重发、不自动批准。
+
+## 0.11.0 追加声音与后期导演
+
+- 用 `ai_studio.cli.music_analysis PROJECT analyze [--local-asr-model <完整本地faster-whisper目录> | --transcript <授权工程内timed JSON>]` 创建定稿 SHA/审批绑定的草稿，show 查看、apply <analysis_id> <project_revision> --fields ... 明确填入空白字段。低置信度/缺失识别无标记，不自动批准、不上传音频或下载 ASR 模型。
+- ASR 可选依赖：`python -m pip install -r requirements/asr.txt`，模型权重须单独预先安装。
+- ACE-Step LoRA 为 `music.lora` 完整配方：name/sha256/strength/base_route/authorize_original_style/accept_adapter_license；只允许本机匹配基座的、明确授权原创风格的原生 decoder PEFT A/B 矩阵。改变配方需重选候选，不默认加载任意社区权重，不自动下载。
+- 漫剧声音素材：`ai_studio.cli.soundtrack` import/import-candidate/approve-asset，实际系列目录 audio/ 中的现有授权主题/片头片尾明确复制进分集。作者编排 production.soundtrack.cues（角色主题、场次 BGM/环境声、镜头 SFX、留白），plan → 人工核对 approve → mix。实际对白窗避让、增益/渐变和响度/峰值检查；统一导演 compose 仅消费显式批准并校验的 mix。不要每镜重复抽音乐或二次混入原对白。
+- 已批准正式导演 export_id 按 `ai_studio.cli.postprocess` plan/render 生成独立 1080p/2K/4K、原帧率或 48/60fps 的衍生成片，保留原文件、原授权 AAC 音轨和准确切点。FFmpeg Lanczos / minterpolate 是传统算法而非神经超分。实验原生 SeedVR2 可按 `ai_studio.cli.video_sr preflight/prepare/import` 单一批准镜内有限帧窗生成技术候选，手工运行真实图且核验 history；不自动 GPU 提交/批量拼接/批准。逐镜人工验收，不声称实际 GPU 或高级光流画质已验证。参见 [README 现行命令](PROJECT_COMMANDS.md)。
+
+## 模型提示词与镜头写法
+
+当前主力 Z-Image-Turbo CFG 1 的负面词必须空/未设，并不继承旧 Qwen 长词或负面词格式。完整 Z-Image 美术指南原样迁入，尚无同种子实际 A/B 结论。Qwen 2.1 + Fun 仍为受明确许可限制的研究路线；其旧英文长度、句式属于编写参考而不是所有静帧的普遍硬阻断条件，实际严重级别由当前代码/配置决定。不要套用同一个长提示词到每条模型路线。
+
+下方H3文本写法适用于一镜连续动作；生产中实际可用图、音频和条件以 `production` 已批准计划及真实图节点为准。当前 Pika 对批准首帧/参考图的绑定并不等于多图身份锁定、精确口型或准确音频复现。旧 `pika_use_identity_reference`、自动歌曲切片引导、云端 TTS 回退、pi-H3 原生音频默认等描述是已退役的执行口径，不能静默采用。正式口型必须按实际说话人、已批准音频 SHA、发音窗口及可见嘴部绑定；沉默/旁白/画外演唱按实际镜头意图走明确的相容声画路线。当前模板编译六段结构与参考编号时，只以实际输入为依据；参考图不能直接驱动骨骼动作。
+### 0. 四模型官方口径骨架（写任何一条提示词前先照这个填）
+
+> 按 Qwen-Image 2.1 / MiniMax H3（含 pi-H3 1.5）/ Qwen3-TTS / ACE-Step 1.5 官方口径核对。
+> 写盘校验已自动跑 `src/ai_studio/core/prompts/lint/`（对拼装前后的完整提示词执行全量门禁，档位取 `config.json` 的 `lint.prompt_lint`），**error 清零才开跑**（零 GPU 成本）。
+
+#### 0.Z Z-Image-Turbo 人物定妆与首帧（可选创作参考，MV / 漫剧）
+
+此节是新项目 Z-Image 主力路线的美术提示词写法，尚未完成同种子实机 A/B，不新增生产阶段、审批或配置；不改变既有工程、已批准素材及正式运行器。先确定角色的独特审美，再组织提示词，不把更漂亮误解成换脸或夸张身体比例。
+
+按下列层次编写自然、清晰的英文正向散文；只描述画面中可见且有区分度的细节。
+
+1. **身份与脸型（恒定）**：成年原创人物的人生阶段（young adult / middle-aged / elderly，不写数字年龄）、自然体型、辨识度明确的脸型、眉眼、鼻唇、眼色、发型与发色。优先精致自然的比例与五官、有记忆点的少量特征、柔和可信的表情，避免泛化网红脸。
+2. **服装与配饰（按批准造型）**：版型、内外层、面料、颜色搭配、鞋及关键饰物的位置，选择统一而有设计感的主辅色。服饰、发型、体型与身份作为同一角色卡的稳定来源，不为每镜重新抽脸。
+3. **美术方向（项目统一）**：选择与剧情匹配的单一风格（例如细腻电影动画或写实材质），用具体线条、材质、色调和自然表情表现美感。避免混搭互斥画风、依赖质量词堆叠，或擅自改变人物与动物的物种、体型和角色身份。
+4. **姿态、镜头及画面（按用途变化）**：定妆用中性站姿、全身脚完整、统一背景和柔和均匀光；首帧只写本镜可见动作起态、表情、主体位置、景别、机位、场景层次及有叙事作用的电影光影，让镜头的视觉重心清晰。特写只描述入镜部位，不强求全身。
+5. **质量意图（正向表达）**：自然解剖、完整可见的手脚、有结构的衣褶、清晰轮廓、一致光色、纯净背景。当前 `production_zimage_t2i_api.json` 的 8 步 / CFG 1 路线虽有空负面编码节点，但负面采样分支不生效；保持项目、镜头和工作流 `negative_prompt` 空或未设置，不登记负面绑定，不复制网页反向词，也不把否定词转塞正向。画布尺寸交给实际配置，完整编译提示词仍遵守现行 lint 与正式预检，不因示例降低门禁。
+
+**定妆与连贯性**：按授权及预算先做 2–3 个原创成年定妆候选，实际观察并挑选最美且最符合角色、容易跨镜保持的版本；依据用户审美及既有人工/委托决策锁定同一角色卡、脸/发/衣/配饰。三视图可以分别生成正面、侧面、背面，以相同身份、比例、服装、背景、光照和相机尺度为准，只替换观察方向（正面时描述可见脸，背面时描述发型与衣装背部）。逐张真实比对脸、头身比例、服装细节、鞋和配饰，审核后按现有素材任务登记批准候选及真实引用/源图 SHA-256。跨镜沿用同一角色卡、已批准素材与确切引用；若路由只能文生图（当前 Z-Image 主力静帧并非多参考图锁脸），哈希仅证明证据一致，不能冒称实际图像输入或必然保持身份。需要姿势可使用已批准的原创 pose/depth/canny 控制图，RuiC-PoseAtlas 仅作可选姿态启发，详见 [后续规划](ROADMAP.md)。变化必须有剧情理由并沿用已存在的审批。
+
+原创英文示例（示例为可组合的文本模块，不是绕过完整工程校验的可提交配置；角色与服装在同一工程复用）：
+
+- 定妆正面：`A young adult woman with a softly angular face, warm brown almond-shaped eyes, a small rounded nose, relaxed lips and chestnut wavy hair tied with a muted teal ribbon. Her natural, balanced build carries a cream cotton field jacket over a moss-green shirt, charcoal straight trousers and brown lace-up boots. A subtle friendly smile, an upright relaxed stance, hands resting naturally at her sides. Full-length front character reference, both boots fully in frame, level camera, even soft studio lighting, pale grey seamless background, refined cinematic animated film design, clean silhouettes and believable fabric folds.`（侧/背面仅改观察方向及可见细节，保持其余身份与造型固定。）
+- 首帧：`The same approved young adult woman with a softly angular face, warm brown almond-shaped eyes and chestnut wavy hair tied with a muted teal ribbon, wearing her cream cotton field jacket, moss-green shirt and charcoal trousers. She stands beside a rain-streaked train window, one hand resting on the rail, looking toward the passing city with a quiet, hopeful expression. An eye-level three-quarter medium shot, her face and near hand clearly readable. Soft amber carriage light gently models her features against cool blue city reflections, restrained cinematic animation and a balanced composition.`（根据已批准造型和实际画幅扩写，检查自动拼接的 `character_anchor`、`style_suffix` 和正文不冲突、不重复定义角色。）
+
+**H3 视频另写**：从真实批准参考的起始状态出发，写一个连贯可见主动作及物理过程、终态；只在必要时加一条摄像机路径，详见 0.2。上例可用“手从扶栏缓慢抬起，轻贴窗玻璃并停住”这样的动作意图，不把定妆长词、静态构图词库或反向词复制到 H3，不声称单张参考或姿态图直接驱动连续骨骼运动。
+
+方法参考：[ComfyUI 搅拌站提示词广场](https://comfyit.cn/prompts) 中 [Z-Image 人物条目](https://comfyit.cn/prompt/128) 的结构及 [用户协议](https://comfyit.cn/protocol)，不是可再分发开源词库。借鉴编写方法，独立创作角色及词句；不复制整库、原文、示例图、真人脸或现存版权角色。单条素材、模型及权重的使用权另核。后续仅在独立新项目以两名原创成年角色、至少三个相同种子对照常规与结构化提示词，固定模型、权重、画布、采样及真实引用，盲评美术表现、身份/三视图一致性、一次通过率、返工数和实际耗时；实际用户认可且对照不降低一致性后才宣称改进，不修改当前生产项目。
+
+#### 0.1 Qwen-Image 2.1 研究路线（按需参考）
+
+选择明确授权的研究图时，用连贯英文描述主体身份、可见面部与发型、衣装材质、人物姿态表情、环境层次、灯光、色调及构图；短镜根据当前真实需求写，不堆模板句。画幅由实际 latent/配置决定，避免比例数字、渲染器/画质堆叠词、数字年龄、互相矛盾的正负词。CFG 1 不使用负面分支；非空负面词仅在选定实际支持、真实绑定且有效的 CFG>1 图中使用。不要把旧字数建议或硬性禁词描述视为所有路线的当前必然结果。实际严重级别由当前 prompt lint/配置和正式导演预检决定。
+
+#### 0.2 `h3_motion_prompt`（Pika H3 Flex Ref2VA，或可选 pi-H3 FL2VA）——一镜到底的连续散文
+
+官方口径（MiniMax H3 Video Prompt Writing Guide）：**时间戳只用来标真实切镜点，单条素材内不写时间戳**——
+`[Shot 2] At 00:03.500, the camera cuts to …` 表示画面真的切到另一个镜头。我们每镜是一条连续素材，所以：
+
+```
+⟨参考图中的起始状态⟩ → ⟨一个连贯、可见的主动作及其物理过程⟩
+→ ⟨动作结果；FL2VA 再逐步收束到尾帧状态⟩。
+⟨只有在能改善跟随或构图时才写一条摄影机路径；否则省略。⟩
+```
+
+例：
+```
+She braces the lantern against a gust; its flame bends sharply, then her grip steadies as the wind passes. A Static Shot keeps her hands and the flame readable.
+```
+
+- **不要写 `[Shot 1]` 标签**：脚本会按后端生成结构。默认 Pika 将 `<Picture 1>` 作为角色/场景参考而非固定首帧；切换 pi-H3 FL2VA 时则标记首帧与尾帧。
+- **禁止** `[0s-2s]` / `[2s-5s]` 区间写法，也禁止 `From 00:00.000 to 00:02.000` 或 `At 00:02.000`——一镜到底两段之间用 `then` / `as` / 顺承句连接，**不要靠时间戳控制节拍**。
+- **禁止任何否定词**：H3 在 `cfg=1.0` 下没有负面分支，脚本已禁止向 H3 注入 `negative_prompt`；你在 `h3_motion_prompt`、`character_anchor`、`h3_soundscape` 中也**绝不能写 `no text`、`no dialogue`、`no bare skin`、`Strictly avoid`** 等否定词，否则会把禁词当正向概念喂给模型。
+- **动作按物理过程写**：明确谁在什么位置、用什么动作改变了什么，写出观众能看见的结果。一个主动作可以包含必要的连续步骤和直接反应；删掉与因果无关的动作、物件变化和环境特效。眨眼、呼吸、衣发运动只在情境确实需要时写，不要每镜自动补一套微动作。
+- **运镜可选**：官方允许 `Static Shot`。动作和构图已清楚时可以不写运镜；确有跟随、揭示或强调目的时再选一条路径，并只在有帮助时写幅度和速度。不要按情绪/题材套固定运镜，不要把推、摇、环绕等不同路径堆在同一镜。静机位需要明确说明时使用 `Static Shot`。
+- **FL2VA 额外要求**：首帧状态 → 可观察的中间变化 → 差异逐步缩小 → 尾帧落点；默认一镜到底，最后必须到达尾帧。两张图必须是同一角色与同一套服装、场景和光线，除非剧情明确要求变化；动作只改动剧情需要变化的姿势、物件状态或构图。
+- 校验只对明显的多动作/多运镜堆叠给非阻断警告；缺少运镜词本身不算错误，也不需要为了过校验硬加摄影机运动。
+- **禁止省略号**（`……` / `...`）：官方反馈省略号常伤清晰度。
+- **`duration` 必须在 4.0～15.0 秒**：H3 官方输出下限 4 秒，低于 4 秒直接报错。
+
+TTS 实际模型/声音权利、语言、配方及发声窗口以正式配音入口为准；下方字数/估时仅用于创作规划，真实录音长度和核听才是正式依据。ACE-Step 标签和种子为对应模型参考，不要求全部其他音乐模型继承 ACE 字段。
+#### 0.3 `emotion` 与台词字数（Qwen3-TTS 本地配音）
+
+- 只写**情绪与语气**（`克制着的愤怒，尾音发紧`），**禁止写语速词**（`语速很慢` / `缓慢` / `slowly`）。实测「语速很慢」把秒/字从 0.33 抬到约 0.50，短镜直接爆掉。
+- 使用 CustomVoice 且 `language=Chinese` 时，`speaker` 映射到的预设只能用**中文原生**声线：`Vivian`(年轻女·亮) / `Serena`(年轻女·温) / `Uncle_Fu`(男·低沉) / `Dylan`(北京话男) / `Eric`(四川话男)。`Ryan` / `Aiden` 是英文原生，`Ono_Anna` 日语，`Sohee` 韩语——给中文台词用它们会触发 `tts_speaker_language_mismatch`。
+- 说话标签归一规则：自由标签会先按内置关键词归一到六类（女机械师→女主、地底→旁白），lint 和配音用的是同一次归一结果。
+- **台词字数按镜长反推**：中文按 `0.33s/字`、英文按 `0.42s/词`，加上 `0.5s` 尾音余量：**中文纯字数 ≤ (duration − 0.5) ÷ 0.33**（例如 4.0 秒镜 ≤10 字，5.0 秒镜 ≤13 字；若含英文缩写需额外留出 0.5 秒余量）。
+
+#### 0.4 `music.tags` 与 `music.tags_extra`（ACE-Step 1.5）
+
+- 合并 `tags` + `tags_extra` 后总长度上限 **512 字符**，关键词 **5～12 个**；写曲风、人声性别、器乐、情绪，**不写否定词**（`no vocals` / `instrumental only` / `no singing` 会稀释风格，脚本会自动剔除并警告）。
+- **器乐与否由 `lyrics` 决定**：纯音乐填 `lyrics: "[Instrumental]"`（`tags` 与 `tags_extra` 里不要再写 `instrumental`）。
+- BPM / 调式交给 `bpm` / `keyscale` 参数，`tags` 里重复写会被脚本剔除。
+- **复现性**：想锁定编曲就在 `music` 里写 `"seed": <整数>`（如 `"seed": 20261213`），未填固定 seed 时拦截器会报 `ace_seed_randomized` 警告。
+- `language` 由脚本按器乐/人声自动处理：`lyrics` 为 `[Instrumental]` 或空时强制 `unknown`，带词演唱保留模板值（中文歌为 `zh`），不用手填。
+
+
+镜头设计以剧情、节奏与构图目标为准。以下原镜头词表可用于描述可见运动；固定景别频次仅为创作建议而非自动失败门槛，情节需要可以连续同景别。没有必要运动时省略，现行模板和 lint 为准。
+### 3. 运镜与动作设计铁律（漫剧 / MV 通用）
+
+**H3 官方运镜表达（优先使用）**：`Push In / Pull Out`（推/拉）、`Pan Left / Pan Right`（摇）、`Truck Left / Truck Right`（横移）、`Tilt Up / Tilt Down`（俯仰）、`Pedestal Up / Pedestal Down`（升降）、`Arc Shot`（环绕）、`Tracking Shot`（跟拍）、`Zoom In / Zoom Out`（变焦）、`Static Shot`（固定机位）、`Shake Slightly / Shake Strongly`（抖动）、`POV`（主观视角）、`Roll Clockwise / Counterclockwise`（滚转）。幅度和速度只在确实重要时写：`with small/large amplitude`、`at slow/fast speed`；普通幅度和速度可省略。
+
+按构图目标选运镜，不按情绪或题材套模板：
+
+| 画面目的 | 可选官方运镜 | 例子 |
+|---|---|---|
+| 保持表情、手势或动作细节清楚 | `Static Shot` | 人物抬眼、落泪、手指松开物件 |
+| 跟着移动主体 | `Tracking Shot` | 人物穿过房间，镜头平稳跟随 |
+| 展示主体周围空间 | `Pull Out`、`Truck` 或 `Pan` | 从角色移向门口、街道或另一件关键物体 |
+| 强调一个重要细节 | `Push In` | 镜头靠近角色手中的信物或面部表情 |
+
+- **动作结构**：从主体当前状态写到一个可见动作结果；只在动作因果需要时用 `then` 连接后续步骤，不强制加第二段动作或改变运镜方向。
+- **景别节奏**：服务叙事与表演；连续同景别不是自动不合格，每隔若干镜是否改变景别由导演结合构图、声音和节奏判断。

@@ -31,16 +31,16 @@ def verify_picture(path, row):
 def render_take(root, row, plan_id, client, guard):
     """Submit an explicitly approved strict Pika graph through the durable client."""
     sid = row["shot_id"]
-    take_plan = packet.plan_take(root, sid)
+    root,take_plan,take_files = packet._build(root,sid)
     if (take_plan.get("director", {}).get("production_plan_id") != plan_id
             or take_plan["director"].get("route_id") != row["route"]["route_id"]):
         raise p.Blocked("严格音轨包不属于当前已批准计划")
     ident = take_plan["plan_id"]
-    packet.prepare_take(root, sid, ident)
+    packet._prepare_packet(*packet._packet_from_build(root,take_plan,take_files,ident))
     # In Web jobs this is also the selected previous-attempt guard under the
     # native per-shot lock; do not bypass that client's scoped transport.
     capabilities = client.capabilities()
-    staged = packet.stage_take(root, sid, ident, capabilities=capabilities)
+    staged = packet.stage_take(root, sid, ident, capabilities=capabilities, _capture_identity=True)
     execution_path = Path(staged["graph"]).relative_to(root).as_posix()
     raw = storage.bounded(root, execution_path, 2 << 20)
     if p._sha(raw) != staged["graph_sha256"]:
@@ -52,7 +52,7 @@ def render_take(root, row, plan_id, client, guard):
     # before the single durable POST. A concurrent process cannot substitute
     # an unreviewed packet, local backend or replaced opening/audio guide.
     guard()
-    still_staged = packet.stage_take(root, sid, ident, capabilities=capabilities)
+    still_staged = packet._verify_staged_take(root, sid, ident, staged, capabilities=capabilities)
     if staged != still_staged or storage.bounded(root, execution_path, 2 << 20) != raw:
         raise p.Blocked("本机口型输入或执行图已变化")
     job = client.submit(graph)

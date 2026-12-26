@@ -1,0 +1,133 @@
+# AI Studio 当前命令及模型候选（源仓库 README 选摘）
+
+此为实际仓库当前文档的授权/音乐/声音/后期命令参考，不包含软件。请使用包内 [制作 SKILL](../SKILL.md) 与实际所装版本 `--help`；旧版信息不代表新功能已部署或模型许可。
+
+## 统一 Agent 委托生产（Unreleased）
+
+延续 0.2.3 的使用体验：通过对话给 Agent 作品需求并明确制作范围，Agent 编写工程；一次作品授权后，运行器在有界预算内驱动现有本机生产阶段。实际审美判断仍由 Agent 观察候选或用户明确核对。工作台是查看窗口，流水线进度与证据来自同一项目，无需额外 LLM API。既有人工确认入口保留，未获委托不自动启动生产。
+
+| 类型 | 创作准备与生产 |
+|---|---|
+| 漫剧 | 小说/原故事 → 分集大纲与台本 → 人物、场景、道具、站位与角色音色 → 背景音乐方向及分镜设计 → 工程 → 本地对白、素材、正式首帧、视频 → 声音合成和交付 |
+| MV | 主题、原创歌词、曲风人声 → 音乐定稿、真实节拍及字幕 → 人物场景、视觉分镜 → 首帧 → 视频 → 音画合成和交付 |
+
+```shell
+python -m ai_studio.cli.production PROJECT authorize --project-revision PROJECT_SHA --spec AUTHORIZATION_JSON
+python -m ai_studio.cli.production PROJECT run RUN_ID
+python -m ai_studio.cli.production PROJECT run-status RUN_ID
+python -m ai_studio.cli.production PROJECT resume RUN_ID
+```
+
+授权 JSON 记录作品、用户请求、限定动作、真实权利、路由/许可、预算、到期时间及新输出。由 Agent 根据本次真实用户委托生成，不能从普通 `project.json` 反推出授权。运行器遇创意判断交回结构化证据，Agent 实际审阅后使用 `decide` 再 `resume`；既有人类审批与受委托 Agent 决策明确区分。原作业不确定时只核验原历史、不能盲重投。授权撤销、超预算、证据不足、未经授权的变更或不能安全继续的异常均明确暂停。新的统一入口不构成模型许可证或远端发布授权；既有创意生成、声音来源、模型许可及质量门禁保留。详见 [制作 SKILL](../SKILL.md) 与 `production --help`。
+
+## 0.11.0 导演生产流程
+
+| 项目类型 | 阶段 |
+|---|---|
+| MV | 原创词曲企划 → 显式音乐路线/候选试听 → 定稿 → 音乐段落/节拍与独立字幕 → 素材与首帧 → 视频 → 质检、成片 |
+| 漫剧 | 剧本、角色和场次 → 素材审批、已有授权对白/配乐 → 首帧 → 视频 → 质检、成片 |
+
+工程始终保存在原目录，不自动搬迁、擦除或覆盖旧作品。普通启动器与工作台应使用同一导演状态及审批证据；首次处理未初始化项目时先明确迁移。旧产物可读取核验，但不能被当成新流程已经批准的候选。
+
+### 音乐候选与定稿
+
+在工程 `music` 字段写入原创歌词/器乐描述、时长、曲风、人声信息等。模型和参数显式选择，不自动下载权重、切换模型、生成或批准。先运行：
+
+```powershell
+python -m ai_studio.cli.music <工程> routes
+python -m ai_studio.cli.music <工程> preflight ace-step-turbo --mode song --seed 123
+python -m ai_studio.cli.music <工程> render ace-step-turbo --mode song --seed 123 --confirm-original --accept-license
+python -m ai_studio.cli.music <工程> status
+```
+
+试听实际候选后，以其 ID 和 SHA-256 明确批准：`python -m ai_studio.cli.music <工程> approve <candidate_id> <sha256>`。
+已有授权工程内 WAV/FLAC/MP3 可用 `import <相对路径> <sha256> --authorized --mode song` 导入；器乐选 instrumental。
+换定稿时必须显式 `--replace --expected-approval-id <当前ID>`，旧审批与素材不被删除，但不再满足当前时间轴。未确认的音乐作业应先 recover；确实查过原队列和历史后才能通过 `abandon <candidate_id> <pending_sha256> --checked-queue-history --reason <原因>` 停止本地跟踪，不表示远端取消，也不自动重投。
+
+| 路线 | 使用方向 |
+|---|---|
+| `ace-step-turbo` | 原有主力歌曲/纯器乐 |
+| `ace-step-xl-turbo` / `ace-step-xl-sft` | 高规格候选，显存和速度需实机核验 |
+| `ace-music-flash` | 新歌曲/器乐候选，[ACE Music](https://acemusic.ai) 社区许可（[权重与条款](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash)） |
+| `minimax-music-3` | 歌曲候选，[MiniMax-Music3](https://huggingface.co/MiniMaxAI/MiniMax-Music3) 社区许可 |
+| `stable-audio-3-medium` / `stable-audio-3-small-music` | 器乐配乐 |
+| `stable-audio-3-small-sfx` | 独立音效候选 |
+
+节点、实际权重文件与许可链接由 `routes` 显示；`preflight` 检验本机真实签名/权重组合，实现支持不意味着本机已安装或已达到成片质量。
+[ACE-Step](https://huggingface.co/ACE-Music/Ace-Step1.5)、[Stable Audio 3](https://github.com/Stability-AI/stable-audio-3) 以及以上所有模型适用各自上游许可；社区许可可能要求收入门槛、用途限制及显著署名/AI 披露。Apache-2.0 仓库许可不替代模型许可。请仅使用本人原创或已获完整授权的音频及歌词。
+
+### 音乐时间轴
+
+`production.timeline.mode = "music"`，工程有固定歌曲定稿后用 `production.flow.sections` 划分歌曲段落；`production.timeline.markers` 用于节拍/小节/乐句标记，`phrases`、`captions` 单独声明，歌词与镜头不强制一对一。按实际定稿的时长编排 shots；24fps、当前 H3 镜头 4–15s，按半开帧区间统一计算切点，不自动变速或补全音轨。可使用下面的受控本地分析生成待核听的节拍/歌词草案，不自动批准。
+
+```powershell
+python -m ai_studio.cli.mv_timeline <工程> plan
+python -m ai_studio.cli.mv_timeline <工程> approve <timeline_id>
+python -m ai_studio.cli.mv_timeline <工程> status
+```
+
+改变所选音轨、音频字节、分镜时槽或字幕后，必须复验并重新批准；重新选回同一旧歌曲也不会自动复活旧审批。
+
+### 自动音乐分析与原生 LoRA
+
+```powershell
+python -m ai_studio.cli.music_analysis <工程> analyze
+python -m ai_studio.cli.music_analysis <工程> analyze --local-asr-model <已安装模型目录>
+python -m ai_studio.cli.music_analysis <工程> show <analysis_id>
+python -m ai_studio.cli.music_analysis <工程> apply <analysis_id> <project_revision> --fields sections markers phrases captions
+```
+
+真实波形计算 onset/节拍候选和估计 BPM，不虚构缺失拍点；仅在证据充分时输出标记。歌词字幕可选已安装的本地 faster-whisper CTranslate2 模型（先运行 `python -m pip install -r requirements/asr.txt` 安装可选依赖，不自动下载或上传）或 `--transcript <工程内JSON>`，JSON 包含 schema_version:1、audio_sha256、approval_id、segments 的 start_seconds/end_seconds/text。实际重复歌词匹配只采用有证据的识别区间，不编造歌词或语义小节。MediaKit 不自动调用。结果只填空白作者字段，保留人工改稿，需独立试听和 `ai_studio.cli.mv_timeline` 审批；换歌、改变工程修订或来源导致旧分析不能应用。
+
+ACE-Step 三条明确基座可显式设置：
+
+```json
+"lora": {
+  "name": "original-style.safetensors",
+  "sha256": "<真实LoRA文件64位SHA256>",
+  "strength": 0.6,
+  "base_route": "ace-step-turbo",
+  "authorize_original_style": true,
+  "accept_adapter_license": true
+}
+```
+
+将 lora 放在 music 中；仅支持原生 ACE decoder PEFT 浮点 A/B 矩阵，所有目标与实际基座形状匹配。只接受本人原创风格、有权使用训练材料及适用许可的已安装权重，拒绝不明来源、艺人模仿用途、非匹配基座、歧义模型目录及 SHA 错误，不自动下载或静默忽略。强度 (0,1]；删除或设 null 为明确关闭，修改 LoRA 或选择不兼容基座会阻断旧配方候选和批准。不支持跨不同项目配方同时定稿；不要修改同名模型文件后继续使用缓存，改用新文件名并重启 ComfyUI 再验。实际模型输出、显存及听感仍须本机小样验证。
+
+### 漫剧声音导演
+
+在原工程内复用声音素材，不新增全局数据库。系列共用音乐可存入 `projects/comic/<剧名>/audio/`，显式导入复制到具体分集，独立试听批准和固定 SHA：
+```powershell
+python -m ai_studio.cli.soundtrack <分集> import <asset_id> <工程内授权音频相对路径> <sha256> --confirm-authorized
+python -m ai_studio.cli.soundtrack <分集> import <asset_id> audio/theme.flac <sha256> --confirm-authorized --series-source
+python -m ai_studio.cli.soundtrack <分集> import-candidate <asset_id> <音乐候选ID> <SHA> --confirm-authorized
+python -m ai_studio.cli.soundtrack <分集> approve-asset <asset_id> <sha256>
+python -m ai_studio.cli.soundtrack <分集> plan
+python -m ai_studio.cli.soundtrack <分集> approve <plan_id>
+python -m ai_studio.cli.soundtrack <分集> mix <plan_id>
+```
+
+作者设置 `production.soundtrack.enabled:true`，添加 cue 时间窗与经批准源：`op`、`ed`、`theme`、`character`、`bgm`、`ambience`、`sfx`、`silence`。按场次/镜头、原音偏移、增益、淡入淡出与重叠渐变设置；依据已批准对白时窗降低音乐/环境声，静默时保留对白。使用 48kHz 精确采样混音，检查峰值和响度，过载不发布。原声与 Cue 绑定摘要，混音批准后统一导演成片只使用这一混音，避免再混一遍对白或旧通用 BGM。具体字段与例子见 [制作指南](PRODUCTION_GUIDE.md)。仅使用本地原创或已授权源，不能以模型许可代替音源授权。
+
+### 视频后期交付
+
+从正式导演导出记录中选择 export_id，执行：
+
+```powershell
+python -m ai_studio.cli.postprocess <工程> plan <export_id> --profile 1080p --fps 60 --method motion --destination output/成片_1080p60.mp4
+python -m ai_studio.cli.postprocess <工程> render <export_id> --profile 1080p --fps 60 --method motion --destination output/成片_1080p60.mp4 --plan-id <plan_id>
+```
+
+传统 Lanczos 放大（横/竖屏 source、1080p、2k、4k）+ FFmpeg 逐镜运动补帧（48/60fps），显式选择方式；原画幅按比例保留、原音轨逐包复制校验、镜头切点不跨镜插值。CPU 路径并非神经网络超分，补帧有可能出现光流伪影，必须审片。真实 1080p 与 48/60fps 编码已小样验证；2K/4K 配置已验证，真实高分辨率编码、速度和实际 GPU 尚待实机。衍生文件不覆盖正式母版，旧无确定切点成片不自动接入。
+
+#### 实验性神经网络 SeedVR2 视频增强
+
+另有显式、受限的 `ai_studio.cli.video_sr` 原生 SeedVR2 技术候选。使用官方 [ComfyUI SeedVR2 指南](https://github.com/Comfy-Org/docs/blob/main/tutorials/utility/seedvr2.mdx) 和 [官方权重](https://huggingface.co/Comfy-Org/SeedVR2)：`models/diffusion_models/seedvr2_3b_int8_convrot.safetensors`（约3.5GB）与 `models/vae/seedvr2_ema_vae_fp16.safetensors`（约0.5GB），本机节点与权重独立预检，不自动下载。
+
+```powershell
+python -m ai_studio.cli.video_sr <工程> preflight <export_id> <shot_id> <width> <height> --offset 0 --frames 48
+python -m ai_studio.cli.video_sr <工程> prepare <export_id> <shot_id> <width> <height> --offset 0 --frames 48 --plan-id <ID>
+python -m ai_studio.cli.video_sr <工程> import <plan_id> <actual_prompt_id> <output_sha256>
+```
+
+单次同一批准镜头的 5～96 帧，保持比例、目标像素及像素帧上限、原帧率；准备原生时间分块 API 图和受控输入，但不自动提交，明确运行原图后仅接受匹配成功 history、原输入、实际文件 SHA/帧数/画幅的候选。原生 H264 无 SAR 标记时仅对精确绑定的静音候选规范方像素元数据，解码像素 SHA 必须保持一致；明确非方像素拒绝。完整短源可保留原 AAC；镜内局部候选静音、记录范围，不能直接当作整片批准的输出。暂不自动批量拼接。官方已有 INT8 黑帧及 [周期性卡顿报告](https://github.com/Comfy-Org/ComfyUI/issues/16591)，因此仍属研究验收路线，必须逐帧、逐镜人工观看，不宣称 RTX5070 12GB 实机已通过。RIFE 等神经补帧需要额外独立工作流和实际权重验收，目前保留已验证的传统逐镜补帧。

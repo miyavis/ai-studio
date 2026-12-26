@@ -27,7 +27,7 @@ def _path_value(media, rel, sha):
     return None
 
 
-def asset_view(root, data, media, problems):
+def asset_view(root, data, media, problems, *, _flow_report=None):
     from ai_studio.core.asset_tasks.dag import _digest, _identity
     from ai_studio.core.asset_tasks.ledger.approval import _snapshot
     from ai_studio.core.asset_tasks.flows.status import _frozen_review
@@ -37,7 +37,10 @@ def asset_view(root, data, media, problems):
     if blocked:
         return {**blocked, "tasks": []}, []
     try:
-        status = asset_status(data, root, include_ledger=True)
+        # _flow_report is a fresh report observed internally by model.py in
+        # this same request, with project/evidence revisions guarded there.
+        # Standalone callers always perform their own verification.
+        status = _flow_report if _flow_report is not None else asset_status(data, root, include_ledger=True)
     except _ERRORS as exc:
         return {"status": "blocked", "tasks": [], "blocked_reasons": [str(exc)]}, []
     candidates = []

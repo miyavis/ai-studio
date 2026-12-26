@@ -4,39 +4,39 @@
 
 本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责查看实际记录；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
 
-> **0.12.0**：MV 和漫剧统一由 Agent 按 Skill 制作，支持分阶段执行和恢复。工作台仅供查看进度、素材与成片。详见 [更新日志](CHANGELOG.md)。
+> **0.12.1**：只读工作台优先展示文稿和分镜，按既有制作与质检记录展示镜头、正式成片和独立交付，不在浏览时重新抽帧。生产 CLI 的审批、逐镜质检和合成校验不变。先读 [制作 SKILL](docs/ai-studio-director/SKILL.md)，完整目录可直接复制安装，详见 [安装说明](docs/ai-studio-director/README.md)；参数按需查 [导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md)，版本记录见 [更新日志](CHANGELOG.md)。
 >
 > **0.11.0 开发验收**：8 条音乐路线与定稿、音乐分析及 LoRA、自由音乐分镜、双流程统一导演、声音 Cue 与视频后期。云端最终回归 947 项（946 通过、1 可选跳过），独立 GPT-6.2 Astra Ultra 完整复验 GO，真实本机模型和产出质量仍须实机核验。
 
 > **0.9.1 基线**：官方 Desktop / Portable / 原生 / 秋叶环境检测、已批准对白音轨独立镜头绑定与口型质检修复凭据、Apache-2.0 许可。云端 771 项离线回归（770 通过、1 可选依赖跳过），Astra Ultra 独立终审 73/73 通过。Windows 启动器、真实 H3/MuseTalk 口型与性能仍待实机验收，正式 DAG 自动提交保持原有审批边界。
 
-> **0.10.0 基线**：可选本机 SKILL 制作控制台。原始 MV/comic 工程、审批账本与 CLI 保持唯一业务来源；无需 LLM API，无云服务或重复数据库。不自动开始渲染或审批。842 项云端离线回归（841 通过、1 项可选依赖跳过），独立高推理终审 GO；Windows/GPU/真实浏览器尚待实机验收。见 [工作台使用指南](docs/WORKBENCH.md)。
+> **0.10.0 基线**：可选本机 SKILL 制作控制台。原始 MV/comic 工程、审批账本与 CLI 保持唯一业务来源；无需 LLM API，无云服务或重复数据库。不自动开始渲染或审批。842 项云端离线回归（841 通过、1 项可选依赖跳过），独立高推理终审 GO；Windows/GPU/真实浏览器尚待实机验收。见 [工作台使用指南](docs/ai-studio-director/references/WORKBENCH.md)。
 
 - 工作台制作时间线分别显示漫剧、MV 的现有核验状态和当前进度；点击节点仅查看对应素材、审批或制作阶段，不自动运行作业或批准。候选对比和生产监控可随时打开。
 
-> **0.8.0 基线**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。既有素材与审核记录保持；使用方法见 [视觉导演工作流](docs/PRODUCTION_GUIDE.md)。
+> **0.8.0 基线**：素材 DAG 与 MV/动画双流程、镜头导演和连续性质检、定向修复、Z-Image + Fun 2602 主力、Krea 2 Turbo 美术、Qwen 2.1 研究备用。既有素材与审核记录保持；使用方法见 [视觉导演工作流](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
-> **0.9.0 可靠性修复**（整合原计划 0.8.1，未独立发布）：静帧候选按实际批准画布验收，错尺寸不入库；所有局部修复按原图/遮罩逐像素核验；实际应用锁定画风和可用负词。素材任务保存提交作业凭据、支持显式恢复，并复用同配方已成功的候选。看板显示可核验的下一步，规划仅在当次调用复用 DAG。详细使用见 [素材指南](docs/ASSET_TASKS_PLAN.md) 与 [视觉导演指南](docs/PRODUCTION_GUIDE.md)。
+> **0.9.0 可靠性修复**（整合原计划 0.8.1，未独立发布）：静帧候选按实际批准画布验收，错尺寸不入库；所有局部修复按原图/遮罩逐像素核验；实际应用锁定画风和可用负词。素材任务保存提交作业凭据、支持显式恢复，并复用同配方已成功的候选。看板显示可核验的下一步，规划仅在当次调用复用 DAG。详细使用见 [素材指南](docs/ai-studio-director/references/ASSET_TASKS_PLAN.md) 与 [视觉导演指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
 ## 0.9.0 新增能力（尚未 Windows GPU 实测）
 
-正式单镜 `render` 重复调用复用候选或报告已提交状态，明确 `new-take` 才重抽；`recover` 只查已记录的原作业 ID。新静帧超分通过 `upscale-plan → upscale-render → upscale-qc → upscale-finish` 派生候选，显式 Kandinsky 2× 原生图（INT8 ConvRot + FLUX VAE，先安装并核对官方权重），不改变已批准的源帧、三模型默认或旧 MV/漫剧入口。ForecastCache 仅提供 `forecast-benchmark` Qwen 研究对照计划，不接入正式路由，不保证提速。详见 [生产指南](docs/PRODUCTION_GUIDE.md)。
+正式单镜 `render` 重复调用复用候选或报告已提交状态，明确 `new-take` 才重抽；`recover` 只查已记录的原作业 ID。新静帧超分通过 `upscale-plan → upscale-render → upscale-qc → upscale-finish` 派生候选，显式 Kandinsky 2× 原生图（INT8 ConvRot + FLUX VAE，先安装并核对官方权重），不改变已批准的源帧、三模型默认或旧 MV/漫剧入口。ForecastCache 仅提供 `forecast-benchmark` Qwen 研究对照计划，不接入正式路由，不保证提速。详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
 ## 生图模型策略（0.8.0）
 
-新建正式视觉项目默认采用 **Z-Image-Turbo + Fun 2602**，优先使用已安装的 Lite 8 步权重（12GB 显存）；文生图、已批准 pose/depth/canny 控制和原生遮罩修复都使用 Z-Image。新项目从 [主力模板](examples/production-zimage/project.json) 起步，素材任务示例的独立任务亦采用该文生图。多参考图/身份锁定尚无等效 Z-Image 路由，Qwen Image 2.1 + Fun 明确作为研究备用，需独立注册和批准；不得因为主力失败自动回退或牺牲已批准的参考图。**Krea 2 Turbo FP8 美术路线已接入**：新工程的示例镜头 5 明确选 `krea-art`；MV/动画独立素材任务可以选择 `asset-art`，用于概念、封面、氛围和风格探索。Krea 不替换主力，不自动回退，不支持未验证的多参考图或结构控制；商业使用须满足社区许可条件。旧项目数据及已固定 SHA 的历史凭据保留，正式生产统一使用当前导演入口；旧工作流不静默替代新路线。Z-Image 和 Fun 2602 官方标注 Apache-2.0；Qwen 2.1 研究许可不自动允许商用，实际使用的全部权重、素材和模型另核验。**实机（RTX 5070 12GB，432×768）**：三模型文生图均成功，Z-Image 12.0s、Krea 8.0s、Qwen 38.6s；Fun 控制和遮罩修复均能输出，但高强度深度/姿态出现人脸缺陷，需逐镜视觉验收。精准遮罩修复黑区像素完全不变。参见 [模型接入说明及实测记录](docs/PRODUCTION_GUIDE.md)。
+新建正式视觉项目默认采用 **Z-Image-Turbo + Fun 2602**，优先使用已安装的 Lite 8 步权重（12GB 显存）；文生图、已批准 pose/depth/canny 控制和原生遮罩修复都使用 Z-Image。新项目从 [主力模板](examples/production-zimage/project.json) 起步，素材任务示例的独立任务亦采用该文生图。多参考图/身份锁定尚无等效 Z-Image 路由，Qwen Image 2.1 + Fun 明确作为研究备用，需独立注册和批准；不得因为主力失败自动回退或牺牲已批准的参考图。**Krea 2 Turbo FP8 美术路线已接入**：新工程的示例镜头 5 明确选 `krea-art`；MV/动画独立素材任务可以选择 `asset-art`，用于概念、封面、氛围和风格探索。Krea 不替换主力，不自动回退，不支持未验证的多参考图或结构控制；商业使用须满足社区许可条件。旧项目数据及已固定 SHA 的历史凭据保留，正式生产统一使用当前导演入口；旧工作流不静默替代新路线。Z-Image 和 Fun 2602 官方标注 Apache-2.0；Qwen 2.1 研究许可不自动允许商用，实际使用的全部权重、素材和模型另核验。**实机（RTX 5070 12GB，432×768）**：三模型文生图均成功，Z-Image 12.0s、Krea 8.0s、Qwen 38.6s；Fun 控制和遮罩修复均能输出，但高强度深度/姿态出现人脸缺陷，需逐镜视觉验收。精准遮罩修复黑区像素完全不变。参见 [模型接入说明及实测记录](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
 ## 镜头导演、构图预演与跨镜质检（0.8.0）
 
-显式 production.camera 可以规划景别、机位、视角、焦距、主体位置和轴线；运行 python -m ai_studio.cli.director <项目目录> previs <镜号> 从三维代理场景导出布局、姿态、深度控制图和审核清单。见 [导演预演示例](examples/director-previs/project.json) 和 [导演指南](docs/PRODUCTION_GUIDE.md)。改机位或场景后的旧图不得继续作为已批准控制图。第 3/4 项新增跨镜参考锁、1/2 张参考与结构控制同图、人工分镜质检清单，以及 `python -m ai_studio.cli.production <项目目录> repair-plan <镜号> <attempt_id> <缺陷>` 只读修复规划。需要实际素材、审核与新计划批准，不能自动保证角色一致性，也不会自动重抽。0.8.0 第 5–8 项增加 `python -m ai_studio.cli.director <项目> dialogue <镜号>` 的对白导演预检，以及 `ai_studio.cli.production` 的 `lip-qc`、`video-qc`、`mouth-repair-plan` / `mouth-repair-apply`。仅分析已批准的现有素材；没有可信嘴部证据时须人工查看；定向合成仅处理已存在的静音修复图像序列，不自动生成口型、音轨或覆盖原候选。H3 原生音画路线仍需实际验收，不能用参考音频宣称原声逐采样复现。本节能力已随 0.8.0 提供，0.11.0 统一入口后仍需明确选用可证明的实际路线。
+显式 production.camera 可以规划景别、机位、视角、焦距、主体位置和轴线；运行 python -m ai_studio.cli.director <项目目录> previs <镜号> 从三维代理场景导出布局、姿态、深度控制图和审核清单。见 [导演预演示例](examples/director-previs/project.json) 和 [导演指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。改机位或场景后的旧图不得继续作为已批准控制图。第 3/4 项新增跨镜参考锁、1/2 张参考与结构控制同图、人工分镜质检清单，以及 `python -m ai_studio.cli.production <项目目录> repair-plan <镜号> <attempt_id> <缺陷>` 只读修复规划。需要实际素材、审核与新计划批准，不能自动保证角色一致性，也不会自动重抽。0.8.0 第 5–8 项增加 `python -m ai_studio.cli.director <项目> dialogue <镜号>` 的对白导演预检，以及 `ai_studio.cli.production` 的 `lip-qc`、`video-qc`、`mouth-repair-plan` / `mouth-repair-apply`。仅分析已批准的现有素材；没有可信嘴部证据时须人工查看；定向合成仅处理已存在的静音修复图像序列，不自动生成口型、音轨或覆盖原候选。H3 原生音画路线仍需实际验收，不能用参考音频宣称原声逐采样复现。本节能力已随 0.8.0 提供，0.11.0 统一入口后仍需明确选用可证明的实际路线。
 
 ## 已有对白音轨的独立镜头闭环（0.9.1）
 
-`python -m ai_studio.cli.dialogue_take <项目> plan <镜号>` 可从已批准 PCM WAV、明确台词时间窗及参考图准备 Pika Ref2VA 的具体 API 图，按镜头绑定原音频，不将旁白送入口型参考。准备素材、检查所选实例的输入、人工执行既有图、校验实际 history 和静音视频、审片及原音轨无损后配为独立步骤。不会自行提交推理或生成声音，不替代已启用正式质量/DAG 闸门的项目。正式镜头的口型修复须绑定实际质检证据和人工缺陷确认；不得自动晋升。详见 [生产指南：对白严格绑定与口型修复](docs/PRODUCTION_GUIDE.md#10-对白与口型导演)。
+`python -m ai_studio.cli.dialogue_take <项目> plan <镜号>` 可从已批准 PCM WAV、明确台词时间窗及参考图准备 Pika Ref2VA 的具体 API 图，按镜头绑定原音频，不将旁白送入口型参考。准备素材、检查所选实例的输入、人工执行既有图、校验实际 history 和静音视频、审片及原音轨无损后配为独立步骤。不会自行提交推理或生成声音，不替代已启用正式质量/DAG 闸门的项目。正式镜头的口型修复须绑定实际质检证据和人工缺陷确认；不得自动晋升。详见 [生产指南：对白严格绑定与口型修复](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#10-对白与口型导演)。
 
 ## 素材任务与 MV / 动画双流程（0.8.0）
 
-`python -m ai_studio.cli.asset_tasks <项目> plan/status/flow` 规划共享资产库、独立任务依赖、批准引用和两种生产流程。明确 `render-plan` ID 后逐任务生成静帧，独立候选审核与批准，`promote --apply` 显式登记并保留原项目备份。未批准或失效的必要素材阻断正式镜头，MV 还须验证已授权现有音轨，动画核对场次及对白意图。看板只建议下一步，绝不自动批准、渲染、合成或上传发布。详见 [素材任务指南](docs/ASSET_TASKS_PLAN.md)、[MV 示例](examples/asset-flow-mv/project.json)、[动画示例](examples/asset-flow-animation/project.json)。
+`python -m ai_studio.cli.asset_tasks <项目> plan/status/flow` 规划共享资产库、独立任务依赖、批准引用和两种生产流程。明确 `render-plan` ID 后逐任务生成静帧，独立候选审核与批准，`promote --apply` 显式登记并保留原项目备份。未批准或失效的必要素材阻断正式镜头，MV 还须验证已授权现有音轨，动画核对场次及对白意图。看板只建议下一步，绝不自动批准、渲染、合成或上传发布。详见 [素材任务指南](docs/ai-studio-director/references/ASSET_TASKS_PLAN.md)、[MV 示例](examples/asset-flow-mv/project.json)、[动画示例](examples/asset-flow-animation/project.json)。
 
 ## 可选本地制作控制台（0.10.0）
 
@@ -63,7 +63,7 @@ python -m ai_studio.cli.production PROJECT run-status RUN_ID
 python -m ai_studio.cli.production PROJECT resume RUN_ID
 ```
 
-授权 JSON 记录作品、用户请求、限定动作、真实权利、路由/许可、预算、到期时间及新输出。由 Agent 根据本次真实用户委托生成，不能从普通 `project.json` 反推出授权。运行器遇创意判断交回结构化证据，Agent 实际审阅后使用 `decide` 再 `resume`；既有人类审批与受委托 Agent 决策明确区分。原作业不确定时只核验原历史、不能盲重投。授权撤销、超预算、证据不足、未经授权的变更或不能安全继续的异常均明确暂停。新的统一入口不构成模型许可证或远端发布授权；既有创意生成、声音来源、模型许可及质量门禁保留。详见 [SKILL](docs/SKILL.md) 与 `production --help`。
+授权 JSON 记录作品、用户请求、限定动作、真实权利、路由/许可、预算、到期时间及新输出。由 Agent 根据本次真实用户委托生成，不能从普通 `project.json` 反推出授权。运行器遇创意判断交回结构化证据，Agent 实际审阅后使用 `decide` 再 `resume`；既有人类审批与受委托 Agent 决策明确区分。原作业不确定时只核验原历史、不能盲重投。授权撤销、超预算、证据不足、未经授权的变更或不能安全继续的异常均明确暂停。新的统一入口不构成模型许可证或远端发布授权；既有创意生成、声音来源、模型许可及质量门禁保留。详见文首制作 SKILL 与 `production --help`。
 
 ## 0.11.0 导演生产流程
 
@@ -152,7 +152,7 @@ python -m ai_studio.cli.soundtrack <分集> approve <plan_id>
 python -m ai_studio.cli.soundtrack <分集> mix <plan_id>
 ```
 
-作者设置 `production.soundtrack.enabled:true`，添加 cue 时间窗与经批准源：`op`、`ed`、`theme`、`character`、`bgm`、`ambience`、`sfx`、`silence`。按场次/镜头、原音偏移、增益、淡入淡出与重叠渐变设置；依据已批准对白时窗降低音乐/环境声，静默时保留对白。使用 48kHz 精确采样混音，检查峰值和响度，过载不发布。原声与 Cue 绑定摘要，混音批准后统一导演成片只使用这一混音，避免再混一遍对白或旧通用 BGM。具体字段与例子见 [制作指南](docs/PRODUCTION_GUIDE.md)。仅使用本地原创或已授权源，不能以模型许可代替音源授权。
+作者设置 `production.soundtrack.enabled:true`，添加 cue 时间窗与经批准源：`op`、`ed`、`theme`、`character`、`bgm`、`ambience`、`sfx`、`silence`。按场次/镜头、原音偏移、增益、淡入淡出与重叠渐变设置；依据已批准对白时窗降低音乐/环境声，静默时保留对白。使用 48kHz 精确采样混音，检查峰值和响度，过载不发布。原声与 Cue 绑定摘要，混音批准后统一导演成片只使用这一混音，避免再混一遍对白或旧通用 BGM。具体字段与例子见 [制作指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。仅使用本地原创或已授权源，不能以模型许可代替音源授权。
 
 ### 视频后期交付
 
@@ -182,21 +182,21 @@ python -m ai_studio.cli.video_sr <工程> import <plan_id> <actual_prompt_id> <o
 1. **已启动的本机 ComfyUI**：支持官方 Desktop、Portable、原生安装和秋叶布局的自动检测；实际所需节点、模型必须另外安装，部分视频/音频图仍使用自定义节点。
 2. **Python 3.10+（推荐 3.12）**：可使用独立 Python，或启动器自动查找。优先级为 studio_python → COMFY_PYTHON → aki_python → 当前监听的 Python → 明确安装目录 → PATH → 有界安装目录探测。
 3. **FFmpeg**：在 PATH 中，或安装 `imageio-ffmpeg`（脚本会自动使用其内置二进制）；`ffprobe` 可选，缺失时回退用 FFmpeg 解析媒体时长。
-4. 可选：`mediakit-cli`（提供 ASR 掐头去尾，缺失时跳过）、`edge-tts`（Qwen3-TTS 失败时的兜底，缺失时脚本会尝试自动安装）。
+4. **可选本地 ASR**：按实际音乐分析路线明确配置 `requirements/asr.txt` 与本机 faster-whisper 权重，或导入授权时间字幕；不自动下载、联网安装或切换模型。旧 `mediakit-cli` 掐头去尾及 `edge-tts` 云端兜底属于历史脚本行为，不是当前正式导演默认；缺节点、权重或声音权利时报告缺项，不擅自安装或走云端。
 
 ## 环境检测
 
-先双击 `scripts/检测ComfyUI.bat`（或运行 `python -m ai_studio.cli.comfy_doctor --json`）。只读检查实际路径、硬件、已识别启动参数和工作流依赖，不安装、不上传、不入队；`ready` 只是依赖预检，并非 GPU 成功或质量验收。详见 [ComfyUI 环境配置与实测方案](docs/COMFYUI_ENVIRONMENT.md)。
+先双击 `scripts/检测ComfyUI.bat`（或运行 `python -m ai_studio.cli.comfy_doctor --json`）。只读检查实际路径、硬件、已识别启动参数和工作流依赖，不安装、不上传、不入队；`ready` 只是依赖预检，并非 GPU 成功或质量验收。详见 [ComfyUI 环境配置与实测方案](docs/ai-studio-director/references/COMFYUI_ENVIRONMENT.md)。
 
 ## 快速开始
 
 首次使用 CLI：在仓库根目录用实际运行 AI Studio 的 Python 执行 `python -m pip install -e . --no-deps`（仅安装本工程的可编辑包，不安装模型或可选依赖）。Windows 的 scripts 启动器会自动设置源码路径，无需安装。工作台或测试依赖分别见 requirements/。本项目依赖仓库根目录的 workflows、config.json 和 projects，使用源码检出，不支持脱离仓库的独立 wheel 部署。
 
-1. 创建/继续实际工程 `projects/mv/<歌曲名>/project.json` 或 `projects/comic/<剧名>/<集>/project.json`，由 Agent 根据创意、剧本/原创音乐企划和已知素材写入；禁止猜测已批准状态。详见 [SKILL](docs/SKILL.md)。
+1. 创建/继续实际工程 `projects/mv/<歌曲名>/project.json` 或 `projects/comic/<剧名>/<集>/project.json`，由 Agent 根据创意、剧本/原创音乐企划和已知素材写入；禁止猜测已批准状态。参见文首制作 SKILL。
 2. 通过 `python -m ai_studio.cli.production <工程> init --kind mv`（漫剧 `comic`）只读预览，确认后以返回 revision 增加 `--project-revision <SHA>` 初始化。保留原工程、旧素材和备份，不自动批准。
-3. 音乐定稿、MV 时间轴审批或动画场次对白确认 → `ai_studio.cli.asset_tasks` 素材任务和审批晋升 → `ai_studio.cli.production <工程> plan`、`review <plan_id>`、`approve <plan_id>`。
-4. 用 `render <shot_id> <plan_id>` 明确渲染单镜，`recover` 仅恢复原作业；核对候选并明确选择首帧、视频，随后由导演台合成。不同阶段修改内容需要按现行计划重新审批。首帧选择：`advance <plan_id> --selection '<镜号到候选ID的JSON对象>'`；进入视频阶段后重新 plan/review/approve。成片：`compose <视频plan_id> --selection '<镜号到视频候选ID的JSON对象>' --destination output/成片.mp4`；目标必须是新文件。Pika H3 可在导演计划中使用已批准的首帧与对应原音频片段，正式 render/recover 走原作业收据；`take-plan / take-prepare / take-stage / take-review / take-import` 保留替代的严格历史核验流程。pi-H3 I2V/FL2VA 需显式选择；FL2VA 需批准真实尾帧，不自动忽略首尾约束。口型效果仍需听看实机小样。
-5. `scripts/启动MV生产.bat`、`scripts/启动漫剧生产.bat`、`python -m ai_studio.cli.run_mv <工程>`、`python -m ai_studio.cli.run_comic <工程>` 使用导演流程的状态和下一步；动画本地 Qwen3-TTS 预阶段或已授权录音的核听绑定见 [生产指南](docs/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)，可选浏览器工作台见 [WORKBENCH](docs/WORKBENCH.md)。
+3. 按文首制作 SKILL 策划音乐定稿、时间轴或台本与对白、素材依赖、创作分镜。完整作品获得真实有限授权后，由 Agent 使用 `production authorize --project-revision <SHA> --spec <完整授权JSON对象>`、`run <run_id>`、`run-status <run_id>`，按实际候选和证据 `decide`、`resume`。在授权与预算内连续推进，不需要用户逐镜操作；已提交但未确认的作业只由 `recover` 查询原 ID/确切历史，不盲重投，合格候选保留。
+4. `plan/review/approve/render/advance/compose` 及 `take-*` 是现有正式低层接口或明确的原作业核验手段；仅在实际 `--help`、计划与批准素材、音频 SHA/窗口、候选选择和授权满足时使用，不能绕过统一运行器的决策/身份门禁。目标为新文件。Pika H3 按实际批准图和明确声画条件生成，画内对白需绑定批准同源音频与发音窗口；MV 完整选定歌曲用于合成，镜头音频参考仅在确切批准的对应路线上有效，不默认注入全部歌曲切片。pi-H3 I2V/FL2VA 需显式选择，FL2VA 绑定批准真实尾帧；口型、画质仍须实机验收。
+5. 原 `scripts/启动MV生产.bat`、`scripts/启动漫剧生产.bat`、`ai_studio.cli.run_mv`、`ai_studio.cli.run_comic` 仅用于兼容入口、状态或低层排障参考，不当作新的全自动作品入口。动画本地 Qwen3-TTS 或授权录音核听绑定见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)，可选只读工作台见 [WORKBENCH](docs/ai-studio-director/references/WORKBENCH.md)。
 
 `projects/`、模型权重、生成媒体和私人配置不纳入版本管理。保留所有历史候选；只在明确选择新候选时启动新作业，未确认作业先查原服务，不盲目重发。
 
@@ -220,6 +220,7 @@ AI_Studio/
 │   ├── integration/          # 集成与流程回归
 │   └── fixtures/             # 测试样例及历史回归夹具（非生产代码）
 ├── docs/                     # 操作、创作规范和导演指南
+│   └── ai-studio-director/   # 可独立复制安装的 Agent Skill（唯一主技能）
 ├── examples/                 # 纯视觉基准示例
 ├── projects/                 # 本地工程、素材及输出（Git 忽略）
 ├── pyproject.toml            # Python 项目与包配置
@@ -241,7 +242,7 @@ AI_Studio/
 | `poll_history_limit` | 批量轮询时 `/history` 的历史条数上限；0 表示不限制 |
 | `task_timeout_sec` / `render_cache.force_shots` | 批量任务等待上限（默认 14400s）；`force_shots` 里的镜号跳过指纹缓存强制重渲（如 `[26, 28]`），其余镜头仍严格按指纹判断，避免全局旁路导致改了提示词却不重渲 |
 | `refine.enabled` / `apply_to` / `steps` / `denoise` | 含 `MiniMaxH3DirectorRefine` 节点的工作流的二采精修开关、范围（`all` 全部 / `climax` 仅高潮）、步数与重绘强度；默认 Pika Ref2VA 六步路径不使用 pi-H3 latent_upscale 精修 |
-| `h3_backend` | 同时控制 MV 与漫剧，默认 `pika_h3_ref2va`：关键帧作为角色/场景参考；漫剧画内对白使用 TTS 作 Ref2VA 口型参考，MV 逐镜裁切歌曲音频作参考。设为 `pi_h3_fl2va` 可回退；漫剧使用 pi-H3 FL2VA 首尾帧，MV 默认使用 pi-H3 I2V。pi-H3 漫剧对白由 H3 原生生成，声线不保证与 TTS 一致 |
+| `h3_backend` | 历史兼容选择项；当前正式 MV 与漫剧以批准 `production` 路线和实际工作流图为准，不由该配置自动换模型或灌入音频。Pika Ref2VA 使用实际批准参考图；画内对白仅在对应正式路线绑定批准同源音频和发音窗口时可尝试口型引导，MV 只在明确选择、实际图已证实的声画路线绑定歌曲区间，普通静音视觉不自动注入音频。pi-H3 I2V/FL2VA 需显式选择和适用的批准帧；不保证真实原声或口型，也不默默回退。 |
 | 工程级 `mv_frame_mode` | 可选 `fl2va`，启用 MV 独立批准首尾图与静音视觉路径；每镜须明确 `keyframe_end_t2i_prompt`，合成时只使用已有授权 `music.source_file` 或 `compose:false`。未设置时不改变默认后端；H3 实际生成尚未验收 |
 | 模型侧：DopeRef LoRA | `models/loras/minimax_h3_DopeRef_lora_diff.safetensors`（3.95 GB）只用于可选的 pi-H3 1.5 FL2VA 工作流，帮助参考锁定；Pika 使用独立的 Ref2VA INT8 + `pika_h3_flex_ref2va_v1_bf16.safetensors` 配置，不加载 DopeRef |
 | `studio_dir` | 预留字段，当前脚本未使用；路径由脚本所在目录推导 |
@@ -255,7 +256,7 @@ AI_Studio/
 - **连不上服务或检测到多个实例**：先启动所需 ComfyUI，在配置中填写其实际地址（若只有一个实例可留空），运行检测后再生产。
 - **缺节点/模型**：先运行 `scripts/检测ComfyUI.bat` 或 `python -m ai_studio.cli.comfy_doctor --workflow <API_JSON>`；按照报告和实际实例共用模型目录检查。不会自动下载或切换模型。
 - **二采 OOM**：先把 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、降低 `refine.steps` / `refine.denoise`。
-- **运行中断 / 部分失败**：脚本会打印逐镜状态汇总（`success` / `failed` / `skipped` / `fallback`）；任一阶段或镜头失败时以退出码 1 结束，启动器（`.bat` / `.ps1`）会把该退出码传给调用方。成功文案只在零失败时打印。详见 [流程与工作流对照](docs/流程与工作流对照.md)。
+- **兼容启动器的运行中断 / 部分失败**：旧低层脚本会打印逐镜状态汇总（`success` / `failed` / `skipped` / `fallback`）；任一阶段或镜头失败时以退出码 1 结束，启动器（`.bat` / `.ps1`）会把该退出码传给调用方。成功文案只在零失败时打印。详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
 ## 测试与文档
 
@@ -270,14 +271,15 @@ python -m unittest discover -s tests/integration
 
 无 GPU / ComfyUI 的环境会跳过依赖真实服务的用例。
 
-- `docs/SKILL.md`：创作阶段契约、`project.json` 字段规范与素材保留规则
-- `docs/AI_漫剧与MV_秋叶整合包终极操作手册.md`：面向创作者的图文操作手册
-- [视觉导演工作流](docs/PRODUCTION_GUIDE.md)：0.9.1 环境、对白、资产、路由、审批、质检、恢复、超分及实机验收范围。
+- 制作 SKILL（文首）：`docs/ai-studio-director/` 是完整可安装目录，涵盖 MV 与漫剧主线、用户授权、验收与交付、按需 references/examples 及许可。现行主技能及按需参考只在该目录中维护。
+- [技能安装与使用](docs/ai-studio-director/README.md)：独立技能安装、真实运行前提及按需参考。
+- [后续方案](docs/ROADMAP.md)：仓库唯一权威研发规划；技能中的后续方案是便携节选。
+- [视觉导演工作流](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)：正式导演环境、对白、资产、路由、审批、质检、恢复、超分及实机验收范围。
 - `CHANGELOG.md`：本分支全部变更记录
 
 ## 流程与工作流核对
 
-详见 [流程与工作流对照](docs/流程与工作流对照.md)。逐镜失败会在当前批次结束后阻止后续阶段，修复失败镜头后可续跑。
+详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md) 的正式路线与工作流定位；兼容启动器的旧逐镜汇总不是当前委托生产的状态。在当前授权与计划下保留已通过候选，按原作业 ID 恢复或显式返工失败镜头。
 
 ## 0.4.0：低抽卡制作（可选质量模式）
 
@@ -369,7 +371,7 @@ python -m ai_studio.cli.review_shots <项目目录> approve-storyboard <正式�
 ### 已有素材与故障恢复
 
 - MV 时间轴按实际带词镜头进行匹配，允许无前奏；对齐失败时不输出缺镜或总时长不符的切点。音频质检失败不会删除已有原文件或上次有效音轨。
-- 漫剧旧项目的未绑定配音不会自动混入成片。通过当前 `ai_studio.cli.director_voice` 的 `import-audio` 导入已有授权录音，核听并用 `approve` 绑定当前台词与发声窗口；见[生产指南](docs/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)。旧 `--confirm-voice` 不属于当前导演入口。
+- 漫剧旧项目的未绑定配音不会自动混入成片。通过当前 `ai_studio.cli.director_voice` 的 `import-audio` 导入已有授权录音，核听并用 `approve` 绑定当前台词与发声窗口；见[生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)。旧 `--confirm-voice` 不属于当前导演入口。
 - ComfyUI 历史记录截断时会按未完成任务 ID 限频补查，不重复提交；允许在仓库外使用项目路径。
 
 
@@ -393,7 +395,7 @@ python -m ai_studio.cli.production <项目目录> qc --shot 1
 python -m ai_studio.cli.production <项目目录> report
 ```
 
-审批与当前项目、素材和模板版本绑定；技术失败不能跳过，候选与原素材不会被覆盖。控制图和遮罩需实际连接受支持的 ComfyUI 图。本机 ComfyUI 0.50.0 已完成常规图、单/双/三/四参考图、两类遮罩修复、姿态/深度/边缘控制小样及静态视频兼容验证；[60 秒纯视觉基准](examples/production-benchmark/project.json) 不代表已生成完整成片，H3 演出与口型未验收。详见 [导演指南](docs/PRODUCTION_GUIDE.md)。
+审批与当前项目、素材和模板版本绑定；技术失败不能跳过，候选与原素材不会被覆盖。控制图和遮罩需实际连接受支持的 ComfyUI 图。本机 ComfyUI 0.50.0 已完成常规图、单/双/三/四参考图、两类遮罩修复、姿态/深度/边缘控制小样及静态视频兼容验证；[60 秒纯视觉基准](examples/production-benchmark/project.json) 不代表已生成完整成片，H3 演出与口型未验收。详见 [导演指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
 ## 版本发布
 

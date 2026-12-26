@@ -54,6 +54,9 @@ def _page(root, plan):
     if 'continuity_review' in plan:
         page.append('<h2>跨镜连续性审核</h2><p>锁定已审参考输入和作者记录的镜头状态，不代表自动识别成片角色或服装。</p><pre>'
                     + esc(json.dumps(plan['continuity_review'], ensure_ascii=False, sort_keys=True, indent=2)) + '</pre>')
+    if plan.get("video_carry_forward"):
+        page.append('<h2>Explicit original Pika candidates to carry forward</h2><p>Only these exact historical candidates may be adopted; this is not final video selection approval.</p><pre>'
+                    + esc(json.dumps(plan["video_carry_forward"],ensure_ascii=False,sort_keys=True,indent=2)) + '</pre>')
     cache = {}
     for record in plan['shots']:
         assets = record['assets']

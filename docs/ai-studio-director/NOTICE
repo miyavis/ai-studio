@@ -1,0 +1,27 @@
+AI Studio
+Copyright 2026 miyavis and AI Studio contributors
+
+This project includes project-authored source code, documentation, and workflow
+configuration released under the Apache License, Version 2.0, to the extent
+the project authors hold rights to license them.
+
+Third-party models, model weights, ComfyUI, custom nodes, dependencies, external
+workflow components, datasets, and media retain their respective upstream
+licenses and terms. The project license does not grant rights in those materials
+or in user-provided or generated project assets. See the upstream documentation
+and references/PRODUCTION_GUIDE.md for model and workflow information.
+
+Music routing acknowledges the model authors and ComfyUI's upstream workflow
+documentation. Model weights are not included in AI Studio:
+- ACE-Step: https://github.com/ACE-Music/ACE-Step-1.5
+- ACE Music: https://acemusic.ai (https://huggingface.co/ACE-Music/ACE-Music-V1-Flash)
+- MiniMax-Music3: https://huggingface.co/MiniMaxAI/MiniMax-Music3
+- Stability AI Stable Audio 3: https://github.com/Stability-AI/stable-audio-3
+- ComfyUI workflow templates: https://github.com/Comfy-Org/workflow_templates
+
+Review model-specific licensing, mandatory attribution/disclosure and usage
+restrictions before selecting a route. This repository does not grant model or
+training-data rights and does not claim that any generated audio is cleared
+for every intended use.
+
+This NOTICE is informational and does not modify the Apache License.

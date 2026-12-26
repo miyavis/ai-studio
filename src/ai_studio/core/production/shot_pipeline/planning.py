@@ -116,6 +116,8 @@ def _context(project_dir, *, _image_contracts=None, _reuse_asset_snapshot=False)
             'shots': records}
     if director:
         plan['director_phase'] = director['phase']
+        if "video_carry_forward" in director:
+            plan["video_carry_forward"] = director["video_carry_forward"]
         if director_snapshot is not None:
             plan['director_storyboard'] = {'frames_id': director_snapshot['id'],
                                            'still_plan_id': director_snapshot['plan']['plan_id']}

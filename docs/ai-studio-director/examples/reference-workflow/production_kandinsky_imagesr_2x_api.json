@@ -1,0 +1,18 @@
+{
+  "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors", "weight_dtype": "default"}},
+  "2": {"class_type": "VAELoader", "inputs": {"vae_name": "ae.safetensors"}},
+  "3": {"class_type": "LoadImage", "inputs": {"image": "approved.png"}},
+  "4": {"class_type": "ImageScaleBy", "inputs": {"image": ["3", 0], "upscale_method": "bicubic", "scale_by": 2.0}},
+  "5": {"class_type": "SplitImageToTileList", "inputs": {"image": ["4", 0], "tile_width": 1024, "tile_height": 1024, "overlap": 256}},
+  "6": {"class_type": "GetImageSize", "inputs": {"image": ["4", 0]}},
+  "7": {"class_type": "VAEEncode", "inputs": {"pixels": ["5", 0], "vae": ["2", 0]}},
+  "8": {"class_type": "ConditioningEmpty", "inputs": {}},
+  "9": {"class_type": "BasicGuider", "inputs": {"model": ["1", 0], "conditioning": ["8", 0]}},
+  "10": {"class_type": "KandinskyImageSRScheduler", "inputs": {"scale": 2.0, "creativity": 2.0}},
+  "11": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+  "12": {"class_type": "DisableNoise", "inputs": {}},
+  "13": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["12", 0], "guider": ["9", 0], "sampler": ["11", 0], "sigmas": ["10", 0], "latent_image": ["7", 0]}},
+  "14": {"class_type": "VAEDecode", "inputs": {"samples": ["13", 0], "vae": ["2", 0]}},
+  "15": {"class_type": "ImageMergeTileList", "inputs": {"image_list": ["14", 0], "final_width": ["6", 0], "final_height": ["6", 1], "overlap": 256}},
+  "16": {"class_type": "SaveImage", "inputs": {"images": ["15", 0], "filename_prefix": "approved_upscale"}}
+}

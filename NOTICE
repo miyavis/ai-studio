@@ -9,7 +9,7 @@ Third-party models, model weights, ComfyUI, custom nodes, dependencies, external
 workflow components, datasets, and media retain their respective upstream
 licenses and terms. The project license does not grant rights in those materials
 or in user-provided or generated project assets. See the upstream documentation
-and docs/PRODUCTION_GUIDE.md for model and workflow information.
+and docs/ai-studio-director/references/PRODUCTION_GUIDE.md for model and workflow information.
 
 Music routing acknowledges the model authors and ComfyUI's upstream workflow
 documentation. Model weights are not included in AI Studio:

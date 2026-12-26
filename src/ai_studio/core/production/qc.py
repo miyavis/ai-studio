@@ -12,12 +12,14 @@ import math
 import re
 import subprocess
 from collections import Counter, defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from fractions import Fraction
 from pathlib import Path, PureWindowsPath
 from statistics import fmean
 from typing import Any
 
-from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin
+from ai_studio.core.media.utils import configured_media_binary, ffmpeg_bin, ffprobe_bin
 from .repair_review import manual_review
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -26,6 +28,31 @@ VIDEO_FORMATS = {".mp4": "mov", ".mov": "mov", ".mkv": "matroska", ".webm": "mat
 _SAMPLE_SIZE = (64, 36)
 _CURRENCY = re.compile(r"[A-Z]{3}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+_QC_TOOLS = ContextVar("ai_studio_qc_tools", default=None)
+
+
+def qc_toolchain():
+    """Resolve operator-configured QC tools independently of delivery encoders."""
+    return (configured_media_binary("AI_STUDIO_QC_FFMPEG", ffmpeg_bin),
+            configured_media_binary("AI_STUDIO_QC_FFPROBE", ffprobe_bin))
+
+
+@contextmanager
+def use_qc_toolchain(tools):
+    token = _QC_TOOLS.set(tools)
+    try:
+        yield
+    finally:
+        _QC_TOOLS.reset(token)
+
+
+def qc_toolchain_pin(tools):
+    """Pin actual executables, not machine-specific paths, without altering QC results."""
+    if not all(tools):
+        raise FileNotFoundError("QC requires both FFmpeg and ffprobe; configure AI_STUDIO_QC_FFMPEG / AI_STUDIO_QC_FFPROBE")
+    return {name: sha256_file(Path(path)) for name, path in zip(("ffmpeg_sha256", "ffprobe_sha256"), tools)}
 
 
 def project_path(project_dir, value) -> tuple[Path, str]:
@@ -91,7 +118,8 @@ def _run(args, *, timeout=15):
 
 
 def _probe_video(path: Path) -> dict:
-    probe = ffprobe_bin()
+    selected = _QC_TOOLS.get()
+    probe = selected[1] if selected is not None else configured_media_binary("AI_STUDIO_QC_FFPROBE", ffprobe_bin)
     if not probe:
         raise FileNotFoundError("未找到 ffprobe，无法确认视频的画面大小和时长")
     # Force known container demuxers rather than opening arbitrary playlists/documents.
@@ -119,7 +147,8 @@ def _probe_video(path: Path) -> dict:
 
 
 def _sample_video(path: Path, duration: float, count: int) -> list[bytes]:
-    ffmpeg = ffmpeg_bin()
+    selected = _QC_TOOLS.get()
+    ffmpeg = selected[0] if selected is not None else configured_media_binary("AI_STUDIO_QC_FFMPEG", ffmpeg_bin)
     if not ffmpeg:
         raise FileNotFoundError("未找到 FFmpeg，无法检查视频帧")
     width, height = _SAMPLE_SIZE

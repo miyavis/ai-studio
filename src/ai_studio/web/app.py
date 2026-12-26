@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
+from concurrent.futures import Future
 import json
 import secrets
 import threading
@@ -40,6 +42,8 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
     event_slots = threading.BoundedSemaphore(8)
     cache_lock = threading.Lock()
     cached_monitor = {"at": -1000.0, "data": None}
+    recent_reads = OrderedDict()
+    reading = {}
 
     @app.middleware("http")
     async def security(request: Request, call_next):
@@ -49,6 +53,10 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
         response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
             response.headers[name] = value
+        # Only the bundled, non-user icon may be cached; API/project evidence
+        # and every other response keep the default no-store trust boundary.
+        if request.url.path == "/favicon.ico" and response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=86400"
         return response
 
     def safe_error(exc):
@@ -77,6 +85,10 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
     def home():
         return FileResponse(STATIC / "index.html", media_type="text/html")
 
+    @app.api_route("/favicon.ico", methods=["GET", "HEAD"])
+    def favicon():
+        return FileResponse(STATIC / "favicon.ico", media_type="image/vnd.microsoft.icon")
+
     # Only repo-owned assets are hosted here, not project review HTML.
     app.mount("/static", StaticFiles(directory=STATIC, follow_symlink=False), name="static")
 
@@ -95,9 +107,55 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
         advisory = invoke(next_actions, data, path)
         return {**data, "next_actions": advisory, "next_status": "needs_action" if advisory else "no_advice"}
 
+    @app.get("/api/project/outline")
+    def outline(project: str, recent: bool = False):
+        path = project_path(project)
+        data = invoke(read_model.project_outline, path)
+        # Optional display only. Never use this copy for a full read or a media check.
+        if recent:
+            with cache_lock:
+                previous = recent_reads.get(path)
+            if previous:
+                at, revision, observation, body = previous
+                if (time.monotonic() - at < 180 and revision == data["revision"]
+                        and invoke(read_model.observation_revision, path) == observation):
+                    data["recent"] = json.loads(body)
+        return data
+
     @app.get("/api/project")
-    def snapshot(project: str):
-        return with_next(project_path(project))
+    def snapshot(project: str, if_observed: str | None = None):
+        path = project_path(project)
+        # Only background viewers with an existing snapshot opt in. Explicit
+        # refresh and first reads always run the full evidence checks.
+        stamp = invoke(read_model.observation_revision, path)
+        if if_observed and len(if_observed) == 64 and stamp == if_observed:
+            return {"unchanged": True, "observation_revision": if_observed}
+        # A tab reload can leave an expensive read running after its HTTP client
+        # disconnects. Share only an overlapping read of the same project state.
+        key = (path, stamp)
+        with cache_lock:
+            pending = reading.get(key)
+            if pending is None:
+                reading[key] = future = Future()
+        if pending is not None:
+            return pending.result()
+        try:
+            data = with_next(path)
+            response = JSONResponse(data)
+            if stamp == data.get("observation_revision") and len(response.body) <= 3 << 20:
+                with cache_lock:
+                    recent_reads[path] = (time.monotonic(), data["revision"], stamp, response.body)
+                    recent_reads.move_to_end(path)
+                    while len(recent_reads) > 4:
+                        recent_reads.popitem(last=False)
+            future.set_result(response)
+            return response
+        except BaseException as exc:
+            future.set_exception(exc)
+            raise
+        finally:
+            with cache_lock:
+                reading.pop(key, None)
 
     @app.get("/api/next")
     def next_step(project: str):

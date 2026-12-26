@@ -1,5 +1,5 @@
 import {
-  button, details, element as e, empty, fact, formatTime, labeled, list,
+  button, details, element as e, empty, formatTime, labeled, list,
   media, record, sectionTitle, selectInput, status, val,
 } from "./studio-dom.js";
 
@@ -7,6 +7,7 @@ import {soundtrackControls} from "./studio-soundtrack.js";
 import {audioConfirm} from "./studio-audio-confirm.js";
 import {analysisControls} from "./studio-music-analysis.js";
 import {loraControls} from "./studio-music-lora.js";
+import {orderedShots} from "./studio-order.js";
 
 const SHA = /^[0-9a-f]{64}$/;
 const ID = /^[0-9a-f]{32}$/;
@@ -33,9 +34,61 @@ function external(label, value) {
   return href ? e("a", {href, target:"_blank", rel:"noopener noreferrer"}, label) : null;
 }
 
+const lines = value => typeof value === "string" ? value.trim() : list(value).filter(x=>typeof x==="string").join("\n").trim();
+const clock = seconds => formatTime(seconds).replace(/\.00$/, "");
+
 function musicRecipe(ctx) {
-  const spec=record(ctx.state.snapshot.project?.music);
-  return e("section",{className:"panel section-gap"},sectionTitle("当前音乐配方","读取项目实际保存的音乐参数。"),details("音乐配方与 LoRA",spec,{open:true}));
+  const {lyrics, ...spec} = record(ctx.state.snapshot.project?.music);
+  return Object.keys(spec).length ? details("音乐参数与 LoRA",spec) : null;
+}
+
+function songFacts(spec) {
+  const facts = [spec.duration > 0 && Number.isFinite(spec.duration) && `目标 ${clock(spec.duration)}`,
+    spec.bpm > 0 && `${spec.bpm} BPM`, lines(spec.keyscale)].filter(Boolean);
+  return facts.length ? e("div",{className:"song-facts"},facts.map(item=>e("span",{},item))) : null;
+}
+
+function lyricsView(words) {
+  const parts = [];
+  for (const line of words.split(/\r?\n/)) {
+    if (/^\s*\[[^\]]+\]\s*$/.test(line)) parts.push({title:line.trim().slice(1,-1), body:[]});
+    else {
+      if (!parts.length) parts.push({body:[]});
+      parts.at(-1).body.push(line);
+    }
+  }
+  return e("section",{className:"panel song-lyrics"},e("h3",{},"歌词 / 器乐意图"),
+    parts.map(({title,body},index)=>e("div",{"data-view-key":`lyric-${index}`},
+      title ? e("strong",{},title) : null,e("p",{},body.join("\n").trim()))));
+}
+
+function creativeView(snapshot) {
+  const project = record(snapshot.project), brief = record(project.creative_brief), spec = record(project.music);
+  const words = lines(spec.lyrics) || lines(project.lyrics);
+  const characters = Object.entries(record(brief.characters)).filter(([,value])=>lines(value));
+  const story = lines(brief.story).split("\n").filter(Boolean);
+  const visual = lines(brief.visual_direction) || lines(project.style_suffix);
+  const idea = lines(brief.perspective) || lines(project.synopsis) || lines(project.description) || lines(project.theme);
+  const meeting = record(brief.meeting);
+  const setting = [meeting.date,meeting.game,meeting.map,meeting.location].map(lines).filter(Boolean);
+  return e("div",{className:"song-view"},sectionTitle("创意与歌词",null,songFacts(spec)),
+    e("div",{className:"song-columns"},
+      e("article",{className:"panel song-brief"},
+        e("h3",{},val(snapshot.title,"作品构思")),
+        idea ? e("p",{},idea) : null,
+        setting.length ? e("p",{className:"muted"},setting.join(" · ")) : null,
+        characters.length ? e("dl",{},characters.map(([key,value])=>[
+          e("dt",{},key==="male"?"男主":key==="female"?"女主":key),e("dd",{},lines(value))])) : null,
+        story.length ? [e("h3",{},"故事脉络"),e("ol",{},story.map((step,i)=>{
+          const split = step.indexOf("｜");
+          return e("li",{},e("strong",{},split>0?step.slice(0,split):String(i+1)),e("span",{},step.slice(split+1)));
+        }))] : null,
+        visual ? [e("h3",{},"画面设计"),e("p",{},visual)] : null,
+        lines(brief.ending) ? [e("h3",{},"尾镜"),e("p",{},lines(brief.ending))] : null,
+        lines(brief.rituals) ? details("日常细节",lines(brief.rituals)) : null,
+        lines(spec.tags) ? e("details",{className:"raw-details",open:!story.length && !idea ? "" : null},
+          e("summary",{},"曲风与演唱"),e("p",{},lines(spec.tags))) : null),
+      words ? lyricsView(words) : null));
 }
 
 function generateControls(ctx) {
@@ -363,44 +416,154 @@ function musicTimeline(ctx) {
       : e("p", {className:"muted"}, ctx.viewer ? (selected?"当前定稿尚无可核验时间轴。":"授权音频定稿尚未记录。") : selected ? "可保留草稿，先修正章节覆盖或镜长。" : "先试听并锁定一首完整授权音频。"));
 }
 
+function songTimeline(ctx,audio) {
+  const {snapshot}=ctx.state;
+  const mode = record(snapshot.music_timeline), timeline = record(mode.timeline);
+  const shots = new Map(list(snapshot.shots).map(row=>[row.shot_id,row]));
+  const groups = [
+    ["歌词",timeline.captions,r=>r.text],
+    ["乐句",timeline.phrases,r=>r.label ?? r.id],
+    ["拍点与情绪",timeline.markers,r=>r.label ?? CUE[r.kind]],
+    ["正式镜头",timeline.shots,r=>{
+      const shot = shots.get(r.shot_id);
+      return [`镜 ${String(r.shot_id).padStart(2,"0")}`,lines(shot?.title) || lines(shot?.description)].filter(Boolean).join(" · ");
+    }],
+  ].filter(([,rows])=>list(rows).length);
+  const sections = list(timeline.sections);
+  const panel = e("div"), picks = e("div",{className:"song-switch","aria-label":"时间轴内容",role:"group"});
+  let chapterRows = [], cueRows = [];
+  function highlight() {
+    const now = audio?.currentTime ?? 0;
+    for (const cue of [...chapterRows,...cueRows]) {
+      const active = now>=cue.start && now<cue.end;
+      if (cue.active!==active) {
+        cue.active = active;
+        cue.node.setAttribute("aria-current",active?"time":"false");
+      }
+    }
+  }
+  function cues(rows,title,host) {
+    return e("ol",{className:"song-cues"},rows.slice(0,MAX_CUES).map((row,i)=>{
+      const start = row.start_seconds ?? row.time;
+      const end = row.end_seconds ?? rows[i+1]?.time ?? Infinity;
+      const canSeek = audio && Number.isFinite(start);
+      const node = e(canSeek?"button":"div",canSeek?{type:"button",title:Number.isFinite(end)?`试听 ${clock(start)}–${clock(end)}`:"从这里试听",on:{click:()=>{
+        audio.currentTime = start;
+        highlight();
+        audio.play()?.catch(()=>{});
+      }}}:{},e("time",{},clock(start)),e("span",{},val(title(row),"时间点")));
+      host.push({start,end,node});
+      const jump=row.shot_id!=null && shots.has(row.shot_id) && ctx.showShot;
+      return e("li",{className:jump?"with-shot":undefined},node,
+        jump ? button("看分镜",()=>ctx.showShot(row.shot_id),{"aria-label":"查看镜头 "+row.shot_id}) : null);
+    }));
+  }
+  const chapters = sections.length ? e("div",{},e("h3",{},`章节 · ${sections.length}`),
+    cues(sections,r=>r.label ?? r.id,chapterRows)) : null;
+  function select(index) {
+    const [label,rows,title] = groups[index];
+    ctx.state.songGroup=label;
+    buttons.forEach((node,i)=>node.setAttribute("aria-pressed",String(i===index)));
+    cueRows = [];
+    panel.replaceChildren(cues(rows,title,cueRows));
+    highlight();
+  }
+  const buttons = groups.map(([label,rows],i)=>button(`${label} ${rows.length}`,()=>select(i)));
+  picks.append(...buttons);
+  if (groups.length) select(Math.max(0,groups.findIndex(([label])=>label===ctx.state.songGroup)));
+  if (audio) audio.addEventListener("timeupdate",highlight);
+  return e("section",{className:"panel"},
+    sectionTitle("乐句、节拍和分镜",null,mode.status ? status(mode.status) : null),
+    mode.reason ? e("p",{className:"muted"},val(mode.reason)) : null,
+    sections.length || groups.length ? e("div",{className:"song-columns song-timing"},chapters,
+      groups.length ? e("div",{},picks,panel) : null)
+      : !mode.reason ? e("p",{className:"muted"},"尚无可查看的音乐时间轴。") : null);
+}
+
+function listeningView(ctx) {
+  const {snapshot,projectId} = ctx.state;
+  const model = record(snapshot.music), selected = model.selected;
+  const alternatives = list(model.candidates).filter(row=>!selected || row.candidate_id!==selected.candidate_id);
+  const audio = listen(projectId,selected,"none");
+  const route = row=>list(model.routes).find(r=>r.route_id===row.route_id)?.label ?? val(row.route_id,"导入音频");
+  const choices = alternatives.slice(0,100).map(row=>e("div",{className:"song-choice","data-view-key":row.candidate_id},
+    e("div",{className:"tag-row"},e("strong",{},route(row)), status(row.stale?"stale":row.state),
+      row.duration ? e("span",{className:"muted"},clock(row.duration)) : null),
+    listen(projectId,row,"none"),details("版本信息",{candidate_id:row.candidate_id,seed:row.seed,mode:row.mode,lora:row.lora})));
+  return e("div",{className:"song-view"},sectionTitle("音乐与节拍",null,songFacts(record(snapshot.project?.music))),
+    e("section",{className:"panel"},
+      e("div",{className:"song-choice"},
+        e("div",{className:"tag-row"},e("h3",{},selected?"当前定稿":"试听与定稿"),
+          selected ? [e("span",{},route(selected)),e("strong",{},clock(selected.duration))] :
+            status(model.active_approval_id?"stale":model.status==="blocked"?"blocked":"missing")),
+        audio),
+      model.reason ? e("p",{className:"muted"},val(model.reason)) : null,
+      choices.length ? (selected ? e("details",{className:"raw-details"},e("summary",{},`其他候选 · ${choices.length}`),choices) : choices)
+        : !selected && !model.reason ? e("p",{className:"muted"},"暂无可试听的音乐候选。") : null,
+      musicRecipe(ctx)),
+    songTimeline(ctx,audio),
+    list(snapshot.music_analysis?.analyses).length || snapshot.music_analysis?.reason ?
+      e("details",{className:"panel"},e("summary",{},"音乐分析草稿"),analysisControls(ctx,snapshot)) : null);
+}
+
+function voiceRecording(project,file,audio) {
+  if (!file || audio?.approved!==true || !SHA.test(audio.sha256??"") ||
+      (file.sha256!=null && file.sha256!==audio.sha256)) return null;
+  const player = media(project,file,{sha256:audio.sha256,preload:"none"});
+  if (!player) return null;
+  const state = e("small",{},file.sha256?"录音已绑定并与素材摘要一致":"录音已绑定，播放时核验");
+  player.addEventListener("loadedmetadata",()=>{state.textContent="录音已核验";});
+  player.addEventListener("error",()=>{state.textContent="";});
+  return e("div",{},player,state);
+}
+
 function dialogueOverview(ctx) {
   const snapshot=ctx.state.snapshot;
-  const rows = list(snapshot.shots).filter(shot => shot?.narration ||
-    (shot?.production?.dialogue?.mode && shot.production.dialogue.mode !== "none"));
-  return e("section", {className:"panel section-gap"},
-    sectionTitle("台词与配音", ctx.viewer?"显示已登记镜头预案、录音绑定和发声时窗；不代替完整剧本。":"以下来自已登记镜头预案，不是完整剧本的代替品。配音候选由导演语音 CLI 准备及核听；实际录音批准与绑定后才能用于正式制作。"),
-    rows.length ? rows.map(shot => {
-      const dialogue = record(shot.production?.dialogue);
-      const bound=list(snapshot.flow?.intent?.timeline?.shots).find(item=>item.shot_id===shot.shot_id)?.dialogue;
-      const audio=bound?.audio;
-      const attached=audio?.approved===true && SHA.test(audio.sha256??"") &&
-        list(snapshot.media).find(row=>row.kind==="audio" && row.path===audio.path && row.sha256===audio.sha256);
-      const windows=list(bound?.windows);
-      return e("article", {className:"asset-task-row"},
-        e("span", {}, `镜 ${String(shot.shot_id).padStart(2,"0")} · ${val(dialogue.speaker ?? shot.speaker,"未标说话人")}`),
-        e("small", {}, val(shot.narration, "未登记台词")),
-        ctx.viewer ? [
-          e("small",{className:"muted"},attached?"录音已绑定并与素材摘要一致":"录音未核验或未登记可试听素材"),
-          attached?media(ctx.state.projectId,attached,{sha256:audio.sha256,preload:"none"}):null,
-          windows.length?details("已记录发声时窗",windows):e("small",{className:"muted"},"未登记发声时窗")
-        ]:e("small", {className:"muted"}, "实际录音与时窗以导演审批证据为准"));
-    }) : e("p", {className:"muted"}, "当前没有需要配音的已登记镜头。"));
+  const rows = orderedShots(snapshot.shots).filter(shot => shot?.narration ||
+    ["dialogue","voiceover","singing"].includes(shot?.production?.dialogue?.mode));
+  const bindings = new Map(list(snapshot.flow?.intent?.timeline?.shots).map(row=>[row.shot_id,row.dialogue]));
+  const files = new Map(list(snapshot.media).filter(row=>row.kind==="audio").map(row=>[row.path,row]));
+  const cards = rows.map(shot=>{
+    const dialogue = record(shot.production?.dialogue);
+    const speaker = val(dialogue.speaker ?? shot.speaker,"未标说话人");
+    const bound = bindings.get(shot.shot_id), audio = bound?.audio;
+    const recording = ctx.viewer && voiceRecording(ctx.state.projectId,files.get(audio?.path),audio);
+    const windows = list(bound?.windows).map(w=>`${w.start_seconds}–${w.end_seconds} 秒`);
+    const mode = {voiceover:"画外音",dialogue:"对白",singing:"演唱"}[dialogue.mode];
+    const label="镜 "+String(shot.shot_id).padStart(2,"0");
+    const node = e("article",{className:"voice-line","data-view-key":`voice-${shot.shot_id}`},
+      e("div",{},ctx.showShot && Number.isInteger(shot.shot_id) ?
+        button(label,()=>ctx.showShot(shot.shot_id),{title:"查看分镜"}) : e("small",{},label),e("strong",{},speaker)),
+      e("div",{},e("p",{},val(shot.narration,"未登记台词")),
+        e("small",{},[mode,lines(shot.emotion),shot.duration>0?`镜长 ${shot.duration} 秒`:null].filter(Boolean).join(" · ")),
+        ctx.viewer && windows.length ? e("small",{},"已记录发声时窗 · ",windows.join("、")) : null),
+      ctx.viewer ? recording || e("small",{},audio?"录音未核验":"暂无录音") : null);
+    return {node,speaker,recording};
+  });
+  const speakers = [...new Set(cards.map(row=>row.speaker))];
+  const current=speakers.length>1 && speakers.includes(ctx.state.speaker) ? ctx.state.speaker : null;
+  for (const row of cards) row.node.hidden=current!==null && row.speaker!==current;
+  const filters = [null,...speakers].map((speaker,index)=>button(speaker ?? "全部",()=>{
+    ctx.state.speaker=speaker;
+    filters.forEach((btn,i)=>btn.setAttribute("aria-pressed",String(i===index)));
+    for (const row of cards) {
+      row.node.hidden = speaker!==null && row.speaker!==speaker;
+      if (row.node.hidden) row.node.querySelector?.("audio")?.pause();
+    }
+  },{"aria-pressed":String(speaker===current)}));
+  return e("section",{className:"panel song-view"},
+    sectionTitle("对白与配音",null,cards.length ? e("span",{className:"muted"},
+      `${speakers.length} 位说话人 · ${cards.length} 镜`,ctx.viewer?` · 录音绑定 ${cards.filter(row=>row.recording).length} 镜`:"") : null),
+    speakers.length>1 ? e("div",{className:"song-switch",role:"group","aria-label":"按说话人筛选"},filters) : null,
+    cards.length ? cards.map(row=>row.node) : e("p", {className:"muted"}, "当前没有需要配音的已登记镜头。"));
 }
 
 export function renderDialogueStage(ctx) {
-  return e("div",{},sectionTitle("对白与配音",ctx.viewer?"查看对白与实际已绑定录音；配乐不替代对白。":"先核听台词录音并锁定真实时长，再进入正式镜头计划；配乐不能代替对白。"),
-    dialogueOverview(ctx));
+  return dialogueOverview(ctx);
 }
 
 export function renderConcept(ctx) {
-  const s = ctx.state.snapshot;
-  const spec = record(s.project?.music);
-  const words = typeof spec.lyrics === "string" ? spec.lyrics : list(spec.lyrics).join("\n");
-  return e("article",{className:"panel"},sectionTitle("创意与歌词",ctx.viewer?"查看主题、曲风、歌词、视觉概念与目标长度的当前草稿。":"请与导演 Agent 核对作品主题、曲风、歌词、视觉概念和目标长度；这里只读取当前作者草稿。"),
-    e("dl",{className:"fact-list"},fact("作品",s.title),fact("曲风",spec.tags),fact("目标时长（秒）",spec.duration),
-      fact("视觉概念",s.project?.style_suffix ?? s.project?.description)),
-    e("h3",{},"歌词 / 器乐意图"),e("pre",{},words || "尚未登记"),
-    e("p",{className:"muted"},ctx.viewer?"音乐候选与定稿另见音乐阶段。":"下一步进入音乐候选试听与定稿。"));
+  return creativeView(ctx.state.snapshot);
 }
 
 export function renderSoundtrackStage(ctx) {
@@ -411,6 +574,7 @@ export function renderSoundtrackStage(ctx) {
 }
 
 export function renderMusic(ctx) {
+  if (ctx.viewer && ctx.state.snapshot.kind==="mv") return listeningView(ctx);
   if (["comic","animation"].includes(ctx.state.snapshot.kind)) return e("div", {},
     sectionTitle("声音与配乐", "漫剧按已确认的镜头和对白安排配乐、片头片尾与音效，不使用整首 MV 歌词分镜。"),
     dialogueOverview(ctx),

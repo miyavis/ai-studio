@@ -24,7 +24,7 @@ const tmp = await mkdtemp(join(tmpdir(),"studio-music-dom-"));
 try {
   await cp(new URL("../../src/ai_studio/web/static", import.meta.url), tmp, {recursive:true});
   await writeFile(join(tmp,"package.json"), JSON.stringify({type:"module"}));
-  const {renderMusic} = await import(pathToFileURL(join(tmp,"studio-music.js")));
+  const {renderMusic,renderConcept} = await import(pathToFileURL(join(tmp,"studio-music.js")));
   const hash = "1".repeat(64), cid = "a".repeat(32), approval = "b".repeat(32);
   const relpath = `output/music/candidates/${cid}.wav`;
   const posted = [], notices = [];
@@ -91,6 +91,39 @@ try {
   assert.match(page.textContent,/正式镜头/);
   assert.ok(page.findButton("核对并批准时间轴"));
   assert.equal(posted.length,3);
+
+  // The quick view only has the author's document. Avoid any dependency on the full read.
+  const project = {creative_brief:{perspective:"第一人称",story:["相识｜第一次组队","分别｜独行"],
+    characters:{male:"热心男孩",female:"安静女孩"},visual_direction:"暮色中的海港"},
+    music:{lyrics:"[verse]\nA new line\n[chorus]\nA refrain",duration:228,bpm:80,keyscale:"G major"}};
+  const concept = renderConcept({viewer:true,state:{snapshot:{kind:"mv",project,shots:[],title:"故事"}}});
+  for (const text of ["第一人称","第一次组队","安静女孩","暮色中的海港","A new line","A refrain","03:48","80 BPM"]) {
+    assert.ok(concept.textContent.includes(text),text);
+  }
+  assert.doesNotMatch(concept.textContent,/\[object Object\]|undefined/);
+  assert.equal(concept.all("audio").length,0);
+  let viewedShot=null;
+  const listening={...ctx,viewer:true,showShot:id=>{viewedShot=id;},
+    state:{...ctx.state,snapshot:{...snapshot,shots:[{shot_id:1,title:"灯火"}]}}};
+  const timed = renderMusic(listening);
+  const [player] = timed.all("audio");
+  assert.equal(timed.all("audio").length,1,"one selected track shared with the timeline");
+  assert.equal(player.attrs.preload,"none");
+  assert.match(player.attrs.src,new RegExp("sha256="+hash));
+  let plays = 0;
+  player.play = async ()=>{plays++;};
+  const caption = timed.all("button").find(el=>el.textContent.includes("独立歌词"));
+  await caption.click();
+  assert.equal(player.currentTime,1);
+  assert.equal(caption.attrs["aria-current"],"time");
+  assert.equal(plays,1);
+  await timed.findButton("正式镜头 1").click();
+  assert.match(timed.textContent,/镜 01/);
+  await timed.findButton("看分镜").click();
+  assert.equal(viewedShot,1);
+  assert.match(renderMusic(listening).textContent,/灯火/);
+  assert.doesNotMatch(timed.textContent,/独立歌词/);
+  assert.equal(posted.length,3);
   // ACE-Step only, explicitly authorized exact adapter and no silent fallback.
   snapshot.music.routes=[{route_id:"ace-step-turbo",label:"ACE-Step Turbo",modes:["song"],lora_supported:true}];
   snapshot.project={music:{}};
@@ -124,11 +157,41 @@ try {
   let voicePage=renderDialogueStage(voiceCtx);
   assert.match(voicePage.textContent,/录音已绑定并与素材摘要一致/);
   assert.match(voicePage.textContent,/已记录发声时窗/);
+  assert.match(voicePage.textContent,/0\.25–1\.5 秒/);
   assert.match(voicePage.all("audio")[0].attrs.src,new RegExp("sha256="+hash));
+  // The normal media inventory carries file metadata only. Playback still requires the approved binding.
+  delete dialogueSnapshot.media[0].sha256;
+  voicePage=renderDialogueStage(voiceCtx);
+  const deferred=voicePage.all("audio")[0];
+  assert.equal(deferred.attrs.preload,"none");
+  assert.match(deferred.attrs.src,new RegExp("sha256="+hash));
+  assert.match(voicePage.textContent,/播放时核验/);
+  assert.doesNotMatch(voicePage.textContent,/摘要一致|已核验/);
+  await deferred.emit("loadedmetadata");
+  assert.match(voicePage.textContent,/录音已核验/);
+  await deferred.emit("error");
+  assert.equal(voicePage.all("audio").length,0);
+  assert.match(voicePage.textContent,/媒体不能预览/);
+  assert.doesNotMatch(voicePage.textContent,/录音已核验/);
+  const binding=dialogueSnapshot.flow.intent.timeline.shots[0].dialogue.audio;
+  binding.approved=false;
+  assert.equal(renderDialogueStage(voiceCtx).all("audio").length,0);
+  binding.approved=true;
   dialogueSnapshot.media[0].sha256="b".repeat(64);
   voicePage=renderDialogueStage(voiceCtx);
   assert.match(voicePage.textContent,/录音未核验/);
   assert.equal(voicePage.all("audio").length,0);
+  dialogueSnapshot.shots.unshift({shot_id:2,speaker:"旁白",emotion:"低声",narration:"另一句"});
+  voicePage=renderDialogueStage(voiceCtx);
+  const lines=voicePage.all("article");
+  assert.match(lines[0].textContent,/真实台词/);
+  assert.match(lines[1].textContent,/低声/);
+  await voicePage.findButton("旁白").click();
+  assert.equal(lines[0].hidden,true);
+  assert.equal(lines[1].hidden,false);
+  await voicePage.findButton("全部").click();
+  assert.equal(lines[0].hidden,false);
+  assert.equal(posted.length,5);
   // A series source uses its own scoped route and preview, not the episode audio.
   const {soundtrackControls}=await import(pathToFileURL(join(tmp,"studio-soundtrack.js")));
   snapshot.kind="comic";snapshot.soundtrack={assets:[],timeline:{status:"disabled"}};

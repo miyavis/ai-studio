@@ -103,7 +103,7 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
             snapshot = _director_snapshot or director_phase.frame_snapshot(root, project, director)
             source = director_phase.chosen_source(root, shot, asset_plan, snapshot, intent)
             return director_video.prepare_route(root, project, shot, st, director, plan, source, camera,
-                                                capabilities, intent)
+                                                capabilities, intent, _carry_recipe=snapshot.get("carry_recipes", {}).get(str(sid)))
         routes = _obj(prod.get("routes", {}), "routes")
         wid = _text(st["workflow"] if "workflow" in st else routes.get(category, routes.get("default")),
                     "registered workflow for " + category)

@@ -23,6 +23,8 @@ _TEMPLATE = REPO_ROOT/'workflows/video/h3_pika_ref2va_api.json'
 _TEMPLATE_SHA = '4d89927942217d9ae869a941345416ed2f163f7b5e55b31889231e953fa01f2c'
 _LANDSCAPE = _TEMPLATE.with_name('h3_pika_ref2va_mv_api.json')
 _LANDSCAPE_SHA = '9ee239334dca38315c05a64a56499e16fbe16cd2dffa3d0e56c002c600b25491'
+_LANDSCAPE_LOWVRAM = _TEMPLATE.with_name('h3_pika_ref2va_mv_lowvram8_api.json')
+_LANDSCAPE_LOWVRAM_SHA = '3a907abefef95b1268959c68595d8f349cc71af5d85e4b79731d5810b37111d9'
 FPS = 24
 DIRECTOR_AUDIO_FORMATS = frozenset(_AUDIO_FORMATS)
 
@@ -131,7 +133,11 @@ def _director_excerpt(root, audio):
 
 
 def _graph(plan, ident, image_name, audio_name, motion):
-    template=_LANDSCAPE if plan['width']>plan['height'] else _TEMPLATE
+    if plan['template_sha256']==_LANDSCAPE_LOWVRAM_SHA:
+        _require('director' in plan and plan['width']>plan['height'], 'lowvram-8 requires an approved landscape director video')
+        template=_LANDSCAPE_LOWVRAM
+    else:
+        template=_LANDSCAPE if plan['width']>plan['height'] else _TEMPLATE
     graph=json.loads(_read(template,2<<20))
     _require(_hash(_json(graph))==plan['template_sha256'],'Pika 模板与已审查绑定结构不匹配')
     d=graph['12']['inputs']
@@ -163,7 +169,7 @@ def _graph(plan, ident, image_name, audio_name, motion):
                                                                   'refAudios':[],'refVideos':[],'prompt':''}}},
         'runSelectEnabled':False,'runSelection':[],'liveTaePreview':False
     },ensure_ascii=False)
-    d.update(seed=int(ident[:12],16),total_frames=plan['render_frames'],frame_rate=FPS,global_prompt='')
+    d.update(seed=plan.get('pika_recipe_override',{}).get('seed',int(ident[:12],16)),total_frames=plan['render_frames'],frame_rate=FPS,global_prompt='')
     if "director" in plan:
         d["cache_name"] = "director_" + ident[:24]
     # Keep the model's reference-conditioning components, not its audio output.
@@ -187,15 +193,30 @@ def _build(root, sid):
     else:
         from ai_studio.core.production import pipeline as formal
         _require(director["phase"] == "video", "先完成首帧选择并批准导演视频计划")
-        _, current, plan = formal._context(root)
+        # Build a fresh complete plan; reuse asset evidence only within this call.
+        _, current, plan = formal._context(root, _reuse_asset_snapshot=True)
         _require(current == project and _hash(raw) == plan["project_sha256"], "项目在口型规划期间发生变化")
         formal._match(plan, plan["plan_id"])
         formal._review(root, plan, "check")
+        _require(str(sid) not in plan.get("video_carry_forward", {}), "carried video must be adopted from its approved original attempt, not rendered")
         route = formal._select(plan, sid)["route"]
         _require(route.get("render_mode") == "pika-dialogue-take", "本镜没有获批准的严格音轨口型路线")
-        editor = {"production_plan_id": plan["plan_id"], "route_id": route["route_id"],
-                  "frames_id": route["director_source"]["frames_id"],
-                  "source": route["director_source"], "timing": route["timing"]}
+        editor = _editor(plan, route)
+    return _build_packet(root, project, _hash(raw), sid, editor, route if editor else None)
+
+
+def _editor(plan, route):
+    return {"production_plan_id": plan["plan_id"], "route_id": route["route_id"],
+            "frames_id": route["director_source"]["frames_id"],
+            "source": route["director_source"], "timing": route["timing"]}
+
+
+def _build_packet(root, project, project_sha256, sid, editor, route):
+    """Build exact recipe from caller-verified authored data and frozen route.
+
+    Historical callers must prove original plan/row equality and both approvals;
+    this pure helper is never itself a dispatch or approval boundary.
+    """
     shots=project.get('shots')
     _require(isinstance(shots,list) and all(isinstance(s,dict) and type(s.get('shot_id')) is int for s in shots),
              '无效的镜头列表')
@@ -245,16 +266,19 @@ def _build(root, sid):
         _require(min(width,height)>=256 and max(width,height)<=1536 and width*height<=1100000
                  and width%32==height%32==0,'开场帧须为每边 256–1536、32 倍数且不超过 110 万像素；不会改变画幅')
         im.verify()
-    motion=shot.get('h3_motion_prompt')
+    override = route.get("pika_recipe_override", {}) if editor is not None else {}
+    motion=override.get("motion",shot.get('h3_motion_prompt'))
     _require(isinstance(motion,str) and 0<len(motion.strip())<=8192,'镜头缺少有效画面表演提示')
-    context={'protocol':'pika-dialogue-take/1','shot_id':sid,'project_sha256':_hash(raw),
-             'template_sha256':_LANDSCAPE_SHA if width>height else _TEMPLATE_SHA,
+    context={'protocol':'pika-dialogue-take/1','shot_id':sid,'project_sha256':project_sha256,
+             'template_sha256':route['workflow_sha256'] if editor is not None else (_LANDSCAPE_SHA if width>height else _TEMPLATE_SHA),
              'width':width,'height':height,'opening_sha256':_hash(image),'fps':FPS,
              'shot_frames':int(frames),'render_frames':rendered,'mode':design['mode'],
              'speaker':design['speaker'],'windows':design['windows'],'direction':design['prompt_direction'],
              'audio':source,'clip_sha256':_hash(clip) if clip else None,'pcm_selection':selection}
     if editor is not None:
         context["director"] = editor
+        if override:
+            context["pika_recipe_override"] = override
     image_name='opening_'+context['opening_sha256']+'.png'
     audio_name='take_'+context['clip_sha256']+'.wav' if clip else None
     recipe=_hash(_json(_graph(context,'0'*64,image_name,audio_name,motion)))
@@ -279,11 +303,15 @@ def _current(root,sid,ident):
 
 def _packet(root, sid, ident):
     root,plan,files=_build(root,sid)
+    return _packet_from_build(root,plan,files,ident)
+
+
+def _packet_from_build(root, plan, files, ident):
+    sid=plan['shot_id']
     _require(plan['plan_id']==ident,'计划 ID 过期或不匹配')
     base=f'output/dialogue_takes/{sid:03d}/{ident}'
     manifest={**plan,'bundle':base}
-    files['manifest.json']=_json(manifest)
-    return root,base,manifest,files
+    return root,base,manifest,{**files,'manifest.json':_json(manifest)}
 
 
 def _verify_files(base, files):
@@ -293,7 +321,13 @@ def _verify_files(base, files):
 
 
 def prepare_take(root, sid, ident):
-    root,relative,manifest,files=_packet(root,sid,ident)
+    return _prepare_packet(*_packet(root,sid,ident))
+
+
+def _prepare_packet(root, relative, manifest, files):
+    # Internal callers may use the immediately built packet. Both fresh
+    # _current checks below still rebuild the approved content independently.
+    sid,ident=manifest['shot_id'],manifest['plan_id']
     parent=_directory(root,Path(relative).parent,create=True)
     dst=parent/ident
     if not dst.exists():
@@ -372,14 +406,42 @@ def director_execution_graph(files, *, capabilities=None):
     return _json(graph)
 
 
-def stage_take(root,sid,ident,*,capabilities=None):
+def _dir_identity(path):
+    info=_regular(path,directory=True)
+    return (info.st_dev,info.st_ino)
+
+
+def _staged_file_identity(root, path, data):
+    # Read exact bytes and reject link/redirection/identity races. This never
+    # republishes an input or evidence file, including a missing one.
+    rel=path.relative_to(root).as_posix()
+    def version():
+        info=_regular(root/_safe_image_path(root,rel))
+        _require(info.st_nlink==1,"staged file must be a single-link regular file")
+        return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+    before=version()
+    _require(_read(path,len(data))==data and version()==before,"staged file changed")
+    return before
+
+
+def _stage_identity(root,target,stamp,raw,graph_path,execution,manifest,files):
+    target_id=_dir_identity(target)
+    proof={"target":target_id,"stamp":_staged_file_identity(root,stamp,raw),
+           "graph":_staged_file_identity(root,graph_path,execution),
+           "inputs":{name:_staged_file_identity(target,target/name,data)
+                     for name,data in bound_inputs(manifest,files).items()}}
+    _require(_dir_identity(target)==target_id,"staged input directory changed")
+    return proof
+
+
+def stage_take(root,sid,ident,*,capabilities=None,_capture_identity=False):
     """Copy only approved content-addressed inputs to a uniquely identified local server."""
     from ai_studio.core.comfy import client
     from ai_studio.core.comfy.environment import loopback
     root,base,manifest,files=verified_packet(root,sid,ident)
     endpoint=client.endpoint()
     _require(loopback(endpoint),'仅可准备已选定的本机实例')
-    target=client.input_dir().resolve(strict=True); _regular(target,directory=True)
+    target=client.input_dir().resolve(strict=True); target_id=_dir_identity(target)
     execution = director_execution_graph(files, capabilities=capabilities) if "director" in manifest else None
     for name,data in bound_inputs(manifest,files).items():
         dst=target/name
@@ -413,5 +475,28 @@ def stage_take(root,sid,ident,*,capabilities=None):
         try: os.link(tmp_stamp,stamp)
         except FileExistsError: _require(_read(stamp,len(raw))==raw,'既有 stage 凭证被修改')
     finally: tmp_stamp.unlink(missing_ok=True)
-    return {'status':'inputs_staged_not_submitted','graph_sha256':_hash(execution) if execution is not None else manifest['graph_sha256'],
+    result={'status':'inputs_staged_not_submitted','graph_sha256':_hash(execution) if execution is not None else manifest['graph_sha256'],
             'graph':str(graph_path),'input_dir':str(target),'plan_id':ident}
+    if _capture_identity:
+        _require(execution is not None and _dir_identity(target)==target_id,"staged director input directory changed")
+        result["_identity"]=_stage_identity(root,target,stamp,raw,graph_path,execution,manifest,files)
+    return result
+
+
+def _verify_staged_take(root,sid,ident,staged,*,capabilities):
+    """Freshly verify the exact existing director stage; never fix missing proof."""
+    from ai_studio.core.comfy import client
+    from ai_studio.core.comfy.environment import loopback
+    root,base,manifest,files=verified_packet(root,sid,ident)
+    endpoint=client.endpoint()
+    _require(loopback(endpoint),"staged endpoint must remain local")
+    target=client.input_dir().resolve(strict=True);_regular(target,directory=True)
+    execution=director_execution_graph(files,capabilities=capabilities)
+    stamp,raw=stage_evidence(root,base,manifest,files,endpoint,target,graph=execution)
+    graph_path=stamp.with_suffix(".graph_api.json")
+    result={"status":"inputs_staged_not_submitted","graph_sha256":_hash(execution),
+            "graph":str(graph_path),"input_dir":str(target),"plan_id":ident,
+            "_identity":_stage_identity(root,target,stamp,raw,graph_path,execution,manifest,files)}
+    _require(result==staged and client.endpoint()==endpoint and client.input_dir().resolve(strict=True)==target,
+             "staged director proof or endpoint changed")
+    return result

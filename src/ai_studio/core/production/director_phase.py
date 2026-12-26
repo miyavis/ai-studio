@@ -26,11 +26,14 @@ def settings(project):
             or type(spec["schema_version"]) is not int
             or spec.get("phase") not in {"stills", "video"}
             or not isinstance(spec.get("video_workflow"), str) or not spec["video_workflow"]
-            or set(spec) - {"schema_version", "phase", "video_workflow", "frames_id", "qwen_research_only"}
+            or set(spec) - {"schema_version", "phase", "video_workflow", "frames_id", "qwen_research_only", "pika_attention_backend", "video_overrides", "video_carry_forward"}
             or type(spec.get("qwen_research_only", False)) is not bool
             or (spec["phase"] == "stills" and "frames_id" in spec)):
         raise p.Blocked("无效的 production.director 阶段配置")
     kind = prod.get("kind")
+    if "pika_attention_backend" in spec and (spec["pika_attention_backend"] != "lowvram-8"
+            or spec["phase"] != "video" or kind != "mv" or spec["video_workflow"] != "pika-dialogue-take"):
+        raise p.Blocked("lowvram-8 is an explicit MV Pika video-only attention backend")
     flow, assets = prod.get("flow"), prod.get("asset_tasks")
     if (prod.get("enabled") is not True or kind not in {"mv", "comic"}
             or not isinstance(flow, dict) or flow.get("enabled") is not True
@@ -39,7 +42,56 @@ def settings(project):
         raise p.Blocked("统一导演台须启用匹配类型的 production.flow 和正式素材 DAG")
     if spec["phase"] == "video":
         p._id(spec.get("frames_id"), 64, "frames_id")
+    _validate_video_revision(project, spec)
     return spec
+
+
+VIDEO_ONLY_FIELDS = ("pika_attention_backend", "video_overrides", "video_carry_forward")
+
+
+def _validate_video_revision(project, spec):
+    fields = ("video_overrides", "video_carry_forward")
+    if not any(key in spec for key in fields):
+        return
+    if spec["phase"] != "video" or spec["video_workflow"] != "pika-dialogue-take":
+        raise p.Blocked("video revisions are restricted to the Pika video phase")
+    shots = project.get("shots")
+    if not isinstance(shots, list) or any(not isinstance(row, dict) or type(row.get("shot_id")) is not int for row in shots):
+        raise p.Blocked("invalid shot list for video revision")
+    known = {str(row["shot_id"]) for row in shots}
+    for field in fields:
+        if field not in spec:
+            continue
+        mapping = spec[field]
+        if not isinstance(mapping, dict) or not mapping or not set(mapping) <= known:
+            raise p.Blocked("video revision requires nonempty known canonical shot IDs")
+        for value in mapping.values():
+            if not isinstance(value, dict) or not value:
+                raise p.Blocked("invalid video revision")
+            if field == "video_overrides":
+                if set(value) - {"motion", "seed"}:
+                    raise p.Blocked("only alternate motion/seed may override a video shot")
+                if "motion" in value and (not isinstance(value["motion"], str) or not 0 < len(value["motion"].strip()) <= 8192):
+                    raise p.Blocked("invalid alternate video motion")
+            else:
+                if set(value) != {"plan_id", "attempt_id", "graph_sha256", "seed", "artifact_sha256", "result_sha256", "review"}:
+                    raise p.Blocked("video carry-forward requires original plan, attempt, graph/clip/result hashes, seed and explicit GO review")
+                for key, length in (("plan_id",64),("attempt_id",32),("graph_sha256",64),("artifact_sha256",64),("result_sha256",64)):
+                    p._id(value[key], length, key)
+                review = value["review"]
+                if (not isinstance(review,dict) or set(review) not in ({"conclusion","notes","basis"},{"conclusion","notes","record_sha256"})
+                        or review["conclusion"]!="go" or not isinstance(review["notes"],list)
+                        or len(review["notes"])!=(1 if "record_sha256" in review else 2)
+                        or any(not isinstance(note,str) or not 0<len(note.strip())<=4096 for note in review["notes"])):
+                    raise p.Blocked("carry-forward requires exact GO review record or two explicit positive review notes")
+                if "record_sha256" in review:
+                    p._id(review["record_sha256"],64,"visual QC record SHA")
+                elif review["basis"]!="new-explicit-review":
+                    raise p.Blocked("no original QC record: explicit new review required, not historical dual approval")
+            if "seed" in value and (type(value["seed"]) is not int or not 0 <= value["seed"] < (1 << 48)):
+                raise p.Blocked("video seed must be an unsigned 48-bit integer")
+    if set(spec.get("video_overrides", {})) & set(spec.get("video_carry_forward", {})):
+        raise p.Blocked("video overrides and carry-forward must be disjoint")
 
 
 def _nonphase_hash(project):
@@ -76,11 +128,16 @@ def _approved_review(root, pid):
 def frame_snapshot(root, project, spec):
     if spec is None or spec["phase"] != "video":
         return None
+    if settings(project) != spec:
+        raise p.Blocked("video settings differ from current project")
     ident = spec["frames_id"]
+    # This explicit video-only choice never alters the frozen still selection;
+    # all other director fields and every non-director project field remain pinned.
+    source_spec={k:v for k,v in spec.items() if k not in VIDEO_ONLY_FIELDS}
     record = storage.document(root, _manifest_path(ident))
     if (p._sha(p._bytes(record)) != ident or record.get("schema_version") not in (1, 2)
             or record.get("project_config_sha256") != _nonphase_hash(project)
-            or spec != {**record.get("stills_director", {}), "phase": "video", "frames_id": ident}):
+            or source_spec != {**record.get("stills_director", {}), "phase": "video", "frames_id": ident}):
         raise p.Blocked("选定的首帧与当前导演项目不匹配，请 reopen 并重新审核")
     plan = _approved_review(root, record["still_plan_id"])
     if plan.get("director_phase") != "stills" or plan.get("production_flow") is None:
@@ -98,6 +155,9 @@ def frame_snapshot(root, project, spec):
             raise p.Blocked("首帧决策版本不匹配")
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         raise p.Blocked("正式首帧选择决策已更改") from exc
+    from .still_adoption import adopted_stills
+    adopted=adopted_stills(root,plan,only_ids={item['shot_id'] for item in frames if 'adoption' in item},
+                           _frozen_selection=True)
     chosen = {}
     for item in frames:
         sid = p._shot_id(item["shot_id"])
@@ -108,11 +168,31 @@ def frame_snapshot(root, project, spec):
         # History is checked again at each dispatch; no editable path can replace
         # evidence sealed for the accepted attempt and approved still plan.
         candidates = p._receipts(root, plan["plan_id"], sid)
-        match = next((c for c in candidates if c["attempt_id"] == aid and c["status"] == "rendered"), None)
+        if 'adoption' in item:
+            match=adopted.get(sid)
+            if (match is None or match['attempt_id']!=aid or match['adoption']!=item['adoption']):
+                raise p.Blocked('正式首帧选择的采用证据不符')
+        else:
+            match = next((c for c in candidates if c["attempt_id"] == aid and c["status"] == "rendered"), None)
         if (match is None or match.get("route_id") != rows[sid]["route"]["route_id"]
                 or match.get("artifact") != item["artifact"]):
             raise p.Blocked("正式首帧选择与原渲染收据不符")
-    return {"id": ident, "record": record, "plan": plan, "rows": rows, "chosen": chosen}
+    carry_recipes = {}
+    old_plans = {}
+    for sid, pin in spec.get("video_carry_forward", {}).items():
+        pid = pin["plan_id"]
+        if pid not in old_plans:
+            old_plans[pid] = _approved_review(root,pid)
+        old = old_plans[pid]
+        if (old.get("director_phase") != "video" or sid in old.get("video_carry_forward", {})
+                or old.get("director_storyboard") != {"frames_id":ident,"still_plan_id":plan["plan_id"]}):
+            raise p.Blocked("carry-forward must point to an original Pika plan with the same frozen stills")
+        route = p._select(old,int(sid))["route"]
+        if route.get("render_mode") != "pika-dialogue-take":
+            raise p.Blocked("carry-forward supports only original Pika video candidates")
+        carry_recipes[sid] = route.get("pika_recipe_override")
+    return {"id": ident, "record": record, "plan": plan, "rows": rows, "chosen": chosen,
+            **({"carry_recipes":carry_recipes} if carry_recipes else {})}
 
 
 def chosen_source(root, shot, assets, snapshot, flow):
@@ -134,7 +214,8 @@ def chosen_source(root, shot, assets, snapshot, flow):
     return {**source, "role": "storyboard_frame", "frames_id": snapshot["id"],
             "still_plan_id": snapshot["plan"]["plan_id"],
             "attempt_id": snapshot["chosen"][sid]["attempt_id"],
-            "approved_frames": old_timing["frames"]}
+            "approved_frames": old_timing["frames"],
+            **({'adoption':snapshot['chosen'][sid]['adoption']} if 'adoption' in snapshot['chosen'][sid] else {})}
 
 
 def selected_attempts(root, project, plan, selection, kind, contracts):
@@ -142,12 +223,19 @@ def selected_attempts(root, project, plan, selection, kind, contracts):
         raise p.Blocked("必须明示每个镜号对应的已检查候选尝试 ID")
     if set(selection) != {str(row["shot_id"]) for row in plan["shots"]}:
         raise p.Blocked("必须为当前计划每个镜头各选择一个候选")
+    from .video_adoption import adopted_candidates
+    adopted=adopted_candidates(root,project,plan)
     out = []
     for row in plan["shots"]:
         sid = row["shot_id"]
         aid = p._id(selection[str(sid)], 32, "attempt_id")
         attempts = p._receipts(root, plan["plan_id"], sid)
+        imported=adopted.get(sid)
+        if str(sid) in plan.get("video_carry_forward", {}) and (imported is None or attempts):
+            raise p.Blocked("carried video requires its exact original adopted candidate")
         candidate = next((c for c in attempts if c["attempt_id"] == aid and c["status"] == "rendered"), None)
+        if candidate is None and imported is not None and imported['attempt_id']==aid:
+            candidate=imported
         if (candidate is None or candidate.get("route_id") != row["route"]["route_id"]
                 or candidate["artifact"]["kind"] != kind):
             raise p.Blocked(f"镜 {sid} 的候选不属于当前已批准的 {kind} 路线")
@@ -158,11 +246,12 @@ def selected_attempts(root, project, plan, selection, kind, contracts):
         p._artifact(root, artifact)
         if any(a["status"] in {"submitted", "unconfirmed"} for a in attempts):
             raise p.Blocked(f"镜 {sid} 还有未解决的原作业；请先恢复或核验，不重复提交")
-        report = p._inspect(root, project, row, attempts, candidate, contracts.get(sid))
+        report = p._inspect(root, project, row, ([imported] if imported else [])+attempts, candidate, contracts.get(sid))
         if report["status"] not in {"pass", "needs_review"} or report["metrics"]["objective_status"] != "pass":
             failing = [c["message"] for c in report["checks"] if c["status"] in {"blocked", "failed", "needs_review"}]
             raise p.Blocked(f"镜 {sid} 技术质检未通过：" + "；".join(failing))
-        out.append({"shot_id": sid, "attempt_id": aid, "artifact": artifact})
+        out.append({"shot_id": sid, "attempt_id": aid, "artifact": artifact,
+                    **({'adoption':candidate['adoption']} if 'adoption' in candidate else {})})
     return out
 
 
@@ -232,8 +321,15 @@ def advance(project_dir, plan_id, selection, *, decision_ref=None):
                 delegation.verify_decision(root, decision_ref, action="select_stills", binding=binding)
             if load_project(root)[2] != raw or p.plan_project(root)["plan_id"] != plan_id:
                 raise p.Blocked("首帧、音轨、时间轴或工程已发生变化；请重新审核")
+            from .still_adoption import adopted_stills
+            adopted=adopted_stills(root,plan,only_ids={item['shot_id'] for item in selected if 'adoption' in item})
             for item in selected:
                 p._artifact(root, item["artifact"])
+                if 'adoption' in item:
+                    actual=adopted.get(item['shot_id'])
+                    if (actual is None or actual['attempt_id']!=item['attempt_id']
+                            or actual['artifact']!=item['artifact'] or actual['adoption']!=item['adoption']):
+                        raise p.Blocked('首帧采用证据已变化')
 
         storage.publish(root, _manifest_path(ident), p._bytes(record), guard=guard)
         updated = deepcopy(project)
@@ -255,7 +351,7 @@ def reopen(project_dir, project_revision):
         if p._id(project_revision, 64, "project_revision") != p._sha(raw):
             raise p.Blocked("工程已变化；先取得当前版本再显式返回首帧")
         updated = deepcopy(project)
-        updated["production"]["director"] = {k: v for k, v in spec.items() if k != "frames_id"} | {"phase": "stills"}
+        updated["production"]["director"] = {k: v for k, v in spec.items() if k not in ("frames_id", *VIDEO_ONLY_FIELDS)} | {"phase": "stills"}
 
         def guard():
             if load_project(root)[2] != raw:

@@ -61,12 +61,27 @@ def _verify_generated(root, task, reference, dependency_pins):
     return verify_promoted(root,task,reference,dependency_pins=dependency_pins)
 
 
-def reference_matches(card,ref,variant):
+def reference_matches(card,ref,task):
     if not isinstance(ref,dict) or ref.get('approved',card.get('approved')) is not True:
         return False
+    # A card can contain generated character, wardrobe and expression tasks.
+    # Scope well-formed generated references to their own task identity before
+    # matching selectors. Imports/malformed provenance keep the old ambiguity
+    # checks; selected generated entries still require exact ledger verification.
+    provenance=ref.get('asset_task')
+    if isinstance(provenance,dict):
+        tid=provenance.get('task_id')
+        fingerprint=provenance.get('fingerprint')
+        attempt=provenance.get('attempt_id')
+        approval=provenance.get('approval_id')
+        if (tid!=task['task_id']
+                and all(isinstance(x,str) and _HASH.fullmatch(x) for x in (tid,fingerprint,approval))
+                and isinstance(attempt,str) and re.fullmatch(r'[0-9a-f]{32}',attempt)
+                and ref.get('path')==f'output/asset_tasks/{tid}/{fingerprint}/attempts/{attempt}/candidate.png'):
+            return False
     return all(isinstance(ref.get(k,card.get(k) if k in ('outfit','version') else None),str)
                and ref.get(k,card.get(k) if k in ('outfit','version') else None).strip().casefold()==v.casefold()
-               for k,v in variant.items())
+               for k,v in task['variant'].items())
 
 
 def _reference(project,root,task,dependency_pins):
@@ -81,11 +96,10 @@ def _reference(project,root,task,dependency_pins):
     if not isinstance(card,dict) or not isinstance(card.get('references'),list):
         return 'blocked',None,'素材卡 references 必须是列表'
     matching=[]
-    variant=task['variant']
     for raw in card['references']:
         ref={'path':raw} if isinstance(raw,str) else raw
         if not isinstance(ref,dict): return 'blocked',None,'参考记录无效'
-        if reference_matches(card,ref,variant):
+        if reference_matches(card,ref,task):
             matching.append(ref)
     if not matching: return 'pending',None,'该版本尚无批准参考图'
     if len(matching)!=1: return 'blocked',None,'同一任务选择了多个批准参考，请明确版本/视角'
@@ -148,7 +162,7 @@ def asset_status(project,root,*,dag=None,only_ids=None,include_ledger=False):
 
 
 class AssetPlanningSnapshot:
-    """Request-local snapshot for advisory plan_project; never pass to execution."""
+    """Snapshot scoped to a single fresh planning read; never pass to execution."""
 
     def __init__(self, project, root):
         self._project = project

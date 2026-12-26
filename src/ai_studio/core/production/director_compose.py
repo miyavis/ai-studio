@@ -14,7 +14,7 @@ import wave
 from ai_studio.core.asset_tasks.ledger import storage
 from ai_studio.core.project import decision as delegation
 from ai_studio.core.director.dialogue import _AUDIO_FORMATS
-from ai_studio.core.media.utils import CFG, ffprobe_bin, parse_target_size, run_ffmpeg, srt_time
+from ai_studio.core.media.utils import CFG, encoding_ffmpeg_bin, ffprobe_bin, parse_target_size, run_ffmpeg, srt_time
 from . import pipeline as p
 from .director_phase import DIRECTOR_DIR, PROJECT_CLAIM, selected_attempts, settings
 
@@ -28,7 +28,7 @@ _VIDEO_MAP = {".mp4": "mov", ".webm": "matroska", ".mkv": "matroska", ".mov": "m
 
 def _ff(args, *, timeout=180):
     try:
-        return run_ffmpeg([*_COMMON, *args], timeout=timeout)
+        return run_ffmpeg([*_COMMON, *args], timeout=timeout, binary=encoding_ffmpeg_bin())
     except subprocess.SubprocessError as exc:
         raise ValueError("FFmpeg 合成失败；未发布新成片") from exc
 
@@ -285,6 +285,14 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
                 from ai_studio.core import soundtrack
                 if soundtrack.require_mix(root) != approved_mix:
                     raise p.Blocked("合成期间批准的声音混音已变化，未交付")
+            if plan.get("video_carry_forward"):
+                from .video_adoption import adopted_videos
+                adopted=adopted_videos(root,project,plan)
+                for item in shots:
+                    if "adoption" in item:
+                        original=adopted.get(item["shot_id"])
+                        if original is None or any(original[key]!=item[key] for key in ("attempt_id","artifact","adoption")):
+                            raise p.Blocked("adopted video evidence changed during composition")
             for item in shots:
                 p._artifact(root, item["artifact"])
 

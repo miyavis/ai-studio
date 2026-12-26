@@ -63,6 +63,64 @@ class WorkbenchHttpTest(unittest.TestCase):
         from ai_studio.web.actions.service import execute_action
         return execute_action(self.comic, body)
 
+    def test_outline_and_conditional_observation(self):
+        params = {"project": "mv/测试"}
+        self.assertEqual(self.client.get("/api/project/outline", params={"project": "../outside"}).status_code, 404)
+        outline = self.client.get("/api/project/outline", params=params).json()
+        self.assertEqual(outline["project"]["music"]["lyrics"], "[Instrumental]")
+        full = self.client.get("/api/project", params=params).json()
+        self.assertEqual(outline["revision"], full["revision"])
+        preview = {**params, "recent": True}
+        with patch("ai_studio.web.reads.model.project_snapshot", side_effect=AssertionError):
+            self.assertEqual(self.client.get("/api/project/outline", params=preview).json()["recent"], full)
+            self.assertNotIn("recent", self.client.get("/api/project/outline", params=params).json())
+        observed = full["observation_revision"]
+        query = {**params, "if_observed": observed}
+        with patch("ai_studio.web.reads.model.project_snapshot", side_effect=AssertionError):
+            result = self.client.get("/api/project", params=query).json()
+        self.assertEqual(result, {"unchanged": True, "observation_revision": observed})
+        (self.mv / "keyframes").mkdir()
+        (self.mv / "keyframes/001.png").write_bytes(self.fx.data)
+        self.assertNotIn("recent", self.client.get("/api/project/outline", params=preview).json())
+        updated = self.client.get("/api/project", params=query).json()
+        self.assertNotEqual(updated["observation_revision"], observed)
+        self.assertEqual(updated["revision"], full["revision"])
+        self.assertIn("keyframes/001.png", {m["path"] for m in updated["media"]})
+        (self.mv / "project.json").write_text('{"title":"new","shots":[]}', encoding="utf-8")
+        self.assertNotIn("recent", self.client.get("/api/project/outline", params=preview).json())
+
+    def test_pika_template_change_invalidates_conditional_and_recent_reads(self):
+        from ai_studio.core.comfy.runner import video_dialogue as take
+
+        path = self.mv / "project.json"
+        data = json.loads(path.read_bytes())
+        data["production"] = {"director":{"phase":"video", "video_workflow":"pika-dialogue-take"}}
+        path.write_text(json.dumps(data), encoding="utf8")
+        template = self.root / "pika-template-fixture.json"
+        original = take._LANDSCAPE_LOWVRAM.read_bytes()
+        tampered = original.replace(b'"head_chunks": 8', b'"head_chunks": 4')
+        self.assertNotEqual(original, tampered)
+        template.write_bytes(original)
+        params = {"project":"mv/测试"}
+        with patch.object(take, "_LANDSCAPE_LOWVRAM", template):
+            full = self.client.get("/api/project", params=params).json()
+            stamp = full["observation_revision"]
+            query = {**params, "if_observed":stamp}
+            preview = {**params, "recent":True}
+            self.assertTrue(self.client.get("/api/project", params=query).json()["unchanged"])
+            self.assertIn("recent", self.client.get("/api/project/outline", params=preview).json())
+            for payload in (tampered, None):
+                if payload is None:
+                    template.unlink()
+                else:
+                    template.write_bytes(payload)
+                self.assertNotIn("recent", self.client.get("/api/project/outline", params=preview).json())
+                updated = self.client.get("/api/project", params=query).json()
+                self.assertNotEqual(updated["observation_revision"], stamp)
+                self.assertEqual(updated["revision"], full["revision"])
+                stamp = updated["observation_revision"]
+                query = {**params, "if_observed":stamp}
+
     def test_read_only_projects_and_protected_media_ranges(self):
         # Only synthetic, in-project media; no generated HTML or JSON is served as executable content.
         (self.comic / "refs").mkdir()

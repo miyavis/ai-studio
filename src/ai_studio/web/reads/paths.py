@@ -20,6 +20,7 @@ CANDIDATE_LIMIT = 512 << 20
 _MAX_ENTRIES = 12000
 _REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 _RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\..*)?\Z", re.I)
+_INVALID_PART = re.compile(r'[<>:"|?*\\\x00-\x1f\x7f]')
 _SENSITIVE = re.compile(r"(?:^|[ ._-])(?:api[_-]?key|credentials?|secrets?|passwords?|private[_-]?key|id[_-]?(?:rsa|dsa|ecdsa|ed25519)|authorized[_-]?keys|tokens?)(?:[ ._-]|$)", re.I)
 
 _MEDIA_TYPES = {
@@ -59,7 +60,7 @@ def relative(value: str, *, authored: bool = False) -> str:
     if PureWindowsPath(value).anchor or len(parts) > 24 or any(
         part in ("", ".", "..") or part != part.strip().rstrip(".")
         or len(part) > 255 or _RESERVED.fullmatch(part)
-        or any(ch in '<>:"|?*\\' or ord(ch) < 32 or ord(ch) == 127 for ch in part)
+        or _INVALID_PART.search(part)
         for part in parts
     ):
         raise ReadBoundary("路径必须是规范的工程内相对路径")
@@ -239,10 +240,51 @@ def media_kind(rel):
     return _MEDIA_TYPES.get(Path(rel).suffix.casefold())
 
 
-def _scope(rel, declared):
+LOCAL_DELIVERY_DIRS = ("output/最终交付", "output/delivery")
+
+
+def is_local_delivery_path(rel):
+    # Case-insensitive detection covers Windows aliases; actual authorization
+    # below still requires the exact canonical relative path in verified evidence.
+    parts = rel.split("/")
+    return len(parts) >= 2 and "/".join(parts[:2]).casefold() in {
+        name.casefold() for name in LOCAL_DELIVERY_DIRS}
+
+
+def local_delivery_observation(root):
+    """Only metadata of bounded direct members; never authorize or read their bytes."""
+    observations = []
+    for base in LOCAL_DELIVERY_DIRS:
+        try:
+            folder, info = checked(root, base, directory=True)
+            reject_nested(root, base, directory=True)
+            observations.append((base, _version(info)))
+            entries = _entries(folder, limit=32)
+            for entry in entries:
+                # Folder contents are never browsable merely because they exist.
+                # Observe direct recognized evidence and possible deliverable media.
+                if entry.name not in {"creative-manifest.json", "independent-final-acceptance.json"} and Path(entry.name).suffix.lower() not in {".mp4", ".srt", ".lrc", ".txt", ".jpg", ".jpeg", ".png"}:
+                    continue
+                rel = relative(base + "/" + entry.name)
+                try:
+                    _, member = checked(root, rel)
+                    observations.append((rel, _version(member)))
+                except (OSError, ReadBoundary):
+                    observations.append((rel, "unavailable"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ReadBoundary):
+            observations.append((base, "unavailable"))
+    return sorted(observations, key=lambda row: row[0])
+
+
+def _scope(rel, declared, *, verified_delivery=False):
     parts = rel.split("/")
     if any(p.startswith((".", "_")) or _SENSITIVE.search(p) for p in parts):
         return False
+    if is_local_delivery_path(rel):
+        return bool(verified_delivery and len(parts) == 3 and
+                    Path(rel).suffix.lower() == ".mp4" and rel in declared)
     if rel in declared or rel in {"character_ref.png", "character_ref.jpg", "character_ref.webp"}:
         return True
     if len(parts) < 2:
@@ -299,9 +341,9 @@ def _media_header(rel, header):
 
 
 @contextmanager
-def open_media_file(root, rel, declared):
+def open_media_file(root, rel, declared, *, verified_delivery=False):
     rel = relative(rel)
-    if not media_kind(rel) or not _scope(rel, declared):
+    if not media_kind(rel) or not _scope(rel, declared, verified_delivery=verified_delivery):
         raise ReadBoundary("媒体不在工程允许范围")
     with stream(root, rel, limit=MEDIA_LIMIT) as (handle, info):
         reject_nested(root, rel)
@@ -331,7 +373,7 @@ def observe_media(root, declared):
             folder, _ = checked(root, base, directory=True)
             if depth and (folder / "project.json").is_file():
                 continue
-            entries = children(folder, limit=min(_MAX_ENTRIES - scanned, 4096))
+            entries = _entries(folder, limit=min(_MAX_ENTRIES - scanned, 4096))
         except FileNotFoundError:
             continue
         except ReadBoundary as exc:
@@ -351,7 +393,7 @@ def observe_media(root, declared):
             elif recursive and depth < 10 and not any(x.startswith((".", "_")) for x in rel.split("/")):
                 # Skip non-directories here to avoid further directory reads.
                 try:
-                    if entry.is_dir() and not entry.is_symlink():
+                    if entry.is_dir(follow_symlinks=False):
                         todo.append((rel, depth + 1, True))
                 except OSError:
                     pass
@@ -364,13 +406,18 @@ def observe_media(root, declared):
         if not _scope(rel, declared):
             continue
         try:
-            _, info = checked(root, rel)
-            reject_nested(root, rel, cache=known_dirs)
+            path, info = checked(root, rel)
+            if path.parent not in known_dirs:
+                reject_nested(root, rel, cache=known_dirs)
             if 0 < info.st_size <= MEDIA_LIMIT:
                 observed.append((rel, _version(info)))
         except (OSError, ReadBoundary):
             continue
-    payload = json.dumps([truncated, observed], ensure_ascii=True, separators=(",", ":"))
+    # Do not add unverified independent media to the inventory. Its direct
+    # metadata still participates in the viewer's revision so conditional GETs
+    # notice changed/add/remove report and media files without hashing bytes.
+    payload = json.dumps([truncated, observed, local_delivery_observation(root)],
+                         ensure_ascii=True, separators=(",", ":"))
     return [rel for rel, _ in observed], truncated, hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
@@ -390,12 +437,18 @@ def inventory(root, declared, *, limit=1200):
     return rows, truncated, revision
 
 
-def children(folder, *, limit=1024):
+def _entries(folder, *, limit):
+    # Use directory entry types only for traversal hints. checked() still
+    # verifies the full ancestor chain and final file on every visit.
     with os.scandir(folder) as entries:
         selected = list(islice(entries, limit + 1))
     if len(selected) > limit:
         raise ReadBoundary("目录项目数超过工作台枚举上限")
-    return [folder / entry.name for entry in sorted(selected, key=lambda entry: entry.name)]
+    return sorted(selected, key=lambda entry: entry.name)
+
+
+def children(folder, *, limit=1024):
+    return [folder / entry.name for entry in _entries(folder, limit=limit)]
 
 
 def check_evidence(root, sources):
@@ -409,7 +462,8 @@ def check_evidence(root, sources):
         rel, directory, depth = working.pop()
         try:
             path, info = checked(root, rel, directory=directory)
-            reject_nested(root, rel, directory=directory, cache=known_dirs)
+            if (path if directory else path.parent) not in known_dirs:
+                reject_nested(root, rel, directory=directory, cache=known_dirs)
         except FileNotFoundError:
             continue
         scanned += 1
@@ -417,13 +471,13 @@ def check_evidence(root, sources):
         if scanned > _MAX_ENTRIES or depth > 10:
             raise ReadBoundary("状态证据超过工作台枚举上限")
         if directory:
-            for entry in children(path, limit=2048):
-                name = entry.relative_to(root).as_posix()
+            for entry in _entries(path, limit=2048):
+                name = rel + "/" + entry.name
                 # Locks and known temporary files are not candidate decisions.
                 if entry.name.startswith((".asset-", ".quality-", ".stage-")):
                     continue
                 # Checked iteration rejects sockets, symlinks and reparse points either way.
-                working.append((name, stat.S_ISDIR(entry.lstat().st_mode), depth + 1))
+                working.append((name, entry.is_dir(follow_symlinks=False), depth + 1))
         else:
             limit = CANDIDATE_LIMIT if media_kind(rel) else 32 << 20
             payload += info.st_size

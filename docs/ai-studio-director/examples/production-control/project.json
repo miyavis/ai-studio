@@ -1,0 +1,202 @@
+{
+  "title": "Qwen Image 2.1 Fun Union: prepared control map contract",
+  "production": {
+    "enabled": true,
+    "kind": "comic",
+    "fps": 24,
+    "width": 720,
+    "height": 1280,
+    "workflows": {
+      "qwen-fun-pose": {
+        "version": "0.7.1",
+        "path": "workflows/production_control_qwen_fun_api.json",
+        "sha256": "8fdb2e01a2a940eb73f1e132608f61522f52c3a1fce6d57bb32b189c971976ce",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "pose": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          },
+          "negative_prompt": {
+            "node": "4",
+            "input": "negative_prompt"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-fun-depth": {
+        "version": "0.7.1",
+        "path": "workflows/production_control_qwen_fun_api.json",
+        "sha256": "8fdb2e01a2a940eb73f1e132608f61522f52c3a1fce6d57bb32b189c971976ce",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "depth": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-fun-canny": {
+        "version": "0.7.1",
+        "path": "workflows/production_control_qwen_fun_api.json",
+        "sha256": "8fdb2e01a2a940eb73f1e132608f61522f52c3a1fce6d57bb32b189c971976ce",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "seed": {
+            "node": "6",
+            "input": "seed"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "canny": {
+            "node": "9",
+            "input": "image"
+          },
+          "control_strength": {
+            "node": "11",
+            "input": "strength"
+          },
+          "control_start_percent": {
+            "node": "11",
+            "input": "start_percent"
+          },
+          "control_end_percent": {
+            "node": "11",
+            "input": "end_percent"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      }
+    }
+  },
+  "shots": [
+    {
+      "shot_id": 1,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Full-body comic illustration of a fully clothed courier wearing an ochre jacket, trousers and shoes, clear face and hands; match the prepared pose.",
+      "production": {
+        "workflow": "qwen-fun-pose",
+        "assets": {
+          "controls": {
+            "pose": {
+              "path": "controls/pose.png",
+              "approved": true
+            }
+          }
+        },
+        "control_strength": 0.65,
+        "control_start_percent": 0.0,
+        "control_end_percent": 0.85,
+        "negative_prompt": "bare skeleton, bones, medical anatomy diagram, stick figure, mannequin, poorly drawn hands, watermark, on-image text"
+      }
+    },
+    {
+      "shot_id": 2,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Foggy city street and poster-lined shop windows, follow the depth layout.",
+      "production": {
+        "workflow": "qwen-fun-depth",
+        "assets": {
+          "controls": {
+            "depth": {
+              "path": "controls/depth.png",
+              "approved": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "shot_id": 3,
+      "duration": 4,
+      "keyframe_t2i_prompt": "Detailed dark blue lantern against muted stone, follow the approved edge map.",
+      "production": {
+        "workflow": "qwen-fun-canny",
+        "assets": {
+          "controls": {
+            "canny": {
+              "path": "controls/canny.png",
+              "approved": true
+            }
+          }
+        }
+      }
+    }
+  ]
+}

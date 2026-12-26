@@ -22,6 +22,39 @@ const shortReason = (value, fallback) => {
 };
 const reason = (source, fallback) => shortReason(list(source?.blocked_reasons)[0] ?? source?.reason, fallback);
 
+// Only backend-verified current records complete a stage. Historical records stay visible.
+export function deliveryProof(s) {
+  const delivery=s?.delivery??{};
+  const formal=list(delivery.formal_exports).filter(row=>row?.verified===true && hasHash(row.sha256) && text(row.path));
+  const independent=list(delivery.independent).filter(row=>row?.verified===true && hasHash(row.sha256) && text(row.path));
+  const currentPlan=row=>delivery.status==="verified" && row.current_plan===true && hasHash(s?.production?.plan_id) && row.plan_id===s.production.plan_id && s.production?.status!=="blocked" && s.production?.approval_status==="approved";
+  const currentFormal=formal.find(currentPlan)??null;
+  const currentFinal=independent.find(row=>currentPlan(row) && row.visual_qc_go===true)??null;
+  return {formal,independent,currentFormal,currentFinal,recorded:delivery.status==="recorded"||formal.length>0||independent.length>0,blocked:delivery.status==="blocked"};
+}
+
+const progressCount = value => Number.isInteger(value)&&value>=0?value:
+  Array.isArray(value)&&value.every(id=>Number.isInteger(id)&&id>0)?new Set(value).size:null;
+export function shotProgress(s,stage=s?.project?.production?.director?.phase) {
+  const p=s?.shot_progress;
+  if (s?.production?.status==="blocked" || !p || p.stage!==stage || p.proof_status!=="verified" || !hasHash(p.plan_id) || p.plan_id!==s.production?.plan_id) return null;
+  const total=progressCount(p.total);
+  if (!total || total!==list(s.shots).length) return null;
+  const fields={go:"go_shots",selected:"selected_shots",candidate:"candidate_shots",repair:"needs_repair_shots",failed:"failed_shots",running:"inflight_shots",review:"review_required_shots",pending:"pending_shots"};
+  const counts=Object.fromEntries(Object.entries(fields).map(([key,field])=>[key,progressCount(p[field])]));
+  if (Object.values(counts).some(value=>value!==null&&value>total)) return null;
+  return {total,...counts};
+}
+const progressText = p => [
+  p.go==null?null:`质检通过 ${p.go}/${p.total}`,
+  p.selected==null?null:`已选 ${p.selected}/${p.total}`,
+  p.repair==null?null:`待修 ${p.repair}`,
+  p.failed==null?null:`失败 ${p.failed}`,
+  p.running==null?null:`进行 ${p.running}`,
+  p.review==null?null:`待审 ${p.review}`,
+  p.pending==null?null:`未生成 ${p.pending}`,
+].filter(Boolean).join(" · ");
+
 function scriptStage(s) {
   const script = s.project?.screenplay;
   const count = list(script?.shots).length;
@@ -75,6 +108,18 @@ function assetStage(s,jobs,comic) {
   return node("media",label,"pending",count+` · ${blocked} 项受上游约束；从可准备的素材开始。`,true);
 }
 
+// Only a newly verified planner projection can complete the stills stage.
+function verifiedStills(s) {
+  const director=s.project?.production?.director;
+  const proof=s.flow?.visual?.director_stills;
+  const ids=list(s.shots).map(row=>row.shot_id), chosen=list(proof?.shot_ids), chosenSet=new Set(chosen);
+  if(director?.phase!=="video" || !hasHash(director.frames_id) || proof?.verified!==true ||
+     proof.frames_id!==director.frames_id || !hasHash(proof.still_plan_id) || !ids.length ||
+     proof.selected_count!==ids.length || chosen.length!==ids.length || chosenSet.size!==ids.length ||
+     new Set(ids).size!==ids.length || !ids.every(id=>Number.isInteger(id)&&id>0&&chosenSet.has(id))) return null;
+  return {count:ids.length,ids:new Set(ids)};
+}
+
 function boardsStage(s,comic) {
   const shots = list(s.shots);
   const draft = list(s.flow?.intent?.timeline?.shots).length;
@@ -83,7 +128,10 @@ function boardsStage(s,comic) {
   const legacy = s.storyboard?.status === "approved" && hasHash(s.storyboard.review_id);
   const musicReady = s.music?.status === "approved" && Boolean(s.music?.selected) && s.music_timeline?.status === "approved";
   if (!comic && !musicReady) return node("shots","分镜","blocked","前置：试听定稿，核对歌曲真实末帧与时间轴。");
-  if (final || legacy) return node("shots",comic ? "镜头设计" : "分镜","complete",`${shots.length} 镜 · 有当前正式计划/分镜批准凭据。`);
+  const selected=verifiedStills(s);
+  if (selected) return node("shots",comic ? "镜头设计" : "分镜","complete",`${selected.count} 镜 · 已核验正式分镜和首帧选择凭据。`);
+  if (s.project?.production?.director?.phase!=="video" && (final || legacy)) return node("shots",comic ? "镜头设计" : "分镜","complete",`${shots.length} 镜 · 有当前正式计划/分镜批准凭据。`);
+  if (comic && (shots.length || draft) && s.flow?.intent?.formal_ready!==true) return node("shots","镜头设计","pending",`${shots.length || draft} 镜草案已登记；对白及发声时窗核验后再确认正式分镜。`);
   if (shots.length || draft) return node("shots",comic ? "镜头设计" : "分镜","needs_review",`${shots.length || draft} 镜草案 · 核对镜长、机位、构图及提示词。`,true);
   return node("shots",comic ? "镜头设计" : "分镜","pending","请登记镜号、时长与镜头提示。",true);
 }
@@ -113,21 +161,41 @@ function visualStages(s,jobs) {
   const matches = type => currentCandidates(s,"production",type).filter(c=>c.plan_id === p.plan_id && c.status === "needs_human_qc" && hasHash(c.sha256));
   const stage = (id,label,kind) => {
     const isCurrent = phase === id;
-    if (id === "stills" && phase === "video" && hasHash(current.frames_id)) {
-      if (list(p.shots).length > 0 && p.status !== "blocked" && list(p.shots).every(row=>row.director_source_bound === true))
-        return node(id,label,"complete","已验证本阶段锁定首帧实际被视频计划绑定。");
-      return node(id,label,"unknown","有首帧选择凭据；当前视频计划尚未复核全部绑定。");
+    const selected=verifiedStills(s);
+    if (id === "stills" && phase === "video") {
+      if (selected) return node(id,label,"complete",`${selected.count}/${selected.count} 镜 · 正式首帧已选定，当前证据已核验。`);
+      return node(id,label,"unknown","没有核验通过的全部当前首帧选择凭据。");
     }
     if (!isCurrent) return node(id,label,phase ? "pending" : "unknown",
       phase ? "等待当前首帧计划审查、选择和阶段切换。" : "旧工程需显式初始化统一导演台；不沿用历史审批。");
     if (liveJob(jobs,["production_render","production_new_take","production_recover"],
       row=>hasHash(p.plan_id) && row.target?.plan_id === p.plan_id)) return node(id,label,"running","当前正式计划有本项目生成作业。");
-    const n = matches(kind).length;
+    const n = new Set(matches(kind).map(row=>row.shot_id).filter(Number.isInteger)).size;
+    const progress=shotProgress(s,id);
     if (p.status === "blocked") return node(id,label,"blocked",reason(p,"正式计划前置尚未满足。"));
-    if (n) return node(id,label,"needs_review",`${n} 个当前计划候选待质检与逐镜选择。`,true);
-    if (["needs_review","review_required","awaiting_approval"].includes(p.approval_status) || p.status === "needs_review")
-      return node(id,label,"needs_review","需冻结并明确批准当前正式计划。",true);
+    if (id==="video" && (deliveryProof(s).currentFormal || deliveryProof(s).currentFinal)) {
+      if (!progress) return node(id,label,"unknown","已有成片，当前计划的逐镜选片与质检证据尚未核验。");
+      if (progress.running>0) return node(id,label,"unknown",progressText(progress)+" · 原作业尚待确认或恢复，未推断 GPU 正在运行。",true);
+      if (progress.repair>0 || progress.review>0 || progress.failed>0) return node(id,label,"needs_review",progressText(progress),true);
+      if (s.shot_progress.selection_status === "multiple_exports" || progress.selected!==progress.total ||
+          progress.go!==progress.total || [progress.repair,progress.review,progress.failed,progress.running,progress.pending].some(n=>n!==0))
+        return node(id,label,"unknown","已有成片，部分镜头缺少匹配的选片或质检记录。");
+      return node(id,label,"complete",`质检记录通过 ${progress.go}/${progress.total} 镜 · 已正式选片并合成。`);
+    }
+    if (progress?.running>0) return node(id,label,"unknown",progressText(progress)+" · 原作业尚待确认或恢复，未推断 GPU 正在运行。",true);
+    if (progress && (progress.review>0 || progress.repair>0 || progress.failed>0 || progress.candidate>0)) return node(id,label,"needs_review",progressText(progress)||`${progress.candidate} 镜有当前候选。`,true);
+    if (n) return node(id,label,"needs_review",`${n} 镜有当前计划候选；等待质检与逐镜选择。`,true);
+    if (["needs_review","review_required","awaiting_approval"].includes(p.approval_status) || p.status === "needs_review") {
+      if (id==="video" && selected) {
+        const bound=new Set(list(p.shots).filter(row=>row.director_source_bound===true&&selected.ids.has(row.shot_id)).map(row=>row.shot_id)).size;
+        const note=bound===selected.count ? `${bound}/${selected.count} 镜源帧绑定已核验；视频计划尚待正式复核批准。`:
+          `${bound}/${selected.count} 镜 · 视频计划尚未核验全部源帧绑定。`;
+        return node(id,label,"needs_review",note,true);
+      }
+      return node(id,label,"needs_review","生成并明确批准当前正式计划。",true);
+    }
     if (p.approval_status === "approved") {
+      if (id==="video" && !selected) return node(id,label,"unknown","当前正式首帧选择尚未核验，不能继续视频制作。",true);
       if (list(p.unresolved_attempts).length) return node(id,label,"unknown","存在未确认/已提交作业；先核查原作业，不重投。",true);
       return node(id,label,"pending","当前计划已批准；按镜头生成并逐镜核对。",true);
     }
@@ -140,7 +208,10 @@ function deliveryStage(s,jobs,comic) {
   const label = comic ? "配乐与合成" : "合成成片";
   const soundtrack = s.soundtrack?.timeline;
   if (liveJob(jobs,["director_compose","soundtrack_mix"])) return node("delivery",label,"running","本项目混音或合成作业进行中。");
-  if (list(s.postprocess?.exports).length) return node("delivery",label,"needs_review","发现历史正式导出记录；须核对当前成片与实际媒体摘要。",true);
+  const proof=deliveryProof(s);
+  if (proof.currentFormal || proof.currentFinal) return node("delivery",label,"complete","当前正式合成文件及选片凭据已核验；最终视觉交付另行确认。");
+  if (proof.blocked) return node("delivery",label,"blocked","当前交付证据未通过核验；历史版本仍可浏览。");
+  if (proof.recorded || list(s.postprocess?.exports).length) return node("delivery",label,"needs_review","发现历史正式导出记录；须核对当前成片与实际媒体摘要。",true);
   if (comic && soundtrack?.status === "blocked") return node("delivery",label,"blocked",reason(soundtrack,"声音 Cue 尚未满足条件。"));
   const canCompose = list(s.next_actions).some(row=>row.action==="director_select_final");
   if (canCompose) return node("delivery",label,"needs_review","逐镜核对视频候选及批准音轨，明确选择后合成。",true);
@@ -151,6 +222,9 @@ function deliveryStage(s,jobs,comic) {
 
 function postStage(s,jobs) {
   if (liveJob(jobs,["postprocess_render"])) return node("post","后期与交付","running","本项目后期派生作业进行中。");
+  const proof=deliveryProof(s);
+  if (proof.currentFinal) return node("post","后期与交付","complete","最终创意版已通过独立验收，文件摘要与正式合成绑定已核验。");
+  if (proof.blocked) return node("post","后期与交付","blocked","最终交付证据尚未核验；不影响已验证历史文件。");
   const exports = list(s.postprocess?.exports), deriv = list(s.postprocess?.derivatives);
   if (deriv.length) return node("post","后期与交付","needs_review",`${deriv.length} 条历史派生记录；需核验媒体和人工质检。`,true);
   if (exports.length) return node("post","后期与交付","pending","有历史导出记录；核验实际成片后才可选择后期方案。",true);
@@ -168,8 +242,8 @@ export function deriveTimeline(snapshot,jobs = [], kind = snapshot?.kind) {
   // Suggest an actual supported next step in script order, not a navigation lock.
   // Pending upstream work may coexist with already prepared later candidates.
   const next = stages.find(row=>row.state==="running") ??
-    stages.find(row=>row.state!=="complete" && row.actionable) ??
-    stages.find(row=>row.state==="blocked" || row.state==="running" || row.state==="unknown") ?? null;
+    stages.find(row=>row.state==="blocked" || (row.state!=="complete" && row.actionable)) ??
+    stages.find(row=>row.state==="unknown") ?? null;
   return {stages,next};
 }
 
@@ -214,21 +288,34 @@ const observerNote = stage => stage.note
   .replace("请先完成需要的素材依赖与登记。","素材依赖或登记尚未满足。")
   .replace("请核对定稿音轨与实际时间轴。","定稿音轨或实际时间轴尚未核验。");
 export function renderTimeline(model,view,viewer=false) {
-  const {stages,next} = model;
+  const {stages,next,readState} = model;
   const viewed = stages.find(row=>row.id===view);
+  const comic = stages[0]?.id==="script";
+  const awaiting=readState==="loading" || readState==="failed";
+  const hint=readState==="loading" ? "正在读取制作进度" : readState==="failed" ? "制作进度读取失败" : "上次读取";
+  const progress=readState==="loading" ?
+    "正在读取"+(model.shotCount ? " "+model.shotCount+" 镜的" : "")+"素材和制作记录，完成后自动更新。" :
+    readState==="recent" ? "正在后台读取最新记录，可以继续浏览。" :
+    readState==="failed" ? "请点击右上角刷新，重新读取制作记录。" : "更新失败，以下状态来自上次成功读取的记录。";
+  const subtitles = comic ? {shots:"台本 · 场景 · 表演",video:"动作 · 口型 · 连戏",delivery:"对白 · 配乐 · 混音"} :
+    {media:"人物 · 场景 · 意象",shots:"段落 · 歌词 · 运镜",video:"节拍 · 连贯性",delivery:"音轨 · 画面 · 字幕"};
   return [
     e("header",{className:"timeline-top"},
-      e("div",{},e("strong",{},"制作时间线"),e("small",{className:"muted"},"浏览任意节点；状态来源于本集现有凭据。")),
+      e("div",{},e("strong",{},comic?"漫剧制作时间线":"MV 制作时间线")),
       e("div",{className:"timeline-utilities"},
         e("button",{type:"button","data-view":"candidates","aria-current":view==="candidates"?"page":undefined},viewer?"候选对比":"集中审核"),
         e("button",{type:"button","data-view":"monitor","aria-current":view==="monitor"?"page":undefined},"生产监控"))),
     e("ol",{className:"production-rail"},stages.map((stage,index)=>
-      e("li",{"data-stage-state":stage.state},
+      e("li",{"data-stage-state":awaiting ? readState : stage.state},
         e("button",{type:"button","data-view":stage.id,"data-stage":stage.id,"aria-current":stage.id===view?"page":undefined,
-          "aria-label":`${stage.label}，${LABELS[stage.state]}`,title:viewer?observerNote(stage):stage.note},
+          "aria-label":stage.label+"，"+(awaiting ? hint : (readState ? hint+" · " : "")+LABELS[stage.state]),
+          title:awaiting ? hint : viewer?observerNote(stage):stage.note},
           e("span",{className:"stage-icon","aria-hidden":"true"},DISPLAY[stage.id]?.[0] ?? "·"),
-          e("strong",{},stage.label),e("small",{className:"stage-subtitle"},DISPLAY[stage.id]?.[1] ?? ""),
-          e("small",{className:"stage-state"},stage.state==="complete" ? "✓ " : "",LABELS[stage.state]))))),
+          e("strong",{},stage.label),e("small",{className:"stage-subtitle"},subtitles[stage.id] ?? DISPLAY[stage.id]?.[1] ?? ""),
+          awaiting ? null : e("small",{className:"stage-state"},stage.state==="complete" ? "✓ " : "",LABELS[stage.state]))))),
+    readState ? e("div",{className:"timeline-viewed","data-read-state":readState},
+      e("strong",{role:"status"},hint),e("small",{},progress),
+      readState==="loading" || readState==="recent" ? e("small",{id:"timeline-elapsed","aria-hidden":"true"}) : null) :
     viewed && viewed.id!==next?.id ? e("div",{className:"timeline-viewed"},e("strong",{},"当前查看："+viewed.label+" · "+LABELS[viewed.state]),
       e("small",{},viewer?observerNote(viewed):viewed.note)) : null,
     next ? e("div",{className:"timeline-next",role:"status"},

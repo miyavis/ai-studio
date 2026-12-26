@@ -88,22 +88,50 @@ export function mediaKind(path, explicit) {
   return "file";
 }
 
+// One synchronous render only: preserve the actual versioned media element,
+// never an unversioned URL or a resource from another project. No disk cache.
+let reusableMedia=null;
+const zoomHandlers=new WeakMap();
+function resourceKey(kind,url,label) {
+  const parsed=new URL(url,"http://localhost");
+  if(!parsed.searchParams.get("v")&&!parsed.searchParams.get("sha256"))return null;
+  return JSON.stringify([kind,url,label]);
+}
+export function reuseMedia(host,render) {
+  const previous=reusableMedia;reusableMedia=new Map();
+  for(const kind of ["img","audio","video"]) for(const node of host.querySelectorAll(kind)) {
+    const url=node.getAttribute("src");if(!url)continue;
+    const key=resourceKey(kind,url,node.getAttribute(kind==="img"?"alt":"aria-label"));
+    if(!key)continue;
+    const nodes=reusableMedia.get(key)??[];nodes.push(node);reusableMedia.set(key,nodes);
+  }
+  try{return render();}finally{reusableMedia=previous;}
+}
 export function media(project, item, options = {}) {
   const path = item?.path;
   if (typeof path !== "string" || !path) return null;
   const kind = mediaKind(path, item.kind ?? item.media_kind);
   const url = endpoint(options.series === true ? "/api/soundtrack/series-media" : "/api/media", {project, path, sha256:options.sha256 ?? item.sha256, v:item.version});
-  if (kind === "image") {
-    const image = element("img", {alt: val(item.name ?? item.id ?? path, "图片"), decoding:"async", loading:options.eager ? "eager" : "lazy", src:url});
-    image.addEventListener("error", () => image.replaceWith(element("span", {className:"unavailable"}, "图片不可读或已变化")), {once:true});
-    return image;
-  }
-  if (kind === "audio" || kind === "video") {
-    const player = element(kind, {controls:true, preload:options.preload ?? "metadata", playsinline:"", "aria-label":val(item.name ?? path), src:url});
-    player.addEventListener("error", () => player.replaceWith(element("span", {className:"unavailable"}, "媒体不能预览：格式不支持、文件不可读或已变化")), {once:true});
-    return player;
-  }
-  return null;
+  const tag=kind==="image"?"img":kind;
+  const label=kind==="image"?val(item.name??item.id??path,"图片"):val(item.name??path);
+  if(!["img","audio","video"].includes(tag))return null;
+  const key=resourceKey(tag,url,label);
+  const old=key&&reusableMedia?.get(key)?.shift();
+  if(old)return old;
+  const player=tag==="img"?element("img",{alt:label,decoding:"async",loading:options.eager?"eager":"lazy",src:url}):
+    element(tag,{controls:true,preload:options.preload??"metadata",playsinline:"","aria-label":label,src:url});
+  player.addEventListener("error",()=>{
+    const failure=element("div",{className:"media-unavailable",role:"status"},
+      element("span",{className:"unavailable"},tag==="img"?"图片不可读或已变化":"媒体不能预览"),
+      element("small",{},"请重试，若文件或审核证据已改变，请刷新项目。"));
+    failure.append(button("重新预览",()=>{
+      // Retain the original project/path/version/SHA, so retry never bypasses
+      // the server media boundary or silently falls back to an unpinned file.
+      const retry=media(project,item,options);if(retry)failure.replaceWith(retry);
+    }));
+    player.replaceWith(failure);
+  },{once:true});
+  return player;
 }
 
 // The original media URL retains the candidate hash and version bindings.
@@ -118,7 +146,9 @@ export function imageZoom(ctx, item, player, title) {
   };
   player.setAttribute("title", "双击放大预览");
   player.setAttribute("data-zoomable", "true");
-  player.addEventListener("dblclick", show);
+  const prior=zoomHandlers.get(player);
+  if(prior)player.removeEventListener?.("dblclick",prior);
+  player.addEventListener("dblclick", show);zoomHandlers.set(player,show);
   return button("放大预览", show, {"aria-label":`放大预览 ${title ?? "图片"}`});
 }
 
