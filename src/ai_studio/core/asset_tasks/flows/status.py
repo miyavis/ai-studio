@@ -69,7 +69,7 @@ def _registration_conflict(project, task):
                for ref in refs)
 
 
-def _asset_next(root,project,task,budget):
+def _asset_next(root,project,task,budget,*,records_only=False):
     tid=task['task_id']; module='ai_studio.cli.asset_tasks'
     def task_action(action,*args,**details):
         return _action(root,'assets',action,*args,task_id=tid,module=module if args else None,**details)
@@ -97,7 +97,8 @@ def _asset_next(root,project,task,budget):
         if approvals:
             latest=approvals[-1]
             receipt=next(r for r in candidates if r['attempt_id']==latest['attempt_id'])
-            evidence=_frozen_review(root,task,receipt,decision='promoted' if latest['promoted'] else 'approved')
+            evidence=(receipt["saved_review"] if records_only else
+                      _frozen_review(root,task,receipt,decision='promoted' if latest['promoted'] else 'approved'))
             args=('promote',tid,latest['attempt_id'],evidence['approval_id'])
             if latest['promoted']:
                 if _registration_conflict(project,task):
@@ -109,7 +110,7 @@ def _asset_next(root,project,task,budget):
                                note='先查看拟登记条目；本命令不写注册表。')
         if candidates:
             latest=candidates[-1]
-            evidence=_frozen_review(root,task,latest)
+            evidence=latest.get("saved_review") if records_only else _frozen_review(root,task,latest)
             if evidence:
                 return task_action('explicit_approve','approve',tid,latest['attempt_id'],evidence['approval_id'],
                                    **evidence,note='人工打开审核页核对后才执行。')
@@ -171,7 +172,7 @@ def _assets(root, project, report):
             'max_attempts':budget,'metrics':metrics,'tasks':cards,'actions_omitted':max(0,len(actions)-_MAX_ACTIONS)},actions[:_MAX_ACTIONS]
 
 
-def _visual(root, raw, intent, assets, *, records_only=False):
+def _visual(root, raw, intent, assets):
     from ai_studio.core.production import pipeline
 
     visual={'status':'blocked','plan_id':None,'approval_status':'unchecked','candidate_count':0,'shots':[],
@@ -212,11 +213,6 @@ def _visual(root, raw, intent, assets, *, records_only=False):
                 return visual,[_action(root,'visual','explicit_approve','approve',pid,module=module,
                                        note='人工打开审核页核对后才执行。')]
             return visual,[_action(root,'visual','review_plan','review',pid,module=module)]
-        if records_only and production.get('director_phase') == 'video':
-            # The viewer joins recorded adoptions to its own bounded receipt
-            # inventory. Production adoption deliberately runs objective QC.
-            visual.update(status='needs_review', candidate_source='recorded')
-            return visual,[]
         from ai_studio.core.production.video_adoption import adopted_candidates
         import json
         adopted=adopted_candidates(root,json.loads(raw.decode("utf-8-sig")),production)
@@ -271,26 +267,15 @@ def _visual(root, raw, intent, assets, *, records_only=False):
 
 def plan_flow(project_dir):
     """Production checklist, including current adoption checks."""
-    return _flow(project_dir, records_only=False)
-
-
-def observe_flow(project_dir, *, observe_assets):
-    """Plan from current inputs, but read existing video QC without rerunning it."""
-    return _flow(project_dir, records_only=True, _observe_assets=observe_assets)
-
-
-def _flow(project_dir, *, records_only, _observe_assets=None):
     try:
         root,project,raw=load_project(project_dir)
         intent=flow_intent(project,root)
         if intent is None: return {'schema_version':1,'status':'disabled','blocked_reasons':['未启用 production.flow']}
         report=asset_status(project,root,include_ledger=True)
         assets,asset_actions=_assets(root,project,report)
-        visual,visual_actions=_visual(root,raw,intent,assets,records_only=records_only)
+        visual,visual_actions=_visual(root,raw,intent,assets)
         _,_,end=load_project(root)
         if raw!=end: raise ValueError('项目在流程检查期间改变；重新运行 flow')
-        if _observe_assets is not None:
-            _observe_assets(storage.sha(raw),report)
         editorial=[] if intent['formal_ready'] else [_action(root,'editorial','resolve_flow_intent',
                                                               reasons=intent['blocked_reasons'])]
         return {'schema_version':1,'mode':intent['mode'],'status':visual['status'],'read_only':True,'intent':intent,

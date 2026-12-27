@@ -11,7 +11,8 @@ const currentCandidates = (s, type, stage) => list(s.candidates).filter(row =>
   row?.type === type && (!stage || row.stage === stage));
 const liveJob = (jobs, types, test = () => true) => list(jobs).some(row =>
   types.includes(row?.type) && openStates.has(row.state) && test(row));
-const node = (id, label, state, note, actionable = false) => ({id,label,state,note,actionable});
+const node = (id, label, state, note, actionable = false, statusText = LABELS[state]) =>
+  ({id,label,state,note,actionable,statusText});
 const shortReason = (value, fallback) => {
   if (!text(value)) return fallback;
   if (/dialogue.*(audio|windows)|approved.*audio|audio.*(approved|verified)|发声|对白/i.test(value)) return "请核验台词录音、哈希与发声时间窗。";
@@ -61,7 +62,7 @@ function scriptStage(s) {
   if (!count) return node("script","剧本","pending","请由导演 Agent 整理并登记本集台本。",true);
   if (["confirmed","approved"].includes(script.status))
     return node("script","剧本","complete",`${count} 镜 · 作者已记录确认；非正式生产批准。`);
-  return node("script","剧本","needs_review",`${count} 镜 · ${Number.isFinite(script.duration_seconds) ? script.duration_seconds+" 秒 · " : ""}请核对原台本并明确回复 Agent。`,true);
+  return node("script","剧本","needs_review",`${count} 镜 · ${Number.isFinite(script.duration_seconds) ? script.duration_seconds+" 秒 · " : ""}请核对原台本并明确回复 Agent。`,true,"待确认");
 }
 
 function conceptStage(s) {
@@ -71,7 +72,7 @@ function conceptStage(s) {
   if (s.music?.status === "approved" && s.music.selected)
     return node("concept","创意与歌词","complete","当前歌曲已试听定稿；并非新歌词自动批准。");
   return node("concept","创意与歌词",drafted ? "needs_review" : "pending",
-    drafted ? "已有作者音乐配方；请确认主题、曲风、词及目标时长。" : "请由 Agent 整理音乐与视觉创意。",true);
+    drafted ? "已有作者音乐配方；请确认主题、曲风、词及目标时长。" : "请由 Agent 整理音乐与视觉创意。",true,drafted?"待确认":"未开始");
 }
 
 function musicStage(s, jobs) {
@@ -82,10 +83,11 @@ function musicStage(s, jobs) {
   if (music.status === "approved" && music.selected) {
     if (timeline.status === "approved" && timeline.timeline) return node("music","音乐与节拍","complete","当前音轨与时间轴已批准。");
     if (timeline.status === "blocked") return node("music","音乐与节拍","blocked",reason(timeline,"定稿后请修正实际音频时间轴。"));
-    return node("music","音乐与节拍","needs_review","已有定稿歌曲；编排并批准实际音轨的段落、节拍、乐句与字幕。",true);
+    return node("music","音乐与节拍","needs_review","已有定稿歌曲；编排并批准实际音轨的段落、节拍、乐句与字幕。",true,"待定时间轴");
   }
   const n = list(music.candidates).filter(row => row?.state === "ready" && row.stale !== true && hasHash(row.sha256) && text(row.relpath)).length;
-  return node("music","音乐与节拍",n ? "needs_review" : "pending",n ? `${n} 个可核对候选；试听确认定稿后再编排时间轴。` : "生成原创候选或导入授权音轨；先定稿再做分镜。",true);
+  return node("music","音乐与节拍",n ? "needs_review" : "pending",n ? `${n} 个可核对候选；试听确认定稿后再编排时间轴。` : "生成原创候选或导入授权音轨；先定稿再做分镜。",true,
+    n ? `待选曲 · ${n} 版` : conceptStage(s).state==="needs_review" ? "待生成" : "未开始");
 }
 
 function assetStage(s,jobs,comic) {
@@ -101,14 +103,19 @@ function assetStage(s,jobs,comic) {
   if (liveJob(jobs,["asset_render","asset_recover"])) return node("media",label,"running",count+" · 有本项目素材作业。");
   if (tasks.length && assets.enabled === true && assets.status !== "blocked" && assets.all_approved === true && approved === tasks.length)
     return node("media",label,"complete",count+" · 当前依赖已验证。");
-  if (pending || toRegister) return node("media",label,"needs_review",count+` · ${pending} 个待审，${toRegister} 个待登记。`,true);
+  if (pending || toRegister) return node("media",label,"needs_review",count+` · ${pending} 个待审，${toRegister} 个待登记。`,true,
+    `已登记 ${approved}/${tasks.length}`);
   if (assets.status === "blocked" || (tasks.length && blocked === tasks.length))
     return node("media",label,"blocked",reason(assets,"素材依赖尚未满足。"));
   if (!tasks.length && assets.enabled !== true) return node("media",label,"unknown","尚未登记统一素材任务；历史参考不代表批准。",true);
-  return node("media",label,"pending",count+` · ${blocked} 项受上游约束；从可准备的素材开始。`,true);
+  if (tasks.some(t=>t.status==="stale" || t.history_error))
+    return node("media",label,"needs_review",count+" · 部分素材记录已失效。",true,"记录待核对");
+  if (tasks.length) return node("media",label,"needs_review",`已列出 ${tasks.length} 项素材 · ${count} · ${blocked} 项等待上游素材。`,true,
+    approved ? `已登记 ${approved}/${tasks.length}` : `待生成 0/${tasks.length}`);
+  return node("media",label,"pending","尚未列出素材任务。",true,"暂无任务");
 }
 
-// Only a newly verified planner projection can complete the stills stage.
+// Draft prompts cannot replace a recorded still selection.
 function verifiedStills(s) {
   const director=s.project?.production?.director;
   const proof=s.flow?.visual?.director_stills;
@@ -127,11 +134,19 @@ function boardsStage(s,comic) {
     && shots.length > 0 && list(s.production.shots).length === shots.length;
   const legacy = s.storyboard?.status === "approved" && hasHash(s.storyboard.review_id);
   const musicReady = s.music?.status === "approved" && Boolean(s.music?.selected) && s.music_timeline?.status === "approved";
-  if (!comic && !musicReady) return node("shots","分镜","blocked","前置：试听定稿，核对歌曲真实末帧与时间轴。");
-  const selected=verifiedStills(s);
+  const selected=(comic || musicReady) && verifiedStills(s);
   if (selected) return node("shots",comic ? "镜头设计" : "分镜","complete",`${selected.count} 镜 · 已核验正式分镜和首帧选择凭据。`);
-  if (s.project?.production?.director?.phase!=="video" && (final || legacy)) return node("shots",comic ? "镜头设计" : "分镜","complete",`${shots.length} 镜 · 有当前正式计划/分镜批准凭据。`);
-  if (comic && (shots.length || draft) && s.flow?.intent?.formal_ready!==true) return node("shots","镜头设计","pending",`${shots.length || draft} 镜草案已登记；对白及发声时窗核验后再确认正式分镜。`);
+  if ((comic || musicReady) && s.project?.production?.director?.phase!=="video" && (final || legacy)) return node("shots",comic ? "镜头设计" : "分镜","complete",`${shots.length} 镜 · 有当前正式计划/分镜批准凭据。`);
+  const written = shots.filter(row=>text(row?.keyframe_t2i_prompt) && text(row?.h3_motion_prompt)).length;
+  if (written || shots.some(row=>text(row?.keyframe_t2i_prompt) || text(row?.h3_motion_prompt))) {
+    const waiting = !comic && !musicReady ? "歌曲与时间轴尚未定稿。" :
+      comic && s.flow?.intent?.formal_ready!==true ? "对白及发声时窗尚未核验。" : "正式分镜尚未批准。";
+    return node("shots",comic?"镜头设计":"分镜","needs_review",
+      `${written}/${shots.length} 镜已写首帧和运镜提示词。${waiting}`,comic ? s.flow?.intent?.formal_ready===true : musicReady,
+      written===shots.length?"草案已完成":written ? `草案 ${written}/${shots.length}` : "草案编写中");
+  }
+  if (!comic && !musicReady) return node("shots","分镜","blocked","前置：试听定稿，核对歌曲真实末帧与时间轴。");
+  if (comic && (shots.length || draft) && s.flow?.intent?.formal_ready!==true) return node("shots","镜头设计","pending",`${shots.length || draft} 镜草案已登记；对白及发声时窗核验后再确认正式分镜。`,false,"已列镜头");
   if (shots.length || draft) return node("shots",comic ? "镜头设计" : "分镜","needs_review",`${shots.length || draft} 镜草案 · 核对镜长、机位、构图及提示词。`,true);
   return node("shots",comic ? "镜头设计" : "分镜","pending","请登记镜号、时长与镜头提示。",true);
 }
@@ -140,17 +155,24 @@ function dialogueStage(s) {
   const shots = list(s.shots);
   const intent = s.flow?.intent ?? {};
   const lines = shots.filter(row => text(row?.narration) || ["dialogue","voiceover","singing"].includes(row?.production?.dialogue?.mode));
-  const proof = list(intent.timeline?.shots);
+  const proof = new Map(list(intent.timeline?.shots).map(item=>[item.shot_id,item.dialogue]));
   const checked = lines.filter(row => {
-    const d = proof.find(item => item.shot_id === row.shot_id)?.dialogue;
+    const d = proof.get(row.shot_id);
     return d?.audio?.approved === true && hasHash(d.audio.sha256) && list(d.windows).length > 0;
   }).length;
   if (lines.length && checked === lines.length && intent.formal_ready === true)
     return node("dialogue","对白与配音","complete",`${checked} 镜录音及发声时窗已核验；非视频口型验收。`);
   if (!lines.length && shots.length && intent.formal_ready === true)
     return node("dialogue","对白与配音","complete","现行流程已核验，本集没有待绑定的对白。");
-  if (lines.length && (intent.status === "blocked" || checked < lines.length))
-    return node("dialogue","对白与配音","blocked",`${checked}/${lines.length} 镜录音已核验 · `+reason(intent,"需实际授权录音、核听和时窗。"),true);
+  if (lines.length) {
+    const bound = lines.filter(row=>{
+      const audio = proof.get(row.shot_id)?.audio;
+      return text(row.production?.dialogue?.audio?.path) || text(audio?.path) || hasHash(audio?.sha256);
+    }).length;
+    return node("dialogue","对白与配音","needs_review",
+      `${lines.length} 镜已登记台词或旁白，${bound} 镜已绑定录音，${checked} 镜已有录音和发声时间窗核验记录。`,true,
+      bound<lines.length ? `待配音 ${bound}/${lines.length}` : "待核对录音");
+  }
   return node("dialogue","对白与配音",shots.length ? "unknown" : "pending","明确说话人、台词和音频时窗后核听批准。",true);
 }
 
@@ -308,18 +330,18 @@ export function renderTimeline(model,view,viewer=false) {
     e("ol",{className:"production-rail"},stages.map((stage,index)=>
       e("li",{"data-stage-state":awaiting ? readState : stage.state},
         e("button",{type:"button","data-view":stage.id,"data-stage":stage.id,"aria-current":stage.id===view?"page":undefined,
-          "aria-label":stage.label+"，"+(awaiting ? hint : (readState ? hint+" · " : "")+LABELS[stage.state]),
+          "aria-label":stage.label+"，"+(awaiting ? hint : (readState ? hint+" · " : "")+stage.statusText),
           title:awaiting ? hint : viewer?observerNote(stage):stage.note},
           e("span",{className:"stage-icon","aria-hidden":"true"},DISPLAY[stage.id]?.[0] ?? "·"),
           e("strong",{},stage.label),e("small",{className:"stage-subtitle"},subtitles[stage.id] ?? DISPLAY[stage.id]?.[1] ?? ""),
-          awaiting ? null : e("small",{className:"stage-state"},stage.state==="complete" ? "✓ " : "",LABELS[stage.state]))))),
+          awaiting ? null : e("small",{className:"stage-state"},stage.state==="complete" ? "✓ " : "",stage.statusText))))),
     readState ? e("div",{className:"timeline-viewed","data-read-state":readState},
       e("strong",{role:"status"},hint),e("small",{},progress),
       readState==="loading" || readState==="recent" ? e("small",{id:"timeline-elapsed","aria-hidden":"true"}) : null) :
-    viewed && viewed.id!==next?.id ? e("div",{className:"timeline-viewed"},e("strong",{},"当前查看："+viewed.label+" · "+LABELS[viewed.state]),
+    viewed && viewed.id!==next?.id ? e("div",{className:"timeline-viewed"},e("strong",{},"当前查看："+viewed.label+" · "+viewed.statusText),
       e("small",{},viewer?observerNote(viewed):viewed.note)) : null,
     next ? e("div",{className:"timeline-next",role:"status"},
-      e("div",{},e("strong",{},viewer?`当前生产状态：${next.label} · ${LABELS[next.state]}`:`建议下一步：${next.label}`),e("p",{},viewer?observerNote(next):next.note)),
+      e("div",{},e("strong",{},viewer?`当前生产状态：${next.label} · ${next.statusText}`:`建议下一步：${next.label}`),e("p",{},viewer?observerNote(next):next.note)),
       next.id!==view ? e("button",{type:"button","data-view":next.id},"查看") : e("span",{className:"muted"},"正在查看")) : null,
   ].filter(Boolean);
 }

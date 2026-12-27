@@ -7,7 +7,6 @@ import unittest
 from unittest.mock import patch
 
 from ai_studio.core.asset_tasks import gate
-from ai_studio.core.asset_tasks.flows import status as flow_status
 from ai_studio.core.production import pipeline
 from ai_studio.web.reads import states, paths
 from ai_studio.web.reads.model import project_snapshot
@@ -44,24 +43,41 @@ class WorkbenchAssetObservationTest(unittest.TestCase):
         self.assertEqual(plan["status"],"ready")
         pipeline.review_project(fx.root,plan["plan_id"])
         pipeline.review_project(fx.root,plan["plan_id"],approve=True)
-        with patch.object(flow_status,"asset_status",wraps=gate.asset_status) as flow_call, \
-             patch.object(gate,"asset_status",wraps=gate.asset_status) as direct:
+        with patch.object(pipeline,"plan_project",side_effect=AssertionError("viewer replanned")), \
+             patch.object(pipeline,"_review",side_effect=AssertionError("viewer rebuilt review")), \
+             patch.object(gate,"asset_status",side_effect=AssertionError("viewer ran gate")), \
+             patch.object(states,"recorded_assets",wraps=states.recorded_assets) as observed:
             view=project_snapshot(fx.root)
             self.assertEqual(len(view["shots"]),36)
             self.assertEqual(view["asset_tasks"]["counts"],{"approved":13})
             self.assertEqual(view["production"]["approval_status"],"approved")
-            self.assertEqual(sum(c.kwargs.get("include_ledger") is True for c in flow_call.call_args_list),1)
-            self.assertFalse(any(c.kwargs.get("include_ledger") is True for c in direct.call_args_list))
+            observed.assert_called_once()
         (fx.root/"refs/prop00.png").write_bytes(b"tampered")
         stale=project_snapshot(fx.root)
         self.assertFalse(stale["asset_tasks"]["all_approved"])
         self.assertNotEqual(stale["production"]["approval_status"],"approved")
 
+    def test_missing_plan_is_not_rebuilt_and_digest_is_request_local(self):
+        fx=self.fixture()
+        with patch.object(pipeline,"plan_project",side_effect=AssertionError("viewer replanned")), \
+             patch.object(gate,"asset_status",side_effect=AssertionError("viewer ran gate")):
+            view=project_snapshot(fx.root)
+        self.assertIsNone(view["production"]["plan_id"])
+        self.assertEqual(view["asset_tasks"]["counts"], {"approved":13})
+        with patch.object(paths,"stream",wraps=paths.stream) as stream:
+            with paths.snapshot_digests():
+                original=paths.file_digest(fx.root,"refs/prop00.png")
+                self.assertEqual(paths.file_digest(fx.root,"refs/prop00.png"), original)
+                stream.assert_called_once()
+                (fx.root/"refs/prop00.png").write_bytes(b"changed")
+                self.assertNotEqual(paths.file_digest(fx.root,"refs/prop00.png"), original)
+            paths.file_digest(fx.root,"refs/prop00.png")
+            self.assertEqual(stream.call_count, 3)
+
     def test_asset_change_during_request_rejects_combined_view(self):
         fx=self.fixture()
         real=states.asset_view
         def changed(*a,**kw):
-            self.assertIsNotNone(kw.get("_flow_report"))
             view=real(*a,**kw)
             (fx.root/"refs/prop00.png").write_bytes(b"tampered after verification")
             return view

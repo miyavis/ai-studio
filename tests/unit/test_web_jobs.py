@@ -484,8 +484,8 @@ class AgentTests(unittest.TestCase):
         self.addCleanup(fx.doCleanups)
         pid=pipeline.plan_project(fx.root)["plan_id"]
         unreviewed=self.run_cli(fx.root,"next")
-        self.assertEqual(unreviewed["next_actions"][0]["action"],"review_plan")
-        self.assertEqual(unreviewed["next_actions"][0]["plan_id"],pid)
+        self.assertEqual(unreviewed["next_actions"][0]["action"],"inspect_plan")
+        self.assertNotIn("plan_id",unreviewed["next_actions"][0])
         pipeline.review_project(fx.root,pid)
         frozen=self.run_cli(fx.root,"next")
         self.assertEqual(frozen["next_actions"][0]["action"],"explicit_approve")

@@ -111,7 +111,7 @@ const hash="a".repeat(64);
 const fixture=(kind,title,media)=>({kind,title,revision:hash,state_revision:"state-1",observation_revision:"observation-1",media_revision:"media-1",
  project:{music:{lyrics:"synthetic"},screenplay:{title:"Synthetic screenplay",shots:[{number:1,description:"Synthetic script"}]}},
  shots:[],media,candidates:[],counts:{shots:0,media:media.length,candidates:0}});
-let first=fixture("comic","Synthetic A",[
+let first=fixture("comic","Synthetic·静默七秒 Synthetic A",[
  {path:"audio/foo.wav",name:"Foo",kind:"audio",size:20,version:"1"},
  {path:"audio/bar.wav",name:"Bar",kind:"audio",size:20,version:"1"}
 ]);
@@ -169,7 +169,9 @@ try {
  delaySnapshot=false;pendingSnapshots.shift()();
  await waitUntil(()=>!summary.textContent.includes("文稿已就绪"));
  assert.doesNotMatch(nav.textContent,/正在读取制作进度/);
- assert.match(nav.textContent,/剧本 · 待核验/);
+ assert.match(nav.textContent,/剧本 · 待确认/);
+ assert.match(summary.textContent,/Synthetic·静默七秒 Synthetic A/);
+ assert.doesNotMatch(summary.textContent,/synthetic · Synthetic·/i);
  await pause(380);
  assert.equal(projectReads,1,"initial SSE event already covered by detail response must not request a duplicate");
  const initial=projectReads;

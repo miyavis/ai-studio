@@ -172,6 +172,16 @@ function projectSeries(row) {
   return projectGroupKey(row) === "comic" && parts.length > 2 ? parts.slice(0,2).join("/") : null;
 }
 
+function projectHeading(row, title) {
+  const series = projectSeries(row)?.split("/")[1]?.trim();
+  const name = val(title).trim();
+  if (!series) return name;
+  const prefix = name.slice(0, series.length);
+  const included = prefix.toLowerCase() === series.toLowerCase() &&
+    (!name.slice(series.length) || /^[\s·•:：—–_\-《（(【]/u.test(name.slice(series.length)));
+  return included ? name : series + " · " + name;
+}
+
 function projectTreeGroup(key, label, members, rows, children, query, nested = false) {
   const expanded = Boolean(query) || !state.collapsedProjectGroups.has(key);
   const childId = "project-group-" + encodeURIComponent(key);
@@ -324,7 +334,7 @@ function renderSummary() {
           snapshot?.recent ? e("span",{className:"pill","data-tone":"live"},"上次读取 · 后台更新中") :
           snapshot && !snapshot.outline ? null : e("span",{className:"pill","data-tone":"live"}, snapshot ? "文稿已就绪 · 正在读取制作记录" : "读取中")),
       (state.jobsStale || (state.view==="monitor"&&state.monitorStale)) ? e("span",{className:"pill","data-tone":"warn",role:"status"},"监控记录可能过期") : null,
-      e("h1", {}, [projectSeries({id:state.projectId, kind:snapshot?.kind ?? item?.kind})?.split("/")[1], val(snapshot?.title ?? item?.title ?? state.projectId)].filter(Boolean).join(" · ")),
+      e("h1", {}, projectHeading({id:state.projectId, kind:snapshot?.kind ?? item?.kind}, snapshot?.title ?? item?.title ?? state.projectId)),
       e("p", {className:"project-facts"},projectFacts(snapshot)),
       e("small", {className:"path-label",title:path}, path)),
     e("div", {className:"summary-metrics", "aria-label":"项目概览"},
@@ -475,7 +485,7 @@ async function readOutline(project, serial, signal) {
   render();
 }
 
-async function readSnapshot(project = state.projectId, {force = false, showError = false, checkOnly = false} = {}) {
+async function readSnapshot(project = state.projectId, {force = false, showError = false, checkOnly = false, reuse = false} = {}) {
   if (!project || project !== state.projectId) return;
   const running=activeRequest?.project===project && activeRequest.selection===projectSelectionSerial && !activeRequest.controller.signal.aborted ? activeRequest : null;
   if (running) {
@@ -490,7 +500,7 @@ async function readSnapshot(project = state.projectId, {force = false, showError
     if (!running.followup) running.followup=(async()=>{
       await running.promise;
       if (state.projectId!==project || projectSelectionSerial!==running.selection) return;
-      if (!running.observed && !state.snapshotStale) return;
+      if (!running.observed && !running.reuse && !state.snapshotStale) return;
       if (activeRequest===running) activeRequest=null;
       return readSnapshot(project,{force:true,showError:true});
     })();
@@ -500,7 +510,7 @@ async function readSnapshot(project = state.projectId, {force = false, showError
   const controller=new AbortController();
   const serial = ++snapshotSerial;
   const observed=checkOnly && !state.snapshotStale ? state.snapshot?.observation_revision : null;
-  const request={project,controller,selection:projectSelectionSerial,observed,showError,promise:null,followup:null};
+  const request={project,controller,selection:projectSelectionSerial,observed,showError,reuse,promise:null,followup:null};
   if (!state.snapshot) void readOutline(project,serial,controller.signal);
   const started=Date.now();
   const elapsed=!state.snapshot || state.snapshot.outline ? setInterval(()=>{
@@ -510,7 +520,7 @@ async function readSnapshot(project = state.projectId, {force = false, showError
   },1000) : null;
   const promise = (async () => {
     try {
-      const result = await api("/api/project", {project,if_observed:observed},{signal:controller.signal});
+      const result = await api("/api/project", {project,if_observed:observed,reuse},{signal:controller.signal});
       if (serial !== snapshotSerial || state.projectId !== project) return;
       if (observed && result?.unchanged && result.observation_revision===observed) return;
       if (!result?.revision || !Array.isArray(result.shots)) throw new Error("工程记录不完整，请刷新。");
@@ -720,7 +730,7 @@ async function openProject(project) {
   renderProjects();
   render();
   openEvents(project);
-  await Promise.all([readSnapshot(project, {force:true, showError:true}),
+  await Promise.all([readSnapshot(project, {force:true, showError:true, reuse:true}),
     readMonitoring(project)]);
 }
 

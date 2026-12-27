@@ -1,7 +1,6 @@
 """Bounded, read-only delivery and per-shot evidence for the director viewer."""
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
@@ -64,11 +63,7 @@ def _bounded_digest(root, rel, budget, *, maximum=MAX_VERIFY_BYTES):
     # Stream limit uses the observed size, so a replacement after reservation
     # cannot silently increase the amount read. paths.stream pins the inode.
     size = _reserve(root, rel, budget, maximum=maximum)
-    digest = hashlib.sha256()
-    with paths.stream(root, rel, limit=size) as (handle, _):
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    return paths.file_digest(root, rel, limit=size)
 
 
 def _independent(root, folder, exports, formal, budget):

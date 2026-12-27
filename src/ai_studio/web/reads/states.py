@@ -27,20 +27,100 @@ def _path_value(media, rel, sha):
     return None
 
 
+def _draft_reference(data, task, resolved):
+    """Resolve authored references only, without invoking the render gate."""
+    from ai_studio.core.asset_tasks.gate import reference_matches
+    from ai_studio.core.asset_tasks.ledger.lifecycle import COLLECTIONS
+
+    task.update(status="pending", reference=None, dependency_pins={}, reasons=[])
+    for key in task["dependencies"]:
+        parent = resolved[key].get("reference")
+        if not parent:
+            task.update(status="blocked", reasons=["依赖素材尚未登记"])
+            return
+        task["dependency_pins"][key] = {k: parent[k] for k in ("path", "sha256")}
+    library = data.get("visual_assets") or {}
+    card = library.get(COLLECTIONS[task["kind"]], {}).get(task["asset_id"], {})
+    refs = [ref for ref in card.get("references", []) if reference_matches(card, ref, task)]
+    if len(refs) > 1:
+        task.update(status="blocked", reasons=["登记的参考图不唯一"])
+    elif refs and _hash(refs[0].get("sha256")):
+        ref = refs[0]
+        if "asset_task" not in ref and task["dependency_pins"] and ref.get("asset_dependencies") != task["dependency_pins"]:
+            raise ValueError("参考图依赖已变化")
+        task.update(status="approved", reference=ref)
+
+
+def recorded_assets(root, report, data):
+    """Join frozen task pins to existing receipts without recreating review pages."""
+    from ai_studio.core.asset_tasks.ledger import approval, lifecycle, storage
+
+    resolved = {}
+    tasks = []
+    for original in report["tasks"]:
+        task = dict(original)
+        tasks.append(task)
+        resolved[task["task_id"]] = task
+        try:
+            if "dependency_pins" not in original:
+                _draft_reference(data, task, resolved)
+            spec = lifecycle.task_record(task)
+            attempts = sorted((lifecycle.attempt(root, spec, aid) for aid in lifecycle._attempts(root, spec)),
+                              key=lambda row: (row["started_ns"], row["attempt_id"]))
+            decisions = []
+            for row in attempts:
+                if row["status"] != "candidate" or row["dependency_pins"] != task["dependency_pins"]:
+                    continue
+                snapshot = approval._snapshot(row)
+                ident = storage.sha(storage.encoded(snapshot))
+                files = approval._paths(spec, ident)
+                row.pop("saved_review", None)
+                try:
+                    manifest, _ = paths.document(root, files[0])
+                except FileNotFoundError:
+                    continue
+                if (manifest["approval_id"] != ident or manifest["snapshot"] != snapshot
+                        or paths.file_digest(root, files[1]) != manifest["page_sha256"]):
+                    raise ValueError("素材审核记录已改变")
+                row["saved_review"] = {"approval_id": ident, "review_path": files[1]}
+                if not storage.checked(root, files[2]).exists():
+                    continue
+                approval._approved(root, manifest, files)
+                promoted = storage.checked(root, files[3]).exists()
+                if promoted and paths.document(root, files[3])[0] != approval._promotion(spec, manifest):
+                    raise ValueError("素材登记记录已改变")
+                decisions.append({"attempt_id": row["attempt_id"], "approval_id": ident,
+                                  "candidate": row["candidate"], "promoted": promoted})
+            ref = task.get("reference")
+            if ref and ("asset_task" in ref or ref["path"].casefold().startswith("output/asset_tasks/")) and not any(
+                    d["promoted"] and all(d["candidate"][k] == ref[k] for k in ("path", "sha256")) for d in decisions):
+                raise ValueError("素材登记凭据不匹配")
+            if ref and paths.file_digest(root, ref["path"]) != ref["sha256"]:
+                raise ValueError("素材文件已改变")
+            state = "promoted" if any(d["promoted"] for d in decisions) else "approved" if decisions else "pending"
+            if attempts and not decisions:
+                state = {"candidate":"needs_review", "pending":"interrupted"}.get(attempts[-1]["status"], attempts[-1]["status"])
+            task["history"] = {"status": state, "attempts": attempts, "approvals": decisions,
+                               "attempt_count": len(attempts)}
+        except _ERRORS:
+            task.update(status="stale", reference=None, history_error="素材记录不匹配", reasons=["已保存的素材记录不匹配"])
+    return {**report, "tasks": tasks, "all_approved": all(t["status"] == "approved" for t in tasks)}
+
+
 def asset_view(root, data, media, problems, *, _flow_report=None):
-    from ai_studio.core.asset_tasks.dag import _digest, _identity
+    from ai_studio.core.asset_tasks.dag import _digest, _identity, plan_asset_dag
     from ai_studio.core.asset_tasks.ledger.approval import _snapshot
-    from ai_studio.core.asset_tasks.flows.status import _frozen_review
-    from ai_studio.core.asset_tasks.gate import asset_status
 
     blocked = _blocked("asset_tasks", "authored", problems=problems)
     if blocked:
         return {**blocked, "tasks": []}, []
     try:
-        # _flow_report is a fresh report observed internally by model.py in
-        # this same request, with project/evidence revisions guarded there.
-        # Standalone callers always perform their own verification.
-        status = _flow_report if _flow_report is not None else asset_status(data, root, include_ledger=True)
+        status = _flow_report
+        if status is None:
+            # Only derive task identifiers from the draft, without opening media.
+            status = plan_asset_dag(data)
+            if status["status"] == "ready":
+                status = recorded_assets(root, status, data)
     except _ERRORS as exc:
         return {"status": "blocked", "tasks": [], "blocked_reasons": [str(exc)]}, []
     candidates = []
@@ -74,10 +154,7 @@ def asset_view(root, data, media, problems, *, _flow_report=None):
                    "sha256": pin.get("sha256"), "asset_id": task["asset_id"],
                    "fingerprint": task["fingerprint"], "stage": "asset"}
             if rel and not approval and parent_state == "needs_review":
-                try:
-                    frozen = _frozen_review(root, task, attempt)
-                except _ERRORS:
-                    row["status"] = "invalid_review_evidence"
+                frozen = attempt.get("saved_review")
             if rel and (approval or frozen):
                 review = approval or frozen
                 if _hash(review.get("approval_id")):

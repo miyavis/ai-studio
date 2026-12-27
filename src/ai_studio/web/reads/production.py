@@ -8,16 +8,37 @@ from . import paths
 from .states import _ERRORS, _blocked, _hash, _path_value
 
 
-def _production_review(root, plan, pipeline):
-    if plan["status"] != "ready":
-        return "unchecked", []
+def saved_plan(root, revision):
+    """Only a unique, intact review for the exact project revision is current."""
+    from ai_studio.core.production import pipeline
+
+    base = "output/production/reviews"
     try:
-        pipeline._review(root, plan, "check")
-        return "approved", []
-    except _ERRORS as exc:
-        if str(exc) == "尚未明确批准本计划":
-            return "awaiting_approval", [str(exc)]
-        return "review_required", [str(exc)]
+        folder, _ = paths.checked(root, base, directory=True)
+    except FileNotFoundError:
+        return None
+    match = None
+    budget = 32 << 20
+    for entry in paths.children(folder, limit=128):
+        if not _hash(entry.name):
+            continue
+        rel = f"{base}/{entry.name}/plan.json"
+        try:
+            budget -= paths.checked(root, rel)[1].st_size
+        except FileNotFoundError:
+            continue
+        if budget < 0:
+            raise ValueError("计划记录超过读取上限")
+        plan, _ = paths.document(root, rel)
+        if plan.get("project_sha256") != revision:
+            continue
+        if match is not None:
+            raise ValueError("当前版本有多份计划，无法确定选用记录")
+        body = {k: v for k, v in plan.items() if k != "plan_id"}
+        if plan.get("plan_id") != entry.name or pipeline._sha(pipeline._bytes(body)) != entry.name:
+            raise ValueError("已保存的计划与摘要不匹配")
+        match = plan
+    return match
 
 
 def _production_card(row):
@@ -66,18 +87,6 @@ def _production_evidence(plan, media):
                   **{key: plan[key] for key in ("camera_sequence_review", "continuity_review",
                       "dialogue_review", "asset_task_review", "production_flow") if key in plan}},
     }
-
-
-def _frozen_production(root, pid, revision, pipeline):
-    try:
-        rel = f"output/production/reviews/{pid}/plan.json"
-        plan, _ = paths.document(root, rel)
-        if (pid != plan.get("plan_id") or plan.get("project_sha256") != revision or
-            pipeline._sha(pipeline._bytes({key: val for key, val in plan.items() if key != "plan_id"})) != pid):
-            return None
-        return plan
-    except _ERRORS:
-        return None
 
 
 def _recorded_video_adoptions(root, plan, cards, pipeline):
@@ -150,7 +159,7 @@ def _production_history(root, pid, sid, media, pipeline, current_pid):
     return receipts, candidates
 
 
-def production_view(root, data, shots, media, flow, storyboard, revision, problems):
+def production_view(root, data, shots, media, flow, storyboard, frozen, problems):
     from ai_studio.core.production import durable, pipeline
 
     blocked = _blocked("production", "authored", "asset_tasks", "quality", "storyboard", "legacy_refs", problems=problems)
@@ -160,40 +169,67 @@ def production_view(root, data, shots, media, flow, storyboard, revision, proble
         return {**result, **blocked}, []
     visual = flow.get("visual") or {}
     spec = data.get("production")
-    frozen = None
     if isinstance(spec, dict) and spec.get("enabled") is True:
         try:
             authored_shots = data.get("shots")
             if (not isinstance(authored_shots, list) or len(authored_shots) != len(shots) or len(shots) > 2048
                     or not all(type(row.get("shot_id")) is int and 0 < row["shot_id"] < 2**63 for row in shots)):
                 raise ValueError("正式生产镜头结构无效或超限")
-            if _hash(visual.get("plan_id")):
-                pid = visual["plan_id"]
-                frozen = _frozen_production(root, pid, revision, pipeline)
-                if visual.get("candidate_source") == "recorded" and not frozen:
-                    raise ValueError("当前视频计划记录缺失或已改变")
-                cards = list(visual.get("shots") or [])
-                if frozen:
-                    merged = {row["shot_id"]: _production_card(row) for row in frozen["shots"]}
-                    cards = [{**merged.get(card["shot_id"], {}), **card} for card in cards]
-                    result["evidence"] = _production_evidence(frozen, media)
-                result.update(status=visual["status"], plan_id=pid,
-                              approval_status=visual.get("approval_status", "unchecked"),
-                              blocked_reasons=visual.get("blocked_reasons", []), shots=cards)
-            elif spec.get("flow") and flow.get("status") != "disabled":
-                result.update(status=visual.get("status", "blocked"), shots=visual.get("shots", []),
-                              blocked_reasons=visual.get("blocked_reasons", flow.get("blocked_reasons", [])))
+            if flow.get("status") == "blocked":
+                result.update(status="blocked", blocked_reasons=flow.get("blocked_reasons", []))
+            elif frozen is None:
+                result.update(status="needs_review", approval_status="review_required",
+                              blocked_reasons=["当前工程版本暂无已保存的生产计划"],
+                              shots=[{"shot_id": row["shot_id"], "status": "unchecked"} for row in shots])
             else:
-                plan = pipeline.plan_project(root)
-                if plan["project_sha256"] != revision:
-                    raise ValueError("工程在正式计划读取期间已经变化")
-                approval, reasons = _production_review(root, plan, pipeline)
-                result.update(status="needs_review" if plan["status"] == "ready" and approval != "approved" else plan["status"],
-                              plan_id=plan["plan_id"], approval_status=approval, blocked_reasons=reasons,
-                              shots=[_production_card(row) for row in plan["shots"]])
-                result["evidence"] = _production_evidence(plan, media)
+                from ai_studio.core.production import director_phase
+                pid = frozen["plan_id"]
+                cards = [_production_card(row) for row in frozen["shots"]]
+                if [c["shot_id"] for c in cards] != sorted(s["shot_id"] for s in shots):
+                    raise ValueError("计划与当前镜头不匹配")
+                evidence = _production_evidence(frozen, media)
+                if not evidence["complete"] or any(paths.file_digest(root, item["path"]) != item["sha256"]
+                                                   for item in evidence["media"]):
+                    raise ValueError("计划输入文件缺失或已改变")
+                try:
+                    paths.checked(root, f"output/production/reviews/{pid}/approval.json")
+                except FileNotFoundError:
+                    approval = "awaiting_approval"
+                else:
+                    if director_phase._approved_review(root, pid) != frozen:
+                        raise ValueError("计划批准记录已改变")
+                    approval = "approved"
+                result.update(status="ready" if approval == "approved" else "needs_review",
+                              plan_id=pid, approval_status=approval, blocked_reasons=[], shots=cards, evidence=evidence)
+                if flow.get("intent"):
+                    visual.update(status=result["status"], plan_id=pid, approval_status=approval,
+                                  shots=[dict(c) for c in cards])
+                    flow["visual"] = visual
+                    flow["status"] = result["status"]
+                if frozen.get("director_phase") == "video":
+                    frames = director_phase.frame_snapshot(root, data, director_phase.settings(data))
+                    selected = {"frames_id": frames["id"], "still_plan_id": frames["plan"]["plan_id"]}
+                    if selected != frozen.get("director_storyboard"):
+                        raise ValueError("首帧选片与保存的计划不匹配")
+                    for row in frozen["shots"]:
+                        chosen = frames["chosen"][row["shot_id"]]
+                        pin = row["route"]["director_source"]
+                        if (pin["attempt_id"] != chosen["attempt_id"] or
+                                any(pin[k] != chosen["artifact"][k] for k in ("path", "sha256"))):
+                            raise ValueError("首帧来源与保存的计划不匹配")
+                    visual["director_stills"] = {**selected, "verified": True, "selected_count": len(cards),
+                                                "shot_ids": [c["shot_id"] for c in cards]}
+                    visual["candidate_source"] = "recorded"
+                elif frozen.get("director_phase") == "stills" and approval == "approved":
+                    from ai_studio.core.production.still_adoption import adopted_stills
+                    originals = adopted_stills(root, frozen)
+                    for card in cards:
+                        old = originals.get(card["shot_id"])
+                        if old:
+                            card.update(adoption=old["adoption"], attempt_id=old["attempt_id"],
+                                        candidate=old["artifact"], candidate_status="needs_human_qc")
         except _ERRORS as exc:
-            result.update(status="blocked", blocked_reasons=[str(exc)])
+            result.update(status="blocked", approval_status="unchecked", blocked_reasons=[str(exc)])
     cards = {row["shot_id"]: row for row in result["shots"]}
     pid = result["plan_id"]
     candidates = []
@@ -255,7 +291,8 @@ def production_view(root, data, shots, media, flow, storyboard, revision, proble
                         attempt_counts[row["status"]] += 1
                     shot["attempt_count"] = len(receipts)
                     latest = rows[-1] if rows else None
-                    if latest and visual.get("candidate_source") == "recorded" and latest["path"]:
+                    if latest and latest["path"]:
+                        shot.pop("adoption", None)
                         shot.update(attempt_id=latest["attempt_id"], candidate={
                             "kind": latest["stage"], "path": latest["path"], "sha256": latest["sha256"]})
                     shot["candidate_status"] = latest["status"] if latest else (

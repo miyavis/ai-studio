@@ -13,7 +13,7 @@ from ai_studio.paths import REPO_ROOT
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from starlette.responses import FileResponse, StreamingResponse, JSONResponse
+from starlette.responses import FileResponse, StreamingResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 
 from ai_studio.web.reads import model as read_model
@@ -123,13 +123,17 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
         return data
 
     @app.get("/api/project")
-    def snapshot(project: str, if_observed: str | None = None):
+    def snapshot(project: str, if_observed: str | None = None, reuse: bool = False):
         path = project_path(project)
-        # Only background viewers with an existing snapshot opt in. Explicit
-        # refresh and first reads always run the full evidence checks.
+        # Navigation may reuse an unchanged observation. Manual refresh reads disk.
         stamp = invoke(read_model.observation_revision, path)
         if if_observed and len(if_observed) == 64 and stamp == if_observed:
             return {"unchanged": True, "observation_revision": if_observed}
+        if reuse:
+            with cache_lock:
+                previous = recent_reads.get(path)
+            if previous and previous[2] == stamp and time.monotonic() - previous[0] < 60:
+                return Response(previous[3], media_type="application/json")
         # A tab reload can leave an expensive read running after its HTTP client
         # disconnects. Share only an overlapping read of the same project state.
         key = (path, stamp)

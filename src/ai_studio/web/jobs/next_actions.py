@@ -80,7 +80,7 @@ def _formal_without_flow(snapshot, production, pending_shots):
     if production.get("status") == "blocked":
         return [_action("visual", "inspect_plan", "ai_studio.cli.production", "plan")]
     if not pid:
-        return []
+        return [_action("visual", "inspect_plan", "ai_studio.cli.production", "plan")] if approval == "review_required" else []
     if approval == "review_required":
         return [_action("visual", "review_plan", "ai_studio.cli.production", "review", pid, plan_id=pid,
                         note="先冻结并打开当前正式计划审核页。")]
@@ -235,7 +235,7 @@ def next_actions(snapshot, root):
         from ai_studio.core.asset_tasks.flows.status import _asset_next
         for task in assets.get("tasks", [])[:100]:
             try:
-                row = _asset_next(root, snapshot["project"], task, assets["max_attempts"])
+                row = _asset_next(root, snapshot["project"], task, assets["max_attempts"], records_only=True)
             except (OSError, ValueError, RuntimeError, KeyError, TypeError):
                 row = _action("assets", "inspect_ledger", task_id=task.get("task_id"))
             if row:

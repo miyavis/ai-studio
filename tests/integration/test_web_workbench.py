@@ -73,6 +73,7 @@ class WorkbenchHttpTest(unittest.TestCase):
         preview = {**params, "recent": True}
         with patch("ai_studio.web.reads.model.project_snapshot", side_effect=AssertionError):
             self.assertEqual(self.client.get("/api/project/outline", params=preview).json()["recent"], full)
+            self.assertEqual(self.client.get("/api/project", params={**params,"reuse":True}).json(), full)
             self.assertNotIn("recent", self.client.get("/api/project/outline", params=params).json())
         observed = full["observation_revision"]
         query = {**params, "if_observed": observed}
@@ -82,6 +83,7 @@ class WorkbenchHttpTest(unittest.TestCase):
         (self.mv / "keyframes").mkdir()
         (self.mv / "keyframes/001.png").write_bytes(self.fx.data)
         self.assertNotIn("recent", self.client.get("/api/project/outline", params=preview).json())
+        self.assertNotEqual(self.client.get("/api/project", params={**params,"reuse":True}).json()["observation_revision"], observed)
         updated = self.client.get("/api/project", params=query).json()
         self.assertNotEqual(updated["observation_revision"], observed)
         self.assertEqual(updated["revision"], full["revision"])

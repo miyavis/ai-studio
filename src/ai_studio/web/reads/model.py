@@ -185,8 +185,7 @@ def _pika_template_revisions(project):
     from ai_studio.core.comfy.runner import video_dialogue as take
 
     # These are the runner's fixed repo-owned files, never authored paths.
-    # Observe byte changes even if their metadata was preserved. The planner
-    # separately checks the selected template's canonical graph SHA.
+    # Observe byte changes even if their metadata was preserved.
     stamps = []
     for template in (take._TEMPLATE, take._LANDSCAPE, take._LANDSCAPE_LOWVRAM):
         try:
@@ -359,12 +358,13 @@ def project_outline(project: Path) -> dict:
     }, root)
 
 
+@paths.snapshot_digests()
 def project_snapshot(project: Path) -> dict:
-    from .states import asset_view, storyboard_view
-    from .production import production_view
+    from .states import asset_view, storyboard_view, recorded_assets
+    from .production import production_view, saved_plan
     from .quality import quality_view
     from .music import music_view, timeline_view
-    from ai_studio.core.asset_tasks.flows.status import observe_flow
+    from ai_studio.core.asset_tasks.flows import flow_intent
 
     root = _project_root(project)
     data, revision = paths.document(root, "project.json")
@@ -383,25 +383,33 @@ def project_snapshot(project: Path) -> dict:
     flow_spec = production.get("flow") if isinstance(production, dict) else None
     flow_report = None
 
-    def observe_assets(project_sha, report):
-        nonlocal flow_report
-        if project_sha == revision:
-            flow_report = report
-
+    frozen = None
+    flow = {"status": "disabled", "read_only": True}
     try:
-        if flow_spec and problems:
-            flow = {"status": "blocked", "read_only": True, "blocked_reasons": ["部分流程证据不可安全读取"]}
-        elif flow_spec and not isinstance(data.get("shots"), list):
-            flow = {"status": "blocked", "read_only": True, "blocked_reasons": ["镜头结构无效或超限"]}
-        else:
-            flow = observe_flow(root, observe_assets=observe_assets)
+        if isinstance(production, dict) and production.get("enabled") is True:
+            if problems or not isinstance(data.get("shots"), list):
+                raise ValueError("部分流程记录不可安全读取")
+            frozen = saved_plan(root, revision)
+            intent = (frozen or {}).get("production_flow")
+            if not intent and flow_spec:
+                intent = flow_intent(data, root)
+            if intent:
+                flow.update(mode=intent["mode"], intent=intent, status="needs_review" if intent["formal_ready"] else "blocked",
+                            blocked_reasons=intent["blocked_reasons"])
+            report = (frozen or {}).get("asset_task_review")
+            if report and report.get("status") == "ready":
+                flow_report = recorded_assets(root, report, data)
+                if not flow_report["all_approved"]:
+                    flow.update(status="blocked", blocked_reasons=["已登记素材发生变化"])
     except _ERRORS as exc:
-        flow_report = None
         flow = {"status": "blocked", "read_only": True, "blocked_reasons": [str(exc)]}
     asset_tasks, asset_rows = asset_view(root, data, media_paths, problems, _flow_report=flow_report)
+    if flow.get("intent"):
+        flow["assets"] = {"status": "ready" if asset_tasks.get("all_approved") else "needs_review",
+                          "counts": asset_tasks.get("counts", {})}
     quality, quality_rows = quality_view(root, data, shots, media_paths, problems)
     storyboard = storyboard_view(root, data, media_paths, problems)
-    formal, formal_rows = production_view(root, data, shots, media_paths, flow, storyboard, revision, problems)
+    formal, formal_rows = production_view(root, data, shots, media_paths, flow, storyboard, frozen, problems)
     music = music_view(root, problems)
     music_timeline = timeline_view(root, data, problems)
     from ai_studio.web.actions.analysis import analysis_view
@@ -450,11 +458,8 @@ def project_snapshot(project: Path) -> dict:
               "candidate_statuses": dict(Counter(row["status"] for row in candidates)),
               "asset_tasks": len(asset_tasks.get("tasks", []))}
     # Reject publication of a contradictory snapshot if the author saved while we read.
-    if flow_report is not None:
-        # We reused one fully verified asset read inside this request, not a
-        # cross-request cache. Reject mixed evidence if an asset/photo, its
-        # approval or an authored input changes during projection. Other
-        # production receipt updates need not invalidate this asset reuse.
+    if "asset_tasks" not in problems and "authored" not in problems:
+        # Reject mixed evidence if an asset or its approval changed during the read.
         current_assets = paths.check_evidence(root, _GROUPS["asset_tasks"])
         current_authored = paths.check_evidence(root, [(rel, False) for rel in sorted(declared)][:4096])
         if current_assets != asset_versions["asset_tasks"] or current_authored != asset_versions["authored"]:

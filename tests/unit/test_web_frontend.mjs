@@ -197,10 +197,10 @@ try {
   assert.ok(!host.textContent.includes("**"));
   assert.deepEqual(nav.querySelectorAll("button[data-stage]").map(node => node.dataset.view), ["script","media","shots","dialogue","stills","video","delivery","post"]);
   assert.match(nav.textContent,/制作时间线/);
-  assert.match(nav.textContent,/当前生产状态：剧本 · 待核验/);
+  assert.match(nav.textContent,/当前生产状态：剧本 · 待确认/);
   const scriptNode = nav.querySelectorAll("button[data-stage]").find(node=>node.dataset.view==="script");
   assert.equal(scriptNode.getAttribute("aria-current"),"page");
-  assert.match(scriptNode.textContent,/待核验/);
+  assert.match(scriptNode.textContent,/待确认/);
   {
     assert.match(nav.textContent,/剧本确认尚未记录/);
     assert.match(nav.textContent,/候选对比/);

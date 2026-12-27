@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from itertools import islice
 import hashlib
 import json
@@ -208,11 +209,34 @@ def document(root: Path, rel: str, *, limit: int = JSON_LIMIT):
     return obj, hashlib.sha256(raw).hexdigest()
 
 
-def file_digest(root, relative_path):
+_snapshot_digests = ContextVar("workbench_snapshot_digests", default=None)
+
+
+@contextmanager
+def snapshot_digests():
+    """Share digests only inside one viewer request, never across media opens."""
+    token = _snapshot_digests.set({})
+    try:
+        yield
+    finally:
+        _snapshot_digests.reset(token)
+
+
+def file_digest(root, relative_path, *, limit=CANDIDATE_LIMIT):
+    cache = _snapshot_digests.get()
+    if cache is not None:
+        info = checked(root, relative_path)[1]
+        if not 0 < info.st_size <= limit:
+            raise ReadBoundary("文件为空或超过读取上限")
+        key = (root, relative_path, _version(info))
+        if key in cache:
+            return cache[key]
     digest = hashlib.sha256()
-    with stream(root, relative_path, limit=CANDIDATE_LIMIT) as (handle, _):
+    with stream(root, relative_path, limit=limit) as (handle, opened):
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
+    if cache is not None:
+        cache[(root, relative_path, _version(opened))] = digest.hexdigest()
     return digest.hexdigest()
 
 
