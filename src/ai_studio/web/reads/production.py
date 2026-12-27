@@ -2,6 +2,7 @@
 
 from collections import Counter
 from pathlib import Path
+import json
 import re
 
 from . import paths
@@ -39,6 +40,21 @@ def saved_plan(root, revision):
             raise ValueError("已保存的计划与摘要不匹配")
         match = plan
     return match
+
+
+def _check_video_workflows(root, spec, plan):
+    """Compare each recorded video workflow once without rebuilding the plan."""
+    pins = {(row["route"]["workflow_id"], row["route"]["workflow_sha256"]) for row in plan["shots"]}
+    for wid, digest in pins:
+        if wid == "pika-dialogue-take":
+            from ai_studio.core.comfy.runner import video_dialogue as take
+            template = {take._TEMPLATE_SHA: take._TEMPLATE, take._LANDSCAPE_SHA: take._LANDSCAPE,
+                        take._LANDSCAPE_LOWVRAM_SHA: take._LANDSCAPE_LOWVRAM}[digest]
+            current = take._hash(take._json(json.loads(take._read(template, 2 << 20))))
+        else:
+            current = paths.file_digest(root, spec["workflows"][wid]["path"], limit=2 << 20)
+        if current != digest:
+            raise ValueError("视频工作流与已保存的计划不匹配")
 
 
 def _production_card(row):
@@ -181,8 +197,21 @@ def production_view(root, data, shots, media, flow, storyboard, frozen, problems
                 result.update(status="needs_review", approval_status="review_required",
                               blocked_reasons=["当前工程版本暂无已保存的生产计划"],
                               shots=[{"shot_id": row["shot_id"], "status": "unchecked"} for row in shots])
+                if (spec.get("director") or {}).get("phase") == "video":
+                    from ai_studio.core.production import director_phase
+                    frames = director_phase.frame_snapshot(root, data, director_phase.settings(data))
+                    ids = sorted(frames["chosen"])
+                    if ids != sorted(row["shot_id"] for row in shots):
+                        raise ValueError("已选首帧与当前镜头不匹配")
+                    for card in result["shots"]:
+                        card["director_source_bound"] = True
+                    flow["visual"] = {"candidate_source":"recorded", "director_stills":{
+                        "verified":True, "frames_id":frames["id"], "still_plan_id":frames["plan"]["plan_id"],
+                        "selected_count":len(ids), "shot_ids":ids}}
             else:
                 from ai_studio.core.production import director_phase
+                if frozen.get("director_phase") == "video":
+                    _check_video_workflows(root, spec, frozen)
                 pid = frozen["plan_id"]
                 cards = [_production_card(row) for row in frozen["shots"]]
                 if [c["shot_id"] for c in cards] != sorted(s["shot_id"] for s in shots):
