@@ -1,6 +1,7 @@
 import hashlib
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from PIL import Image
@@ -9,6 +10,21 @@ from ai_studio.core.production.assets import plan_assets
 
 
 class ProductionAssetsTests(unittest.TestCase):
+  def test_reused_image_still_requires_current_digest_and_mask_contract(self):
+    from ai_studio.core.production import assets
+    source = self.root / "reuse.png"
+    Image.new("RGB", (37, 21), "orchid").save(source)
+    pin = {"path":source.name, "sha256":hashlib.sha256(source.read_bytes()).hexdigest()}
+    with patch.object(assets, "_decode_image", wraps=assets._decode_image) as decode:
+      assets._read_image(self.root, pin, "actor")
+      self.assertEqual(assets._read_image(self.root, pin, "scene")["binding"], "scene")
+      decode.assert_called_once()
+      with self.assertRaises(ValueError):
+        assets._read_image(self.root, pin, "mask", mask=True)
+      Image.new("RGB", (37, 21), "navy").save(source)
+      with self.assertRaisesRegex(ValueError, "SHA-256"):
+        assets._read_image(self.root, pin, "actor")
+
   def setUp(self):
     self.temp = tempfile.TemporaryDirectory()
     self.addCleanup(self.temp.cleanup)

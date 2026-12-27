@@ -121,7 +121,19 @@ class GetJsonTests(unittest.TestCase):
         self.assertEqual(sum(c.args[0] for c in sleep.call_args_list), 1.0)
 
 
+# Windows discovery would consume the mocked history response as system stats.
+@patch.object(cc, "_endpoint_selected", True)
 class WaitForCompletionTests(unittest.TestCase):
+    def test_local_history_keeps_short_poll_and_remote_backs_off(self):
+        for host, local in (("127.0.0.1", True), ("example.org", False)):
+            with self.subTest(host=host), patch.object(cc, "endpoint", return_value=f"http://{host}:8188"), \
+                 patch.object(cc, "_get_json", side_effect=[{}, {}, {}, {"job":{"status":{}}}]), \
+                 patch.object(cc.time, "sleep") as sleep:
+                cc.wait_for_completion("job")
+                delays = [item.args[0] for item in sleep.call_args_list]
+                self.assertEqual(delays[0], cc.POLL_INTERVAL_INITIAL)
+                self.assertEqual(delays[-1] == delays[0], local)
+
     def test_read_timeout_does_not_abort_long_wait(self):
         pid = "prompt-1"
         items = [TimeoutError("read timed out"), _history(pid)]

@@ -111,6 +111,16 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["status"],"blocked")
         self.assertEqual(len(fake.executed),1)
 
+    def test_observation_rejects_nested_project_in_shared_parent(self):
+        from ai_studio.core.production.runner.observation import state_revision
+        folder = self.root/"output/production/reviews/test"
+        folder.mkdir(parents=True)
+        (folder/"approval.json").write_text("{}", encoding="utf-8")
+        state_revision(self.root)
+        (folder.parent/"project.json").write_text("{}", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "nested project"):
+            state_revision(self.root)
+
     def test_observation_excludes_runner_ledger_but_binds_native_and_authored_evidence(self):
         from ai_studio.core.production.runner.observation import state_revision
         (self.root/"project.json").write_text('{"shots":[{"production":{"dialogue":{"audio":{"path":"voice.wav"}}}}]}')

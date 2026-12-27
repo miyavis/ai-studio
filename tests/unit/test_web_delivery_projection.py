@@ -163,6 +163,7 @@ class DeliveryProjectionTest(unittest.TestCase):
                     self.assertEqual(p["pending_shots"],0)
                     self.assertEqual(p["shots"][0]["qc_status"],"pass")  # prior take remains viewable
                     self.assertFalse(p["shots"][0]["selected"])
+                    self.assertFalse(p["shots"][0]["current"])
 
     def test_formally_selected_take_remains_go_even_with_new_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -171,6 +172,7 @@ class DeliveryProjectionTest(unittest.TestCase):
             p,_=progress_view(root,formal,[pick],[{"shot_id":1}],{"phase":"video"},delivery)
             self.assertEqual((p["selected_shots"],p["go_shots"],p["failed_shots"]),(1,1,1))
             self.assertTrue(p["shots"][0]["selected"])
+            self.assertTrue(p["shots"][0]["current"])
 
     def test_latest_rendered_attempt_requires_its_own_matching_review(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -180,6 +182,7 @@ class DeliveryProjectionTest(unittest.TestCase):
             p,_=progress_view(root,formal,[pick,new],[{"shot_id":1}],{"phase":"video"},{"formal_exports":[]})
             self.assertEqual((p["go_shots"],p["review_required_shots"]),(0,1))
             self.assertEqual([x["qc_status"] for x in p["shots"]],["pass","missing"])
+            self.assertEqual([x["current"] for x in p["shots"]],[False,True])
 
     def test_absent_latest_is_legacy_but_malformed_latest_cannot_reuse_go(self):
         with tempfile.TemporaryDirectory() as tmp:

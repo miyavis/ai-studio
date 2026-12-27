@@ -67,54 +67,58 @@ def _authored(project):
     return refs
 
 
-def _nested(root,rel,directory=False):
-    parts=rel.split("/")
-    for i in range(1,len(parts)+(1 if directory else 0)):
-        folder=storage.directory(root,"/".join(parts[:i]))
-        try:
-            (folder/"project.json").lstat()
-        except FileNotFoundError:
-            continue
-        raise ValueError("runner evidence crosses nested project boundary")
+def _reject_project(folder):
+    try:
+        (folder/"project.json").lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError("runner evidence crosses nested project boundary")
 
 
 def state_revision(root):
     root, project, raw=load_project(root)
     revision=storage.sha(raw)
     values={}
-    def observe(rel,depth=0,recursive=False):
+    def observe(rel,depth=0,recursive=False,child=None):
         if rel in values:
             return
         if depth>_MAX_DEPTH or len(values)>=_MAX_ENTRIES:
             raise ValueError("runner evidence observation exceeds bounds")
-        # Validate ancestors before examining the leaf; no traversal of redirects.
-        parts=rel.split("/")
-        parent=storage.directory(root,"/".join(parts[:-1])) if len(parts)>1 else root
+        # Recursive children share the checked parent for metadata only. No file is opened.
+        parts=rel.split("/") if child is None else ()
+        if parts:
+            parent=storage.directory(root,"/".join(parts[:-1])) if len(parts)>1 else root
+            child=parent/parts[-1]
         try:
-            info=storage._info(parent/parts[-1])
+            info=storage._info(child)
         except FileNotFoundError:
             values[rel]=None
             return
+        if parts:
+            ancestor=root
+            for part in parts[:-1]:
+                ancestor/=part
+                _reject_project(ancestor)
         if stat.S_ISDIR(info.st_mode):
             folder=storage.directory(root,rel)
-            _nested(root,rel,directory=True)
+            _reject_project(folder)
             if recursive:
                 before=_version(info)
                 children=list(islice(folder.iterdir(),_MAX_CHILDREN+1))
                 if len(children)>_MAX_CHILDREN:
                     raise ValueError("runner evidence directory exceeds entry limit")
-                for child in sorted(children,key=lambda p:p.name):
-                    if child.name.startswith(_TEMP_PREFIXES):
+                for entry in sorted(children,key=lambda p:p.name):
+                    if entry.name.startswith(_TEMP_PREFIXES):
                         continue
-                    name=storage.relative(rel+"/"+child.name)
-                    if name!=rel+"/"+child.name:
+                    name=storage.relative(rel+"/"+entry.name)
+                    if name!=rel+"/"+entry.name:
                         raise ValueError("noncanonical runner evidence path")
-                    observe(name,depth+1,True)
-                if _version(storage._info(folder))!=before:
+                    observe(name,depth+1,True,entry)
+                if _version(storage._info(storage.directory(root,rel)))!=before:
                     raise ValueError("evidence directory changed during observation")
+                _reject_project(folder)
             values[rel]=_version(info)
         elif stat.S_ISREG(info.st_mode) and info.st_nlink==1:
-            _nested(root,rel)
             checked=storage.checked(root,rel)
             if _version(storage._info(checked))!=_version(info):
                 raise ValueError("evidence file changed during observation")

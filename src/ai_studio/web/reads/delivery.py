@@ -315,13 +315,15 @@ def permit_independent_media(root, rel, expected_sha256):
 
 
 def _qc(root, row, plan_id):
-    """Read only the saved visual result belonging to these exact video bytes."""
+    """Resolve the original take and read saved video QC only for its exact bytes."""
     sid, take = row.get("shot_id"), row.get("attempt_id")
     adoption = row.get("adoption")
     source = adoption.get("source_plan_id") if isinstance(adoption, dict) else plan_id
     pin = row.get("qc_record_sha256")
     if not _take(take) or not _hash(source) or (adoption is not None and not isinstance(adoption, dict)):
         return {}, source, "mismatch"
+    if row.get("stage") == "image":
+        return {}, source, "unknown"
     try:
         q, digest = paths.document(root, f"output/production/video_visual_qc/{source}/{sid:02d}-{take}.json",limit=64<<10)
         if ((adoption is not None and not _hash(pin)) or (pin is not None and pin != digest)
@@ -372,7 +374,7 @@ def progress_view(root, formal, candidates, shots, director, delivery):
         if (row.get("type") != "production" or row.get("stage") != kind or row.get("plan_id") != plan_id
                 or row.get("status") != "needs_human_qc" or sid not in ids or not _hash(row.get("sha256"))):
             continue
-        q, source, state = _qc(root, row, plan_id) if kind == "video" else ({},plan_id,"unknown")
+        q, source, state = _qc(root, row, plan_id)
         choice = choices.get(sid) == (row.get("attempt_id"),row["sha256"],source)
         if choice:
             selected.add(sid)
@@ -382,7 +384,8 @@ def progress_view(root, formal, candidates, shots, director, delivery):
         legacy_take = cards.get(sid, {}).get("attempt_id")
         is_latest = (receipt.get("status") == "rendered" and receipt["attempt_id"] == row.get("attempt_id")
                      if sid in latest else not legacy_take or legacy_take == row.get("attempt_id"))
-        if choice or (sid not in choices and is_latest):
+        is_current = choice or (sid not in choices and is_latest)
+        if is_current:
             current[sid] = state
         notes = q.get("visual_notes") or q.get("actual_observation")
         approved_notes = row.get("qc_approval_notes")
@@ -391,7 +394,7 @@ def progress_view(root, formal, candidates, shots, director, delivery):
                 and approved_notes and all(isinstance(note, str) for note in approved_notes)):
             notes = "\n".join(approved_notes)
         result["shots"].append({"shot_id":sid,"attempt_id":row.get("attempt_id"),"artifact_sha256":row["sha256"],
-                                "source_plan_id":source,"qc_status":state,"selected":choice,
+                                "source_plan_id":source,"qc_status":state,"selected":choice,"current":is_current,
                                 "postproduction_required":q.get("postproduction_required"),
                                 "visual_notes":notes if isinstance(notes,str) else None})
     go = {sid for sid, state in current.items() if state == "pass"}

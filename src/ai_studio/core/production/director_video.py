@@ -8,6 +8,7 @@ from pathlib import Path
 from ai_studio.paths import REPO_ROOT
 
 from ai_studio.core.comfy.h3_grid import H3_MAX_FRAMES, snap_h3_frames
+from ai_studio.core.media.metadata import measured
 
 WORKFLOW_ID = "h3-director-i2v"
 FL2VA_ID = "h3-director-fl2va"
@@ -146,12 +147,27 @@ def prepare_route(root, project, shot, st, settings, plan, source, camera, caps,
             r._need(Path(raw_path).suffix.lower() in take.DIRECTOR_AUDIO_FORMATS,
                     "导演严格口型路线不支持该原声音频格式")
         width, height = source["width"], source["height"]
+        if "pika_portrait_size" in settings:
+            r._need(not audio_guided and shot.get("lip_sync") is not True,
+                    "portrait resize is restricted to silent/voiceover shots")
+            original = storage.bounded(root, source["path"], 32 << 20)
+            size = settings["pika_portrait_size"]
+            digest = hashlib.sha256(original).hexdigest()
+            r._need(digest == source["sha256"], "portrait opening source changed")
+            # Cache only the deterministic binding. The submitted packet still derives its own PNG.
+            key = ("portrait-opening", digest, width, height, tuple(size))
+            resize = deepcopy(measured(key, lambda: take.portrait_opening(original, source, size)[1]))
+            plan["pika_opening_resize"] = resize
+            width, height = resize["width"], resize["height"]
         r._need(min(width, height) >= 256 and max(width, height) <= 1536
                 and width * height <= 1_100_000 and width % 32 == height % 32 == 0,
                 "严格口型路线要求每边 256–1536、32 倍数且不超过 110 万像素")
         lowvram=settings.get("pika_attention_backend") == "lowvram-8"
-        r._need(not lowvram or width > height, "lowvram-8 requires a landscape source")
-        template, template_sha = ((take._LANDSCAPE_LOWVRAM, take._LANDSCAPE_LOWVRAM_SHA) if lowvram else
+        portrait_lowvram = lowvram and "pika_opening_resize" in plan and not audio_guided
+        r._need(not lowvram or width > height or portrait_lowvram,
+                "lowvram-8 requires a landscape source or an approved silent portrait resize")
+        template, template_sha = ((take._PORTRAIT_LOWVRAM, take._PORTRAIT_LOWVRAM_SHA) if portrait_lowvram else
+                                  (take._LANDSCAPE_LOWVRAM, take._LANDSCAPE_LOWVRAM_SHA) if lowvram else
                                   (take._LANDSCAPE, take._LANDSCAPE_SHA) if width > height else
                                   (take._TEMPLATE, take._TEMPLATE_SHA))
         # The packet runner pins canonical JSON, not whitespace. Bind the

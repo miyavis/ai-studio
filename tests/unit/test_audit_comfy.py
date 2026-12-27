@@ -10,6 +10,7 @@ def _job(name, state="success"):
     return {"outputs": {"name": name}, "status": {"status_str": state, "messages": [name]}}
 
 
+@patch.object(cc, "_endpoint_selected", True)
 class TruncatedHistoryTests(unittest.TestCase):
     def poll(self, response, submissions, *, limit=1, timeout=21, interval=0.5):
         clock = [0.0]

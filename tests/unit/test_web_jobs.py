@@ -464,6 +464,116 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(code, 0, out.getvalue())
         return json.loads(out.getvalue())
 
+    def test_summary_reuses_snapshot_and_preserves_unknown_progress(self):
+        for kind in ("mv", "comic"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root/"project.json").write_text(json.dumps({"kind":kind, "shots":[
+                    {"shot_id":1,"keyframe_t2i_prompt":"unneeded full prompt"}]}), encoding="utf-8")
+                with patch("subprocess.Popen", side_effect=AssertionError("external call")), \
+                     patch("ai_studio.core.production.pipeline.plan_project", side_effect=AssertionError("replan")), \
+                     patch.object(workbench_status, "project_snapshot", wraps=read_model.project_snapshot) as read:
+                    short = self.run_cli(root, "status", "--summary")
+                    read.assert_called_once_with(root)
+                full = self.run_cli(root, "status")
+                self.assertEqual(short["state_revision"], full["state_revision"])
+                self.assertIsNone(short["shot_progress"]["go_shots"])
+                self.assertNotIn("shots", short["shot_progress"])
+                self.assertNotIn("unneeded full prompt", json.dumps(short))
+                self.assertIn("music_timeline" if kind == "mv" else "dialogue", short)
+                self.assertNotIn("dialogue" if kind == "mv" else "music_timeline", short)
+                self.assertEqual(short["role_briefs"], {"art":{"task":"visual_concept"},
+                                 "sound":{"task":"song_brief"}} if kind == "mv" else {})
+                self.assertEqual([x["action"] for x in short["next_actions"]],
+                                 [x["action"] for x in full["next_actions"]])
+
+    def test_creative_roles_wait_for_music_or_measured_dialogue(self):
+        for kind in ("mv", "comic"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root/"project.json").write_text(json.dumps({"kind":kind, "shots":[{"shot_id":1}],
+                    "screenplay":{"status":"confirmed","shots":[{"number":1}]}}), encoding="utf-8")
+                snapshot = read_model.project_snapshot(root)
+                line = {"mode":"dialogue","audio":{"approved":True}, "windows":[]}
+                intent = {"formal_ready":False,"timeline":{"shots":[{"shot_id":1,"dialogue":line}]}}
+                snapshot["flow"]["intent"] = intent
+                snapshot["shot_progress"]["proof_status"] = "blocked"
+                def tasks():
+                    return {key: row["task"] for key, row in workbench_status._summary(snapshot)["role_briefs"].items()}
+
+                if kind == "mv":
+                    self.assertEqual(tasks(), {"art":"visual_concept","sound":"song_brief"})
+                    snapshot["music"].update(status="approved", selected={"sha256":"a"*64})
+                    self.assertEqual(tasks()["sound"], "music_timing")
+                    snapshot["music_timeline"]["status"] = "approved"
+                else:
+                    self.assertEqual(tasks(), {"art":"cast_and_sets","sound":"voice_design"})
+                    intent["formal_ready"] = True
+                    self.assertNotIn("camera", tasks())
+                    line["windows"] = [{"start":0.4,"end":1.3}]
+                snapshot["shot_progress"]["proof_status"] = "unknown"
+                intent["formal_ready"] = True
+                snapshot["asset_tasks"].update(all_approved=True, tasks=[{"status":"approved"}])
+                self.assertEqual(tasks(), {"camera":"phrase_shots" if kind == "mv" else "dialogue_shots"})
+
+    def test_role_briefs_split_current_reviews_from_repairs_and_skip_inflight(self):
+        progress = {"stage":"video","proof_status":"verified","plan_id":"p","total":5,"go_shots":1,
+                    "shots":[{"shot_id":1,"current":False,"qc_status":"fail"},
+                             {"shot_id":1,"current":True,"qc_status":"missing"},
+                             {"shot_id":2,"current":True,"qc_status":"fail"},
+                             {"shot_id":3,"current":True,"qc_status":"pass"},
+                             {"shot_id":4,"current":True,"qc_status":"missing"},
+                             {"shot_id":5,"current":True,"qc_status":"mismatch"}]}
+        snapshot = {"kind":"comic","shot_progress":progress,"native_jobs":[{"shot_id":4}],
+                    "production":{"plan_id":"p","approval_status":"approved"}}
+        self.assertEqual(workbench_status._role_briefs(snapshot, None), {
+            "qa":{"task":"review_video","shot_ids":[1]}, "art":{"task":"identity_notes","shot_ids":[2]},
+            "camera":{"task":"continuity_notes","shot_ids":[2]}})
+        progress["selection_status"] = "multiple_exports"
+        self.assertEqual(workbench_status._role_briefs(snapshot, None), {})
+        progress["selection_status"] = "not_recorded"
+        progress["shots"][0]["current"] = True
+        self.assertEqual(workbench_status._role_briefs(snapshot, None), {})
+
+    def test_postproduction_waits_for_all_current_shots_and_matching_export(self):
+        for kind in ("mv", "comic"):
+            with self.subTest(kind=kind):
+                progress = {"stage":"video","proof_status":"verified","plan_id":"p","total":1,"go_shots":1,
+                            "failed_shots":1,"shots":[{"shot_id":1,"current":True,"qc_status":"pass"}]}
+                delivery = {"formal_exports":[],"independent":[]}
+                snapshot = {"kind":kind,"shot_progress":progress,"native_jobs":[],"delivery":delivery,
+                            "production":{"plan_id":"p","approval_status":"approved"}}
+                self.assertEqual(workbench_status._role_briefs(snapshot, None), {})
+                progress["failed_shots"] = 0
+                export = {"plan_id":"p","export_id":"e","verified":True,"current_plan":True}
+                if kind == "comic":
+                    delivery["formal_exports"] = [dict(export, current_soundtrack=False)]
+                    export["current_soundtrack"] = True
+                self.assertEqual(workbench_status._role_briefs(snapshot, None), {
+                    "sound":{"task":"lyrics_and_sync" if kind == "mv" else "score_and_mix"},
+                    "camera":{"task":"cut_notes"}})
+                delivery["formal_exports"] = [export]
+                self.assertEqual(workbench_status._role_briefs(snapshot, None),
+                                 {"qa":{"task":"review_delivery","export_id":"e"}})
+                delivery["independent"] = [dict(export, visual_qc_go=True)]
+                self.assertEqual(workbench_status._role_briefs(snapshot, None), {})
+
+    def test_summary_keeps_active_jobs_and_current_qc_without_counting_old_takes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"project.json").write_text('{"kind":"comic","shots":[]}', encoding="utf-8")
+            snapshot = read_model.project_snapshot(root)
+            snapshot["native_jobs"] = [{"shot_id":2,"job_id":"pending","current_plan":True}]
+            snapshot["shot_progress"].update(stage="video", proof_status="verified", go_shots=1,
+                needs_repair_shots=0, shots=[{"shot_id":1,"qc_status":"fail"},{"shot_id":1,"qc_status":"pass"}])
+            snapshot["flow"]["intent"] = {"timeline":{"shots":[
+                {"dialogue":{"mode":"voiceover","audio":{"approved":True},"windows":[{}]}},
+                {"dialogue":{"mode":"dialogue","windows":[]}}, {"dialogue":{"mode":"silent"}}]}}
+            short = workbench_status._summary(snapshot)
+            self.assertEqual(short["native_jobs"], snapshot["native_jobs"])
+            self.assertEqual(short["shot_progress"]["needs_repair_shots"], 0)
+            self.assertEqual(short["dialogue"], {"recorded_voice_shots":2,"approved_with_windows":1})
+
     def test_quality_without_flow_reports_advice_and_wait_is_bounded(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

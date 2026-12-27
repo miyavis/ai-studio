@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from ai_studio.cli import workbench_status
 from ai_studio.core.production import pipeline, qc, video_adoption
 from ai_studio.web.reads.delivery import progress_view
 from ai_studio.web.jobs.next_actions import next_actions
@@ -35,6 +36,15 @@ class WebSamplingTests(unittest.TestCase):
     def progress(self, *others, exports=()):
         return progress_view(self.root, self.formal, [self.row, *others], [self.shot],
                              {"phase": "video"}, {"formal_exports": exports})[0]
+
+    def test_adopted_still_keeps_source_for_read_only_review(self):
+        progress, jobs = progress_view(self.root, self.formal, [dict(self.row, stage="image")], [self.shot],
+                                       {"phase":"stills"}, {"formal_exports":[]})
+        self.assertEqual(progress["shots"][0]["source_plan_id"], self.source)
+        for kind in ("mv", "comic"):
+            snapshot = {"kind":kind, "production":self.formal, "shot_progress":progress, "native_jobs":jobs}
+            self.assertEqual(workbench_status._role_briefs(snapshot, None),
+                             {"qa":{"task":"review_stills","shot_ids":[1]}})
 
     def test_original_take_missing_changed_and_failed_record(self):
         self.assertEqual(self.progress()["shots"][0]["qc_status"], "missing")

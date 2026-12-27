@@ -24,7 +24,7 @@ def _publish_picture(root, row, render_id, data, guard):
 
 def verify_picture(path, row):
     route = row["route"]
-    src = route["director_source"]
+    src = route.get("pika_opening_resize") or route["director_source"]
     take._video(path, route["render_frames"], {"width": src["width"], "height": src["height"]})
 
 

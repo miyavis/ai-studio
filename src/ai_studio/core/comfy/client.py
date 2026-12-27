@@ -414,6 +414,7 @@ def queue_prompt(wf: dict, *, preflight=True) -> str:
 
 def wait_for_completion(prompt_id: str, timeout_sec: int = 1200) -> dict:
   """Poll task history with bounded transient-error retries and adaptive intervals."""
+  from .environment import loopback
   deadline = time.monotonic() + timeout_sec
   interval = POLL_INTERVAL_INITIAL
   while True:
@@ -423,8 +424,9 @@ def wait_for_completion(prompt_id: str, timeout_sec: int = 1200) -> dict:
           f"ComfyUI 任务 {prompt_id} 超时（>{timeout_sec}s），请检查显存或后台日志。"
       )
     try:
+      base = endpoint()
       history = _get_json(
-          f"{endpoint()}/history/{prompt_id}",
+          f"{base}/history/{prompt_id}",
           # Never let a single read or its retries outlive the overall deadline.
           timeout=max(0.001, min(15, remaining)),
           operation=f"查询 ComfyUI 任务 {prompt_id}",
@@ -450,8 +452,13 @@ def wait_for_completion(prompt_id: str, timeout_sec: int = 1200) -> dict:
         raise ComfyRequestError(f"ComfyUI 节点执行报错: {msgs}", transient=False)
       return item
 
+    # Keep a single local job responsive between shots. Failed GETs still back off.
+    local = loopback(base)
+    if local:
+      interval = POLL_INTERVAL_INITIAL
     time.sleep(min(interval, max(0, deadline - time.monotonic())))
-    interval = min(interval * 1.25, POLL_INTERVAL_MAX)
+    if not local:
+      interval = min(interval * 1.25, POLL_INTERVAL_MAX)
 
 
 def set_output_prefix(wf: dict, prefix: str) -> None:

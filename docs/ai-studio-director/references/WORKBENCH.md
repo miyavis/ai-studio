@@ -50,6 +50,14 @@
 
 ## Agent 与界面同步
 
+续作和交接先读 `python -m ai_studio.cli.workbench_status <项目目录> status --summary`。它从同一次只读快照提取进度，省略媒体列表、提示词和逐次候选。MV 查看歌曲与时间轴，漫剧查看剧本、已登记的有声镜及带批准音频和发声窗口的镜数、配乐状态。未登记的对白不会计入摘要，不能据此确认全剧无对白。
+
+- 对照当前计划和 `proof_status` 读取镜头统计。空值表示未知。优先核对 `native_jobs` 中的原作业与实际队列，未解决的回执不等于 GPU 正在执行。
+- `role_briefs` 给总导演列出可并行的只读建议。先核对本次授权和停止点，暂停时不派发。只有总导演操作生产 CLI。分工复用这次快照，不写新记录，空列表或空对象均不表示验收通过。
+- 例如镜 3 等待审看、镜 8 需修复，`qa` 可审镜 3，美术和摄影可同时分析镜 8。按需共用一次完整 `status`，用 `shot_progress.shots` 中的 `current` 找到正式选用或当前批次，再按镜号、`source_plan_id`、`attempt_id` 和 `artifact_sha256` 对照 `candidates`。沿用镜查看 `adoption.source_plan_id`。成片按 `export_id` 核对当前音轨与文件。只传各自需要的证据。版本变化、来源不唯一或记录冲突时交回总导演复核。
+- `next_actions` 仅列建议，缺少建议不等于完工。查看完整快照定位镜号、候选、质检备注和交付文件。历史导出需核对当前计划及音轨，判断交付还须满足本次委托范围。
+- 等待沿用 `wait`。已有运行用 `python -m ai_studio.cli.production <项目目录> run-status <run_id>` 核对授权、预算和决策。工作台版本号不能代替运行器要求的决策凭据。
+
 执行 `python -m ai_studio.cli.workbench_status <项目目录> status` 读取同一工程账本。通过 `next` 查询真实下一步，不能把建议 argv 直接当作无条件执行指令；正式审核/提交须符合当前的 plan_id、approval_id 和已授权的阶段。通过 `wait --timeout 60 --since <state_revision>` 做有界等待，状态变化或超时返回。工程原始 `revision` 用于编辑防冲突，`state_revision` 用于观察审批/候选变化；`media_revision` 与 `observation_revision` 仅用于界面感知媒体新增或替换，不会仅因新增临时缩略图就唤醒 Agent 审批等待。不在 CLI 中使用 Web 服务或额外大模型；已退出的 Agent 不会被界面自动唤醒，下一次启动重读持久状态即可。
 
 ## 安全与边界

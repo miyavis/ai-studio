@@ -77,6 +77,22 @@ class DialogueDirectorTests(unittest.TestCase):
             self.assertEqual(plan["status"], "blocked")
             self.assertIn("outside", plan["findings"][-1]["message"])
 
+    def test_duration_reuse_still_checks_bytes_and_each_interval(self):
+        from ai_studio.core.director.dialogue import plan_dialogue
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "audio").mkdir()
+            source = root / "audio/approved.wav"
+            source.write_bytes(self.audio_bytes)
+            with patch("ai_studio.core.director.dialogue._probe_audio_seconds", return_value=6.0) as probe:
+                self.assertEqual(plan_dialogue(self.project, self.shot, root)["status"], "ready")
+                over = copy.deepcopy(self.shot)
+                over["production"]["dialogue"]["audio"]["offset_seconds"] = 3
+                self.assertEqual(plan_dialogue(self.project, over, root)["status"], "blocked")
+                source.write_bytes(self.audio_bytes[::-1])
+                self.assertEqual(plan_dialogue(self.project, self.shot, root)["status"], "blocked")
+                probe.assert_called_once()
+
     def test_probe_detects_replaced_file_during_probe(self):
         from ai_studio.core.director.dialogue import plan_dialogue
         with tempfile.TemporaryDirectory() as directory:

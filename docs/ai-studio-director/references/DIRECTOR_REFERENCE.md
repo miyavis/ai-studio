@@ -1,4 +1,4 @@
-# AI Studio 导演按需参考（0.12.3）
+# AI Studio 导演按需参考（0.12.4）
 
 入口是 [制作 SKILL](../SKILL.md)。此文件只在需要细节时阅读，不作为附加流程；不要求用户手工点击/逐镜审批，不改变授权、工作台只读、模型/素材许可、审批或事实核验要求。命令与示例以当前仓库实际 `--help` 和经过批准的工作流为准。旧 0.x 的命令、默认值及硬性创作公式不得用作现行生产指令。
 
@@ -58,7 +58,7 @@
 
 ## 模型提示词与镜头写法
 
-当前主力 Z-Image-Turbo CFG 1 的负面词必须空/未设，并不继承旧 Qwen 长词或负面词格式。完整 Z-Image 美术指南原样迁入，尚无同种子实际 A/B 结论。Qwen 2.1 + Fun 仍为受明确许可限制的研究路线；其旧英文长度、句式属于编写参考而不是所有静帧的普遍硬阻断条件，实际严重级别由当前代码/配置决定。不要套用同一个长提示词到每条模型路线。
+当前主力 Z-Image-Turbo CFG 1 的负面词必须空/未设。定妆、场景与分镜按[图片提示词与首帧示例](#图片提示词与首帧示例)选取画面信息。Qwen 2.1 + Fun 仍为受明确许可限制的研究路线。其旧英文长度、句式只供该路线参考，实际严重级别由当前代码/配置决定。不要套用同一个长提示词到每条模型路线。
 
 下方H3文本写法适用于一镜连续动作；生产中实际可用图、音频和条件以 `production` 已批准计划及真实图节点为准。当前 Pika 对批准首帧/参考图的绑定并不等于多图身份锁定、精确口型或准确音频复现。旧 `pika_use_identity_reference`、自动歌曲切片引导、云端 TTS 回退、pi-H3 原生音频默认等描述是已退役的执行口径，不能静默采用。正式口型必须按实际说话人、已批准音频 SHA、发音窗口及可见嘴部绑定；沉默/旁白/画外演唱按实际镜头意图走明确的相容声画路线。当前模板编译六段结构与参考编号时，只以实际输入为依据；参考图不能直接驱动骨骼动作。
 ### 0. 四模型官方口径骨架（写任何一条提示词前先照这个填）
@@ -68,32 +68,61 @@
 
 #### 0.Z Z-Image-Turbo 人物定妆与首帧（可选创作参考，MV / 漫剧）
 
-此节是新项目 Z-Image 主力路线的美术提示词写法，尚未完成同种子实机 A/B，不新增生产阶段、审批或配置；不改变既有工程、已批准素材及正式运行器。先确定角色的独特审美，再组织提示词，不把更漂亮误解成换脸或夸张身体比例。
+此节是新项目 Z-Image 主力路线的美术提示词写法，已完成独立静帧实机比较（见下方结论），不新增生产阶段、审批或配置；不改变既有工程、已批准素材及正式运行器。先确定角色的独特审美，再组织提示词，不把更漂亮误解成换脸或夸张身体比例。
 
 按下列层次编写自然、清晰的英文正向散文；只描述画面中可见且有区分度的细节。
 
 1. **身份与脸型（恒定）**：成年原创人物的人生阶段（young adult / middle-aged / elderly，不写数字年龄）、自然体型、辨识度明确的脸型、眉眼、鼻唇、眼色、发型与发色。优先精致自然的比例与五官、有记忆点的少量特征、柔和可信的表情，避免泛化网红脸。
 2. **服装与配饰（按批准造型）**：版型、内外层、面料、颜色搭配、鞋及关键饰物的位置，选择统一而有设计感的主辅色。服饰、发型、体型与身份作为同一角色卡的稳定来源，不为每镜重新抽脸。
-3. **美术方向（项目统一）**：选择与剧情匹配的单一风格（例如细腻电影动画或写实材质），用具体线条、材质、色调和自然表情表现美感。避免混搭互斥画风、依赖质量词堆叠，或擅自改变人物与动物的物种、体型和角色身份。
+3. **美术方向（项目统一）**：在正文开头明确单一目标画风：手绘电影动画、真人电影感、或特定 3D 风格。动画写清线条、色块和手绘光影；真人电影以真实成人比例、皮肤纹理、真实发丝、织物与电影布光表达，少用易触发卡通的泛化 CGI character。不要把写实材质词与手绘风格相互冲突地堆叠，也不因项目类型默认换脸、年龄、物种或体型。
 4. **姿态、镜头及画面（按用途变化）**：定妆用中性站姿、全身脚完整、统一背景和柔和均匀光；首帧只写本镜可见动作起态、表情、主体位置、景别、机位、场景层次及有叙事作用的电影光影，让镜头的视觉重心清晰。特写只描述入镜部位，不强求全身。
 5. **质量意图（正向表达）**：自然解剖、完整可见的手脚、有结构的衣褶、清晰轮廓、一致光色、纯净背景。当前 `production_zimage_t2i_api.json` 的 8 步 / CFG 1 路线虽有空负面编码节点，但负面采样分支不生效；保持项目、镜头和工作流 `negative_prompt` 空或未设置，不登记负面绑定，不复制网页反向词，也不把否定词转塞正向。画布尺寸交给实际配置，完整编译提示词仍遵守现行 lint 与正式预检，不因示例降低门禁。
 
 **定妆与连贯性**：按授权及预算先做 2–3 个原创成年定妆候选，实际观察并挑选最美且最符合角色、容易跨镜保持的版本；依据用户审美及既有人工/委托决策锁定同一角色卡、脸/发/衣/配饰。三视图可以分别生成正面、侧面、背面，以相同身份、比例、服装、背景、光照和相机尺度为准，只替换观察方向（正面时描述可见脸，背面时描述发型与衣装背部）。逐张真实比对脸、头身比例、服装细节、鞋和配饰，审核后按现有素材任务登记批准候选及真实引用/源图 SHA-256。跨镜沿用同一角色卡、已批准素材与确切引用；若路由只能文生图（当前 Z-Image 主力静帧并非多参考图锁脸），哈希仅证明证据一致，不能冒称实际图像输入或必然保持身份。需要姿势可使用已批准的原创 pose/depth/canny 控制图，RuiC-PoseAtlas 仅作可选姿态启发，详见 [后续规划](ROADMAP.md)。变化必须有剧情理由并沿用已存在的审批。
 
-原创英文示例（示例为可组合的文本模块，不是绕过完整工程校验的可提交配置；角色与服装在同一工程复用）：
+##### 图片提示词与首帧示例
 
-- 定妆正面：`A young adult woman with a softly angular face, warm brown almond-shaped eyes, a small rounded nose, relaxed lips and chestnut wavy hair tied with a muted teal ribbon. Her natural, balanced build carries a cream cotton field jacket over a moss-green shirt, charcoal straight trousers and brown lace-up boots. A subtle friendly smile, an upright relaxed stance, hands resting naturally at her sides. Full-length front character reference, both boots fully in frame, level camera, even soft studio lighting, pale grey seamless background, refined cinematic animated film design, clean silhouettes and believable fabric folds.`（侧/背面仅改观察方向及可见细节，保持其余身份与造型固定。）
-- 首帧：`The same approved young adult woman with a softly angular face, warm brown almond-shaped eyes and chestnut wavy hair tied with a muted teal ribbon, wearing her cream cotton field jacket, moss-green shirt and charcoal trousers. She stands beside a rain-streaked train window, one hand resting on the rail, looking toward the passing city with a quiet, hopeful expression. An eye-level three-quarter medium shot, her face and near hand clearly readable. Soft amber carriage light gently models her features against cool blue city reflections, restrained cinematic animation and a balanced composition.`（根据已批准造型和实际画幅扩写，检查自动拼接的 `character_anchor`、`style_suffix` 和正文不冲突、不重复定义角色。）
+从[搅拌站提示词广场](https://comfyit.cn/prompts)挑同用途的样图，对照正文看哪些细节真正画出来了。按需要借用构图、光线或姿态关系，换回本片已确定的人物和故事。下表可直接离线使用，无需逐镜查网站。
 
-**H3 视频另写**：从真实批准参考的起始状态出发，写一个连贯可见主动作及物理过程、终态；只在必要时加一条摄像机路径，详见 0.2。上例可用“手从扶栏缓慢抬起，轻贴窗玻璃并停住”这样的动作意图，不把定妆长词、静态构图词库或反向词复制到 H3，不声称单张参考或姿态图直接驱动连续骨骼运动。
+| 用途 | 可借鉴的画面关系 | 落到本片时检查 |
+|---|---|---|
+| 定妆 | [Z-Image 角色设定](https://comfyit.cn/prompt/128)先定人数、视角和取景边界，再交代服装层次 | 发顶和鞋底留边，手臂与衣摆分开。换视角时保留发束位置、衣长和鞋型，剧情光留给分镜 |
+| 场景与道具 | [窗边背影](https://comfyit.cn/prompt/53)用近处窗框隔开人物与远景。[球馆持拍](https://comfyit.cn/prompt/86)把握持方式、物件朝向和场地线条写在一起 | 空景先定入口、固定物和主光方向。人物入画后写清哪只手接触道具的哪个部位，焦点落在需要读懂的细节上 |
+| MV 情绪与节奏 | [公路插画](https://comfyit.cn/prompt/267)借近大远小的透视和道路走向产生速度感 | 按乐句选择机位，回到同一场景时保留可辨的构图，改变人物间距、留白或光色。去掉样图的海报题字，统一道具名称 |
+| 漫剧双人和群像 | [江边送别](https://comfyit.cn/prompt/283)用俯身与仰视表现关系。[街巷群像](https://comfyit.cn/prompt/282)分左右两组，靠视线突出说话人 | 分开写画面左右、人物自己的左右手、谁在看谁。群像样图比正文指定的六人更多，验图时实际数人、看谁持物，检查嘴部遮挡和前后镜衔接 |
 
-方法参考：[ComfyUI 搅拌站提示词广场](https://comfyit.cn/prompts) 中 [Z-Image 人物条目](https://comfyit.cn/prompt/128) 的结构及 [用户协议](https://comfyit.cn/protocol)，不是可再分发开源词库。借鉴编写方法，独立创作角色及词句；不复制整库、原文、示例图、真人脸或现存版权角色。单条素材、模型及权重的使用权另核。后续仅在独立新项目以两名原创成年角色、至少三个相同种子对照常规与结构化提示词，固定模型、权重、画布、采样及真实引用，盲评美术表现、身份/三视图一致性、一次通过率、返工数和实际耗时；实际用户认可且对照不降低一致性后才宣称改进，不修改当前生产项目。
+**实机 A/B 小样结论（2026-12-27，RTX 5070 12 GB）**。在独立临时工程以实际 ComfyUI 工作流比较，72 张 / 36 对完整 PNG、尺寸、原作业、图参数和 SHA 均对应。下表为实际审看，不是盲评、排名基准或正式生产批准；早期停止的 13 张旧主角方向试样另存、不计入。
+
+| 对照 | 实际结果及使用判断 |
+|---|---|
+| 手绘动画新旧写法，36 张 / 18 对，3 个种子 | 定妆新版手绘符合 6/6（旧版 0/6）；MV 新版手绘 6/6（旧版 5/6），相对偏好旧 3、新 2、平 1；漫剧新版手绘 1/6（旧版 6/6），过长写实材质描述导致漂移。因此定妆可用稳定结构，动画剧情词需保持风格在前、缩减材质及空间歧义，不能全局替换旧词。 |
+| 成人东亚女主两类写实、24 张 / 12 对，2 个种子 | 真人电影质感 12/12 符合；高写实 CG 目标的两个版本定妆均偏卡通（0/4 达到真人观感），短写剧情易变真人、长写剧情易保持卡通，并非真人 CG 成功。喜爱高颜值真人女主时优先真人电影摄影语言；真实 3D 数字人仍须单独验证。 |
+| Z-Image Turbo BF16 对 Krea 2 Turbo FP8，12 张 / 6 对，2 个种子 | 同题、同种子、720×1280、各原生 8 步 CFG 1、不同原生采样器。两模型 6/6 写实；按本轮用户所需精致性感成年东亚女主的主观美感，Z-Image 6/6 对更受偏好，Krea 的成熟演员质感、皮肤与冷暖光亦有优势。排除各首次的平均服务端耗时分别 10.78s、15.07s。样本有限，不保证任意人物或剧情均领先，不修改默认路线、模型许可或 GPU 预算。 |
+
+这三组均无实际参考图片条件、没有视频、真正多视图或独立盲审，不能证明锁脸、正式首帧/视频质量或一次通过率。长词不是目标；按角色属性、目标画风、姿态/机位、背景光影和唯一关键动作择取可见细节。相同 seed 不等于相同人物，也不能拿不同模型的 seed 当身份凭据。
+
+**成年女主高颜值方向（按作品需要选择）**。本轮偏好为精致、优雅、有电影女明星气质的原创成年东方女性；不把这一偏好强加给其他角色、年龄或题材。用户或剧情要求成熟性感时，用明确成年身份、自然比例、精致五官、长发或既定发型、适当妆造、服装剪裁和电影构图表达魅力，不把夸张身体或过度磨皮当质量。可将身份、自然美感与造型锚点写入角色卡，再按镜头只加变化项。例如真人特写用正向片段：`Photorealistic live-action feature film still, a beautiful adult East Asian woman, refined natural facial proportions, expressive brown eyes, glossy dark waves, subtle luminous makeup, realistic skin microtexture, elegant burgundy silk dress, soft directional window light and warm edge light, a poised confident expression.` 这是便于组合的示意片段，不是已实测的固定生产词；应依据角色卡和当前 lint 修改。已有定妆必须沿用，不因审美偏好覆盖。真实锁脸需确认所选路由实际输入批准参考；没有支持时明确仅文本一致性。
+
+**正文只写这一刻。** 先说观众应看见什么，再选能说明它的景别、重心、视线、光源和材质。把情绪落到可见细节，例如“她的手仍压着票角，目光停在对方伸出的掌心”。后续松手、接票和转身留给视频。单镜正文优先取 `shots[].production.prompt`，未设时取 `keyframe_t2i_prompt`。按[正式静帧流程](PRODUCTION_GUIDE.md)核对最终拼接的风格、机位和引用，避免两个字段各写一套或误以为旧全局定妆会自动送入模型。
+
+以下是一位原创成年角色的定妆和三张首帧。每条英文示例可独立阅读。复用时按本片角色卡和画幅改写，只保留入镜细节，已由工作流拼接的内容不重复写。篇幅随画面需要变化。
+
+- **定妆正面，固定造型**。 `A full-length front view of one young adult woman in a hand-drawn animated film. She stands on a pale grey studio floor against a seamless background. A slim margin of grey surrounds her hair and both boot soles. Her face tapers gently from broad cheekbones to a softly squared chin. Warm brown almond-shaped eyes sit beneath straight eyebrows, with a slight arch at the outer ends. She has a small rounded nose and a quiet smile that lifts the left corner of her mouth. Chestnut waves gather low at the nape beneath a muted teal ribbon. A loose curl follows her right cheek. Her cream cotton field jacket ends at the hip, with a short standing collar, two square patch pockets and turned cuffs. The open front reveals a moss-green shirt tucked into straight charcoal trousers. Brown leather boots lace up to the ankle. Her feet are set a comfortable distance apart, her weight evenly distributed. Her arms hang loosely with a little daylight between each sleeve and her waist. Both hands are relaxed, fingers gently curved. The level camera preserves her natural proportions. Soft, broad light reveals the brushed cotton, the smooth ribbon and the creases above the boot toes. Fine warm outlines and simple shaded planes keep the silhouette easy to read.`
+- **MV 主歌，靠近**。 `An eye-level medium two-shot from across a train aisle frames a pair of blue seats. At the right, beside the window, a young adult woman with a softly squared chin and warm brown almond-shaped eyes is smiling at the man beside her. A loose curl rests against her right cheek. Her chestnut waves are tied low with a muted teal ribbon. The turned cuff of her cream cotton field jacket catches the last orange light of the afternoon. Her left hand rests lightly on the brass rail beneath the window. In the left seat, a young adult man with short dark curls and a rust wool coat leans just far enough for their shoulders to touch. His eyes meet hers. The corners of his eyes crease as if they share a private joke. A faded vertical seam in the blue upholstery peeks above his shoulder. The curved top of each seat sits just below the window latch. A dark strip of the opposite seat frames the lower edge of the image. Beyond the glass, a distant river glows between soft banks of reeds. The sunlight picks out individual wool fibres where the two sleeves meet. Fine ink contours and transparent washes of warm colour give the scene the intimacy of a hand-painted animated film.`
+- **MV 尾奏，空位**。 `A pair of blue train seats seen straight across the aisle at seated eye level. The empty seat takes up the left half of this medium shot. Its faded vertical seam is visible all the way down the backrest to a small hollow in the cushion. At the right, a young adult woman sits alone by the window. The curve of each seat back falls just below the brass window latch. The opposite seat makes a narrow dark band along the bottom of the frame. Her cream cotton field jacket is open over a moss-green shirt. Chestnut waves gather low beneath a muted teal ribbon, a loose curl tracing her right cheek. Her warm brown almond-shaped eyes rest on the seam of the vacant seat. The left corner of her closed mouth lifts almost imperceptibly. Her left hand rests on the brass rail beneath the glass, fingers loose against the metal. A sliver of amber carriage light catches the turned edge of her cuff. Outside, the river and reeds have softened into bands of deep blue. The last patch of light on the water lies level with her hand. Spare ink lines define the face and fingers against broad washes of evening colour in this hand-drawn animation frame.`
+- **漫剧，递票前的迟疑**。 `A vertical medium two-shot of two adults at a railway ticket counter, seen from the open end of the counter. On the left, a young woman in a cream cotton field jacket leans slightly forward. Her chestnut waves are tied low with a muted teal ribbon. A loose curl follows her right cheek. In profile, her lips are pressed together, her warm brown eyes lowered to the clerk’s waiting hand. Her right forearm lies along the near edge of the counter. Her right thumb pins the near corner of a single blue ticket against the wood. The far edge of the ticket points towards the clerk. At upper right, a grey-haired clerk in a navy vest faces her in three-quarter view. His lips are slightly parted, his chin clear of his collar, his gaze directed at her face. His left hand lies palm up on the counter, fingertips a finger’s width from the paper. A green enamel lamp lights the fine strip of bare wood between them. The diagonal grain of the counter leads from her thumb to his open palm. The cool grey station wall behind him falls softly out of focus. Fine ink contours and restrained cel shading keep both faces and the space between the hands distinct.`
+
+**H3 视频另写**。以实际批准的首帧为准。尾奏镜可以让左手从扶栏抬起、贴住玻璃后停住。递票镜可以让她用右拇指把票推到对方掌边。只在必要时加一条摄像机路径，详见 0.2。不要把整段定妆词、构图词库或反向词复制到 H3。
+
+**使用边界**。遵循站点[用户协议](https://comfyit.cn/protocol)，独立创作角色及词句，不复制整库、原文、示例图、真人脸或现存版权角色。不同模型案例只借用画面表达，不带入采样参数、负面词或模型选择。单条素材、模型及权重的使用权另核。以上静帧小样仅支持限定范围结论。需要验证新风格、真三视图、参考图输入或视频时，只在获准的独立试验中固定真实图、模型、权重、画幅、种子与采样，按实际角色美感、身份/三视图、一次通过率、返工数及耗时分别报告；把独立盲评和技术核验区分，未经实测与批准不更换生产模型或素材。
 
 #### 0.1 Qwen-Image 2.1 研究路线（按需参考）
 
 选择明确授权的研究图时，用连贯英文描述主体身份、可见面部与发型、衣装材质、人物姿态表情、环境层次、灯光、色调及构图；短镜根据当前真实需求写，不堆模板句。画幅由实际 latent/配置决定，避免比例数字、渲染器/画质堆叠词、数字年龄、互相矛盾的正负词。CFG 1 不使用负面分支；非空负面词仅在选定实际支持、真实绑定且有效的 CFG>1 图中使用。不要把旧字数建议或硬性禁词描述视为所有路线的当前必然结果。实际严重级别由当前 prompt lint/配置和正式导演预检决定。
 
 #### 0.2 `h3_motion_prompt`（Pika H3 Flex Ref2VA，或可选 pi-H3 FL2VA）——一镜到底的连续散文
+
+**显式竖屏 Pika 适配（0.12.4）**：仅经批准的漫剧 video 阶段、静音或画外旁白且非口型驱动；在确认本机实际模板、节点及宽高要求后，可令 `production.width=480`、`production.height=864`，在 `production.director` 中明确 `video_workflow: pika-dialogue-take`、`pika_portrait_size: [480, 864]`、`pika_attention_backend: lowvram-8`。已冻结、尺寸及比例符合限定的 PNG 源图按原 SHA 做最小居中 Lanczos 适配，独立绑定派生图 SHA，不改原批准首帧，不把参考条件冒称逐像素首帧。缺少 lowvram-8、使用 MV 或实际口型同步镜时拒绝此适配；不自动迁移既有计划或换默认工作流。
 
 官方口径（MiniMax H3 Video Prompt Writing Guide）：**时间戳只用来标真实切镜点，单条素材内不写时间戳**——
 `[Shot 2] At 00:03.500, the camera cuts to …` 表示画面真的切到另一个镜头。我们每镜是一条连续素材，所以：

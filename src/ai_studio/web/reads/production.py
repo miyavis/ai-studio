@@ -49,7 +49,8 @@ def _check_video_workflows(root, spec, plan):
         if wid == "pika-dialogue-take":
             from ai_studio.core.comfy.runner import video_dialogue as take
             template = {take._TEMPLATE_SHA: take._TEMPLATE, take._LANDSCAPE_SHA: take._LANDSCAPE,
-                        take._LANDSCAPE_LOWVRAM_SHA: take._LANDSCAPE_LOWVRAM}[digest]
+                        take._LANDSCAPE_LOWVRAM_SHA: take._LANDSCAPE_LOWVRAM,
+                        take._PORTRAIT_LOWVRAM_SHA: take._PORTRAIT_LOWVRAM}[digest]
             current = take._hash(take._json(json.loads(take._read(template, 2 << 20))))
         else:
             current = paths.file_digest(root, spec["workflows"][wid]["path"], limit=2 << 20)

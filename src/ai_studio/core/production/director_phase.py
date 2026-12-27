@@ -26,14 +26,21 @@ def settings(project):
             or type(spec["schema_version"]) is not int
             or spec.get("phase") not in {"stills", "video"}
             or not isinstance(spec.get("video_workflow"), str) or not spec["video_workflow"]
-            or set(spec) - {"schema_version", "phase", "video_workflow", "frames_id", "qwen_research_only", "pika_attention_backend", "video_overrides", "video_carry_forward"}
+            or set(spec) - {"schema_version", "phase", "video_workflow", "frames_id", "qwen_research_only", "pika_attention_backend", "pika_portrait_size", "video_overrides", "video_carry_forward"}
             or type(spec.get("qwen_research_only", False)) is not bool
             or (spec["phase"] == "stills" and "frames_id" in spec)):
         raise p.Blocked("无效的 production.director 阶段配置")
     kind = prod.get("kind")
     if "pika_attention_backend" in spec and (spec["pika_attention_backend"] != "lowvram-8"
-            or spec["phase"] != "video" or kind != "mv" or spec["video_workflow"] != "pika-dialogue-take"):
-        raise p.Blocked("lowvram-8 is an explicit MV Pika video-only attention backend")
+            or spec["phase"] != "video" or spec["video_workflow"] != "pika-dialogue-take"
+            or not (kind == "mv" or kind == "comic" and spec.get("pika_portrait_size") == [480, 864])):
+        raise p.Blocked("lowvram-8 requires MV Pika or an explicit portrait-adapted comic video")
+    if "pika_portrait_size" in spec and (spec["phase"] != "video" or kind != "comic"
+            or spec["video_workflow"] != "pika-dialogue-take"
+            or spec.get("pika_attention_backend") != "lowvram-8"
+            or spec["pika_portrait_size"] != [480, 864]
+            or [prod.get("width"), prod.get("height")] != spec["pika_portrait_size"]):
+        raise p.Blocked("portrait resize requires an explicitly configured comic 480x864 Pika video phase with lowvram-8")
     flow, assets = prod.get("flow"), prod.get("asset_tasks")
     if (prod.get("enabled") is not True or kind not in {"mv", "comic"}
             or not isinstance(flow, dict) or flow.get("enabled") is not True
@@ -46,7 +53,7 @@ def settings(project):
     return spec
 
 
-VIDEO_ONLY_FIELDS = ("pika_attention_backend", "video_overrides", "video_carry_forward")
+VIDEO_ONLY_FIELDS = ("pika_attention_backend", "pika_portrait_size", "video_overrides", "video_carry_forward")
 
 
 def _validate_video_revision(project, spec):

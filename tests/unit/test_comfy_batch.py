@@ -27,6 +27,7 @@ class QueuePromptsTests(unittest.TestCase):
         self.assertIn("boom", result["shot1"]["error"])
 
 
+@patch.object(cc, "_endpoint_selected", True)
 class WaitForAllTests(unittest.TestCase):
     def _fake_get_json(self, seq, urls):
         items = iter(seq)

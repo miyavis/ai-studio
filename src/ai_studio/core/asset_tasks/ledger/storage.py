@@ -12,9 +12,10 @@ import re
 import stat
 import tempfile
 
-from PIL import Image
+from PIL import Image, ImageFile
 
 from ai_studio.core.project.file_identity import matches_open_path, same_snapshot
+from ai_studio.core.media.metadata import measured
 
 
 _IMAGE_LIMIT = 64 * 1024 ** 2
@@ -72,7 +73,10 @@ def relative(value):
 
 
 def checked(root, rel, *, mkdir=False):
-    parts = relative(rel).split("/")
+    return _checked_path(root, relative(rel).split("/"), mkdir=mkdir)[0]
+
+
+def _checked_path(root, parts, *, mkdir=False, required=False):
     path = root
     for i, part in enumerate(parts):
         path /= part
@@ -80,7 +84,10 @@ def checked(root, rel, *, mkdir=False):
         try:
             st = _info(path)
         except FileNotFoundError:
+            if required:
+                raise
             if not (parent and mkdir):
+                st = None
                 continue
             try:
                 path.mkdir()
@@ -89,7 +96,7 @@ def checked(root, rel, *, mkdir=False):
             st = _info(path)
         fail(stat.S_ISDIR(st.st_mode) if parent else stat.S_ISREG(st.st_mode),
              "asset path must resolve to regular files/directories")
-    return path
+    return path, st
 
 
 def directory(root, rel):
@@ -102,8 +109,8 @@ def _state(stat_):
 
 
 def version(root, rel):
-    path = checked(root, rel)
-    return _state(_info(path))
+    _, info = _checked_path(root, relative(rel).split("/"), required=True)
+    return _state(info)
 
 
 @contextmanager
@@ -111,25 +118,27 @@ def verified_read(root, rel, before, *, single_link=False, reject=fail,
                   open_message="asset file changed while opening",
                   read_message="asset file changed while reading"):
     """Pin a checked regular path and independently recheck path and handle."""
-    path = checked(root, rel)
-    initial = _info(path)
+    parts = relative(rel).split("/")
+    path, initial = _checked_path(root, parts, required=True)
     reject(_state(initial) == before and stat.S_ISREG(initial.st_mode)
            and (not single_link or initial.st_nlink == 1), open_message)
+
+    def unchanged():
+        return same_snapshot(initial, _checked_path(root, parts, required=True)[1])
+
     with path.open("rb") as stream:
         opened = os.fstat(stream.fileno())
-        reject(matches_open_path(initial, opened)
-               and same_snapshot(initial, _info(checked(root, rel))), open_message)
+        reject(matches_open_path(initial, opened) and unchanged(), open_message)
         yield stream
-        reject(same_snapshot(opened, os.fstat(stream.fileno()))
-               and same_snapshot(initial, _info(checked(root, rel))), read_message)
+        reject(same_snapshot(opened, os.fstat(stream.fileno())) and unchanged(), read_message)
 
 
 def bounded(root, rel, limit):
     before = version(root, rel)
     fail(0 < before[2] <= limit, "asset file is empty or exceeds its size limit")
     with verified_read(root, rel, before) as stream:
-        data = stream.read(limit + 1)
-    fail(len(data) == before[2] and version(root, rel) == before, "asset file changed while reading")
+        data = stream.read(before[2] + 1)
+    fail(len(data) == before[2], "asset file changed while reading")
     return data
 
 
@@ -202,7 +211,8 @@ def image(root, pin, *, decode=True):
     fail(sha(data) == digest, "asset SHA-256 changed")
     record = {"path": rel, "sha256": digest}
     if decode:
-        record.update(image_metadata(data, suffix))
+        key = ("ledger-image", digest, suffix, Image.MAX_IMAGE_PIXELS, ImageFile.LOAD_TRUNCATED_IMAGES)
+        record.update(measured(key, lambda: image_metadata(data, suffix)))
     return record, data, _FORMATS[suffix][1]
 
 

@@ -9,6 +9,8 @@ from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 
+from ai_studio.core.media.metadata import measured
+
 
 _FIELDS = {"mode", "speaker", "mouth_visible", "audio", "windows"}
 _AUDIO_FIELDS = {"path", "sha256", "approved", "offset_seconds", "duration_seconds"}
@@ -192,10 +194,19 @@ def _verify_audio(project_dir, audio):
     sha = digest.hexdigest()
     if sha != audio["sha256"]:
         raise ValueError("approved audio SHA-256 differs; re-approve before review")
-    duration = _probe_audio_seconds(path)
+    from ai_studio.core.media.utils import ffprobe_bin
+    probe = ffprobe_bin()
+
+    def measure():
+        seconds = _seconds(_probe_audio_seconds(path), "audio.source_duration_seconds", positive=True)
+        if _file_version(path) != before:
+            raise ValueError("approved audio changed during verification; re-approve before review")
+        return seconds
+
+    key = ("dialogue", path, before, sha, probe, _file_version(Path(probe)) if probe else None)
+    duration = measured(key, measure)
     if _file_version(path) != before or (root / audio["path"]).resolve(strict=True) != path:
         raise ValueError("approved audio changed during verification; re-approve before review")
-    duration = _seconds(duration, "audio.source_duration_seconds", positive=True)
     if _sum(audio["offset_seconds"], audio["duration_seconds"]) > Decimal(str(duration)):
         raise ValueError("approved audio interval ends outside the verified audio stream")
     return {**audio, "source_duration_seconds": duration}

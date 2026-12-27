@@ -195,7 +195,7 @@ def _validate_json(data):
 
 def document(root: Path, rel: str, *, limit: int = JSON_LIMIT):
     with stream(root, rel, limit=limit) as (handle, info):
-        raw = handle.read(limit + 1)
+        raw = handle.read(info.st_size + 1)
         if len(raw) != info.st_size:
             raise ReadBoundary("JSON 文件在读取期间发生变化")
     try:
@@ -462,8 +462,7 @@ def inventory(root, declared, *, limit=1200):
 
 
 def _entries(folder, *, limit):
-    # Use directory entry types only for traversal hints. checked() still
-    # verifies the full ancestor chain and final file on every visit.
+    # Entry types are traversal hints. File opens always verify the full path.
     with os.scandir(folder) as entries:
         selected = list(islice(entries, limit + 1))
     if len(selected) > limit:
@@ -482,6 +481,19 @@ def check_evidence(root, sources):
     payload = 0
     versions = []
     known_dirs = set()
+
+    def record(rel, info, depth):
+        nonlocal scanned, payload
+        scanned += 1
+        if scanned > _MAX_ENTRIES or depth > 10:
+            raise ReadBoundary("状态证据超过工作台枚举上限")
+        versions.append((rel, _version(info)))
+        if stat.S_ISREG(info.st_mode):
+            limit = CANDIDATE_LIMIT if media_kind(rel) else 32 << 20
+            payload += info.st_size
+            if info.st_size > limit or payload > 3 << 30:
+                raise ReadBoundary("状态证据超过工作台文件大小上限")
+
     while working:
         rel, directory, depth = working.pop()
         try:
@@ -490,21 +502,25 @@ def check_evidence(root, sources):
                 reject_nested(root, rel, directory=directory, cache=known_dirs)
         except FileNotFoundError:
             continue
-        scanned += 1
-        versions.append((rel, _version(info)))
-        if scanned > _MAX_ENTRIES or depth > 10:
-            raise ReadBoundary("状态证据超过工作台枚举上限")
+        record(rel, info, depth)
         if directory:
+            observed_files = False
             for entry in _entries(path, limit=2048):
                 name = rel + "/" + entry.name
                 # Locks and known temporary files are not candidate decisions.
                 if entry.name.startswith((".asset-", ".quality-", ".stage-")):
                     continue
-                # Checked iteration rejects sockets, symlinks and reparse points either way.
-                working.append((name, entry.is_dir(follow_symlinks=False), depth + 1))
-        else:
-            limit = CANDIDATE_LIMIT if media_kind(rel) else 32 << 20
-            payload += info.st_size
-            if info.st_size > limit or payload > 3 << 30:
-                raise ReadBoundary("状态证据超过工作台文件大小上限")
+                if entry.is_dir(follow_symlinks=False):
+                    working.append((name, True, depth + 1))
+                    continue
+                # Only collect metadata under this checked folder. Never open a file here.
+                relative(name)
+                try:
+                    leaf = _info(path / entry.name, directory=False)
+                except FileNotFoundError:
+                    continue
+                record(name, leaf, depth + 1)
+                observed_files = True
+            if observed_files and _version(checked(root, rel, directory=True)[1]) != _version(info):
+                raise ReadBoundary("读取期间证据目录发生变化")
     return sorted(versions)

@@ -9,10 +9,13 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
-from PIL import Image
+from PIL import Image, ImageFile
+
+from ai_studio.core.media.metadata import measured
 
 from .qwen_visual import ordered_requests
 
@@ -70,11 +73,14 @@ def _read_image(root, spec, binding, *, mask=False, require_upright=False, previ
     raise ValueError("素材不存在或不是受支持的静态 PNG/JPEG/WebP")
   try:
     with path.open("rb") as handle:
-      data = handle.read(_MAX_IMAGE_BYTES + 1)
+      size = os.fstat(handle.fileno()).st_size
+      if not 0 < size <= _MAX_IMAGE_BYTES:
+        raise ValueError("素材为空或超过 64 MiB")
+      data = handle.read(size + 1)
   except OSError as exc:
     raise ValueError("无法读取素材文件") from exc
-  if not data or len(data) > _MAX_IMAGE_BYTES:
-    raise ValueError("素材为空或超过 64 MiB")
+  if len(data) != size:
+    raise ValueError("素材在读取期间发生变化")
   digest = hashlib.sha256(data).hexdigest()
   if "sha256" in spec:
     pin = spec["sha256"]
@@ -84,6 +90,21 @@ def _read_image(root, spec, binding, *, mask=False, require_upright=False, previ
     if digest != pin.lower():
       raise ValueError("SHA-256 不匹配，已批准的素材发生变化，请重新审核")
 
+  key = ("production-image", digest, expected_format, mask, require_upright,
+         _MAX_IMAGE_PIXELS, Image.MAX_IMAGE_PIXELS, ImageFile.LOAD_TRUNCATED_IMAGES)
+  fmt, width, height = measured(key, lambda: _decode_image(data, expected_format, mask, require_upright))
+  record = {"binding": binding, "path": path.relative_to(root).as_posix(),
+            "sha256": digest, "width": width, "height": height, "format": fmt}
+  if previs is not None:
+    if (record['path'], record['sha256'], width, height) != (previs['path'], previs['sha256'], previs['width'], previs['height']):
+      raise ValueError('previs control differs from the approved manifest or canvas; export and approve again')
+    record.update(previs_intent_sha256=previs['intent_sha256'], previs_manifest_sha256=previs['manifest_sha256'])
+  if mask:
+    record["mask_channel"] = "red"
+  return record
+
+
+def _decode_image(data, expected_format, mask, require_upright):
   try:
     with Image.open(io.BytesIO(data)) as image:
       fmt, (width, height) = image.format, image.size
@@ -107,15 +128,7 @@ def _read_image(root, spec, binding, *, mask=False, require_upright=False, previ
   except (OSError, Image.DecompressionBombError) as exc:
     raise ValueError("素材不是可完整解码的静态图像") from exc
 
-  record = {"binding": binding, "path": path.relative_to(root).as_posix(),
-            "sha256": digest, "width": width, "height": height, "format": fmt}
-  if previs is not None:
-    if (record['path'], record['sha256'], width, height) != (previs['path'], previs['sha256'], previs['width'], previs['height']):
-      raise ValueError('previs control differs from the approved manifest or canvas; export and approve again')
-    record.update(previs_intent_sha256=previs['intent_sha256'], previs_manifest_sha256=previs['manifest_sha256'])
-  if mask:
-    record["mask_channel"] = "red"
-  return record
+  return fmt, width, height
 
 
 def _selection(spec, selector_keys, field):

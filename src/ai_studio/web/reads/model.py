@@ -187,7 +187,7 @@ def _pika_template_revisions(project):
     # These are the runner's fixed repo-owned files, never authored paths.
     # Observe byte changes even if their metadata was preserved.
     stamps = []
-    for template in (take._TEMPLATE, take._LANDSCAPE, take._LANDSCAPE_LOWVRAM):
+    for template in (take._TEMPLATE, take._LANDSCAPE, take._LANDSCAPE_LOWVRAM, take._PORTRAIT_LOWVRAM):
         try:
             with paths.stream(template.parent, template.name, limit=2 << 20) as (handle, info):
                 raw = handle.read(info.st_size + 1)

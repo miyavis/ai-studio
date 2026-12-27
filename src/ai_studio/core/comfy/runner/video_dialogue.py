@@ -12,7 +12,7 @@ import shutil
 import tempfile
 import wave
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from ai_studio.core.asset_tasks.gate import _regular, _safe_image_path, load_project, require_legacy_asset_tasks_safe
 from ai_studio.core.comfy.h3_grid import H3_MAX_FRAMES, snap_h3_frames
@@ -25,6 +25,8 @@ _LANDSCAPE = _TEMPLATE.with_name('h3_pika_ref2va_mv_api.json')
 _LANDSCAPE_SHA = '9ee239334dca38315c05a64a56499e16fbe16cd2dffa3d0e56c002c600b25491'
 _LANDSCAPE_LOWVRAM = _TEMPLATE.with_name('h3_pika_ref2va_mv_lowvram8_api.json')
 _LANDSCAPE_LOWVRAM_SHA = '3a907abefef95b1268959c68595d8f349cc71af5d85e4b79731d5810b37111d9'
+_PORTRAIT_LOWVRAM = _TEMPLATE.with_name('h3_pika_ref2va_comic_portrait_lowvram8_api.json')
+_PORTRAIT_LOWVRAM_SHA = '47e1af1c4b0397252af7bb667a15984f26ffa24ee195f15562699b01ac94b74b'
 FPS = 24
 DIRECTOR_AUDIO_FORMATS = frozenset(_AUDIO_FORMATS)
 
@@ -132,8 +134,33 @@ def _director_excerpt(root, audio):
                      "samples": count, "pcm_sha256": _hash(pcm)}
 
 
+def portrait_opening(image, source, size):
+    """Derive a bounded silent-video reference, keeping the approved source intact."""
+    _require(_hash(image) == source["sha256"] and size == [480, 864],
+             "portrait opening must bind the exact frozen source and approved video size")
+    with Image.open(io.BytesIO(image)) as im:
+        width, height = im.size
+        _require(im.format == "PNG" and not getattr(im, "is_animated", False)
+                 and (width, height) == (source["width"], source["height"])
+                 and 480 <= width < height <= 1536 and height >= 864
+                 and abs(width / height - 480 / 864) <= 0.015,
+                 "portrait resize only permits a minimal center crop of an equivalent vertical opening")
+        out = io.BytesIO()
+        resized = ImageOps.fit(im.convert("RGB"), (480, 864), Image.Resampling.LANCZOS)
+        resized.save(out, format="PNG", compress_level=1)
+        derived = out.getvalue()
+    return derived, {"algorithm": "lanczos-center-fit-rgb-png-v1",
+                     "source_sha256": source["sha256"], "source_size": [width, height],
+                     "width": 480, "height": 864, "opening_sha256": _hash(derived)}
+
+
 def _graph(plan, ident, image_name, audio_name, motion):
-    if plan['template_sha256']==_LANDSCAPE_LOWVRAM_SHA:
+    if plan['template_sha256']==_PORTRAIT_LOWVRAM_SHA:
+        _require('director' in plan and [plan['width'],plan['height']]==[480,864]
+                 and plan['mode'] in ('none','voiceover'),
+                 'portrait lowvram-8 requires an approved silent/voiceover comic reference')
+        template=_PORTRAIT_LOWVRAM
+    elif plan['template_sha256']==_LANDSCAPE_LOWVRAM_SHA:
         _require('director' in plan and plan['width']>plan['height'], 'lowvram-8 requires an approved landscape director video')
         template=_LANDSCAPE_LOWVRAM
     else:
@@ -169,7 +196,7 @@ def _graph(plan, ident, image_name, audio_name, motion):
                                                                   'refAudios':[],'refVideos':[],'prompt':''}}},
         'runSelectEnabled':False,'runSelection':[],'liveTaePreview':False
     },ensure_ascii=False)
-    d.update(seed=plan.get('pika_recipe_override',{}).get('seed',int(ident[:12],16)),total_frames=plan['render_frames'],frame_rate=FPS,global_prompt='')
+    d.update(seed=plan.get('pika_recipe_override',{}).get('seed',int(ident[:12],16)),total_frames=plan['render_frames'],frame_rate=float(FPS) if plan['template_sha256']==_PORTRAIT_LOWVRAM_SHA else FPS,global_prompt='')
     if "director" in plan:
         d["cache_name"] = "director_" + ident[:24]
     # Keep the model's reference-conditioning components, not its audio output.
@@ -259,6 +286,12 @@ def _build_packet(root, project, project_sha256, sid, editor, route):
     image=_read(image_path,32<<20)
     if editor is not None:
         _require(_hash(image) == editor["source"]["sha256"], "正式首帧已被替换")
+    resize = route.get("pika_opening_resize") if editor is not None else None
+    if resize is not None:
+        _require(design["mode"] in ("none", "voiceover") and shot.get("lip_sync") is not True,
+                 "portrait resize is restricted to silent/voiceover shots, not mouth-guided takes")
+        image, actual = portrait_opening(image, editor["source"], [resize["width"], resize["height"]])
+        _require(actual == resize, "derived opening does not match the approved route")
     with Image.open(io.BytesIO(image)) as im:
         _require(im.format=='PNG' and not getattr(im,'is_animated',False) and max(im.size)<=8192,
                  '开场帧不是有效单帧 PNG')

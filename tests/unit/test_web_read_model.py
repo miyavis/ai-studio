@@ -386,6 +386,19 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertEqual(snapshot["flow"]["mode"], "animation")
         self.assertEqual(snapshot["flow"]["intent"]["timeline"]["scenes"][0]["shot_ids"], [1])
 
+    def test_evidence_scan_checks_each_leaf_and_rejects_nested_projects(self):
+        from ai_studio.web.reads import paths
+        folder = self.project / "output/production/reviews"
+        folder.mkdir(parents=True)
+        leaf = folder / "approval.json"
+        leaf.write_text("{}", encoding="utf-8")
+        sources = [("output/production", True)]
+        versions = dict(paths.check_evidence(self.project, sources))
+        self.assertEqual(versions["output/production/reviews/approval.json"], paths._version(leaf.lstat()))
+        (folder / "project.json").write_text("{}", encoding="utf-8")
+        with self.assertRaises(paths.ReadBoundary):
+            paths.check_evidence(self.project, sources)
+
     def test_nested_project_media_cannot_escape_its_own_namespace(self):
         self.write(self.project / "assets" / "nested", self.data)
         self.picture("assets/nested/cell.png")
