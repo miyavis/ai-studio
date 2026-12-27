@@ -79,6 +79,20 @@ try {
   approved.production={status:"ready",approval_status:"approved",plan_id:hash,shots:[{director_source_bound:true}]};
   assert.notEqual(status(approved,"stills").state,"complete","a raw frames ID and route flag are not a verified selection");
   approved.flow.visual={director_stills:{verified:true,frames_id:hash,still_plan_id:hash,shot_ids:[1],selected_count:1}};
+  const scoring=structuredClone(approved);
+  scoring.project.music={duration:4};
+  assert.equal(status(scoring,"delivery").statusText,"未开始");
+  scoring.shot_progress={stage:"video",plan_id:hash,total:1,candidate_shots:1,selected_shots:0,go_shots:1,
+    needs_repair_shots:0,failed_shots:0,inflight_shots:0,review_required_shots:0,pending_shots:0,proof_status:"verified"};
+  assert.equal(status(scoring,"video").statusText,"质检通过");
+  assert.equal(deriveTimeline(scoring).next.id,"delivery");
+  assert.equal(status(scoring,"delivery").statusText,"待配乐");
+  scoring.music={status:"approved",selected:{mode:"instrumental"}};
+  assert.equal(status(scoring,"delivery").statusText,"待合成");
+  scoring.soundtrack={timeline:{status:"approved"}};
+  assert.equal(status(scoring,"delivery").statusText,"待混音");
+  scoring.shot_progress.go_shots=0;
+  assert.equal(status(scoring,"delivery").statusText,"未开始");
   assert.equal(status(approved,"stills").state,"complete");
   assert.equal(status(approved,"video",[{type:"production_render",state:"running",target:{plan_id:"b".repeat(64)}}]).state,"pending");
   assert.equal(status(approved,"video",[{type:"production_render",state:"running",target:{plan_id:hash}}]).state,"running");
@@ -131,6 +145,24 @@ try {
   assert.equal(status(finished,"delivery").state,"complete");
   assert.equal(status(finished,"post").state,"complete");
   assert.equal(shotProgress(finished).go,36);
+  const rescored=structuredClone(finished);
+  rescored.kind="comic";
+  rescored.delivery.formal_exports[0].current_soundtrack=true;
+  rescored.delivery.independent[0].current_soundtrack=true;
+  assert.equal(status(rescored,"delivery").state,"complete");
+  rescored.delivery.formal_exports[0].current_soundtrack=false;
+  rescored.delivery.independent[0].current_soundtrack=false;
+  assert.equal(deliveryProof(rescored).formal.length,1);
+  assert.equal(deliveryProof(rescored).independent.length,1);
+  assert.equal(deliveryProof(rescored).currentFormal,null);
+  assert.equal(deliveryProof(rescored).currentFinal,null);
+  assert.equal(status(rescored,"video").state,"complete");
+  assert.equal(status(rescored,"delivery").statusText,"待重新合成");
+  assert.notEqual(status(rescored,"post").state,"complete");
+  // No audio-current proof is not equivalent to an approved absence of audio.
+  delete rescored.delivery.formal_exports[0].current_soundtrack;
+  delete rescored.delivery.independent[0].current_soundtrack;
+  assert.notEqual(status(rescored,"delivery").state,"complete");
   const missingQc=structuredClone(finished);
   missingQc.shot_progress.go_shots=35;missingQc.shot_progress.review_required_shots=1;
   assert.notEqual(status(missingQc,"video").state,"complete");

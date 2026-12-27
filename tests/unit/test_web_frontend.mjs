@@ -195,7 +195,7 @@ try {
   assert.match(host.textContent, /首镜台词/);
   assert.match(host.textContent, /原台本说明/);
   assert.ok(!host.textContent.includes("**"));
-  assert.deepEqual(nav.querySelectorAll("button[data-stage]").map(node => node.dataset.view), ["script","media","shots","dialogue","stills","video","delivery","post"]);
+  assert.deepEqual(nav.querySelectorAll("button[data-stage]").map(node => node.dataset.view), ["script","media","dialogue","shots","stills","video","delivery","post"]);
   assert.match(nav.textContent,/制作时间线/);
   assert.match(nav.textContent,/当前生产状态：剧本 · 待确认/);
   const scriptNode = nav.querySelectorAll("button[data-stage]").find(node=>node.dataset.view==="script");
@@ -207,7 +207,7 @@ try {
     assert.doesNotMatch(nav.textContent,/集中审核|建议下一步/);
     assert.match(scriptNode.getAttribute("title"),/剧本确认尚未记录/);
     assert.doesNotMatch(host.textContent,/向导演 Agent 明确确认/);
-    for (const view of ["script","media","shots","dialogue","stills","video","delivery","post","candidates","monitor"]) {
+    for (const view of ["script","media","dialogue","shots","stills","video","delivery","post","candidates","monitor"]) {
       tab(view);
       assert.ok(host.textContent.length > 0, view);
       assert.doesNotMatch(host.textContent,/支持本页审核|可直接审核|本页直接审核|请与导演 Agent 核对|集中审核页|按上方模型生成|在生产监控初始化导演台后|暂无可以操作的正式镜头/,view);

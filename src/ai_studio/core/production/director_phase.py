@@ -195,6 +195,30 @@ def frame_snapshot(root, project, spec):
             **({"carry_recipes":carry_recipes} if carry_recipes else {})}
 
 
+def frozen_visual_flow(snapshot, flow):
+    """Keep a verified legacy comic's frozen visual contract byte-compatible.
+
+    Older still plans included an approved instrumental in the visual flow.
+    Retain that historical metadata only when it is the sole difference. It is
+    not authorization to use that music: composition checks the current audio
+    selection separately. MV, timing, dialogue, and all other fields stay strict.
+    """
+    if snapshot is None or not isinstance(flow, dict):
+        return flow
+    historical = snapshot["plan"].get("production_flow")
+    if not isinstance(historical, dict) or historical.get("mode") != "animation":
+        return flow
+    track = historical.get("background_music")
+    if (flow.get("mode") != "animation" or "background_music" not in flow
+            or flow["background_music"] is not None or not isinstance(track, dict)
+            or track.get("mode") != "instrumental"
+            or set(track) != {"candidate_id", "relpath", "sha256", "duration", "route_id", "mode", "approval_id"}
+            or "soundtrack_mode" in historical or "soundtrack_mode" in flow):
+        return flow
+    compatible = {**flow, "background_music": track}
+    return compatible if compatible == historical else flow
+
+
 def chosen_source(root, shot, assets, snapshot, flow):
     """Prove only the frozen render carries forward the still-phase constraints."""
     from .assets import _read_image
@@ -202,7 +226,7 @@ def chosen_source(root, shot, assets, snapshot, flow):
     old_route = snapshot["rows"][sid]["route"]
     old_workflow = snapshot["rows"][sid]["assets"]
     old_timing = old_route["timing"]
-    if (snapshot["plan"]["production_flow"] != flow or old_workflow != assets
+    if (snapshot["plan"]["production_flow"] != frozen_visual_flow(snapshot, flow) or old_workflow != assets
             or snapshot["rows"][sid]["shot_sha256"] != p._sha(p._bytes(shot))):
         raise p.Blocked("歌曲、正式时间轴或首帧素材已有变化；请 reopen 并重新审核")
     content = snapshot["chosen"][sid]["artifact"]

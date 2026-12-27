@@ -56,7 +56,7 @@ def _context(project_dir, *, _image_contracts=None, _reuse_asset_snapshot=False)
     flow_review = None
     if 'flow' in project['production']:
         from ai_studio.core.asset_tasks.flows import flow_intent
-        flow_review = flow_intent(project,root)
+        flow_review = director_phase.frozen_visual_flow(director_snapshot, flow_intent(project,root))
     records = []
     formal_rows, formal_error = None, None
     for shot in sorted(shots, key=lambda s: s['shot_id']):

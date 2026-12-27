@@ -243,19 +243,11 @@ def flow_intent(project, root=None):
         else:
             _animation(project,root,spec,rows,result)
             if "director" in prod and root is not None:
-                # Explicit scene/shot cue timelines own all sound mixing and
-                # can include authorized opening/ending songs. Do not apply
-                # the old global instrumental fallback as a second BGM.
+                # Bind comic music at composition so it cannot invalidate the visual plan.
                 from ai_studio.core.soundtrack.timeline import enabled as soundtrack_enabled
+                result["background_music"] = None
                 if soundtrack_enabled(project):
-                    result["background_music"] = None
                     result["soundtrack_mode"] = "explicit-cues"
-                else:
-                    from ai_studio.core.music import selected_track
-                    track = selected_track(root, required=False)
-                    if track is not None and track["mode"] != "instrumental":
-                        raise ValueError("漫剧正式背景音乐需要已批准的器乐音轨")
-                    result["background_music"] = track
             result['status']='blocked' if result['blocked_reasons'] else 'ready'
         result['formal_ready']=not result['blocked_reasons'] and result['status']=='ready'
         if result['formal_ready'] and result['findings']: result['status']='needs_review'

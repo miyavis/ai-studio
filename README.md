@@ -4,7 +4,7 @@
 
 本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责查看实际记录；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
 
-> **0.12.2**：MV 和漫剧工作台直接读取已有计划与质检记录，分别展示分镜草案、素材登记、选曲和配音进度。生产 CLI 的审批、逐镜质检和合成校验不变。先读 [制作 SKILL](docs/ai-studio-director/SKILL.md)，完整目录可直接复制安装，详见 [安装说明](docs/ai-studio-director/README.md)；参数按需查 [导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md)，版本记录见 [更新日志](CHANGELOG.md)。
+> **0.12.3**：漫剧先完成对白、分镜和视频，最后配乐与合成；工作台读取正式证据，剧本确认可独立登记而不使已选首帧失效。MV 依照定稿歌曲与节拍制作。先读 [制作 SKILL](docs/ai-studio-director/SKILL.md)，完整目录可直接复制安装，详见 [安装说明](docs/ai-studio-director/README.md)；参数按需查 [导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md)，版本记录见 [更新日志](CHANGELOG.md)。
 >
 > **0.11.0 开发验收**：8 条音乐路线与定稿、音乐分析及 LoRA、自由音乐分镜、双流程统一导演、声音 Cue 与视频后期。云端最终回归 947 项（946 通过、1 可选跳过），独立 GPT-6.2 Astra Ultra 完整复验 GO，真实本机模型和产出质量仍须实机核验。
 
@@ -70,7 +70,7 @@ python -m ai_studio.cli.production PROJECT resume RUN_ID
 | 项目类型 | 阶段 |
 |---|---|
 | MV | 原创词曲企划 → 显式音乐路线/候选试听 → 定稿 → 音乐段落/节拍与独立字幕 → 素材与首帧 → 视频 → 质检、成片 |
-| 漫剧 | 剧本、角色和场次 → 素材审批、已有授权对白/配乐 → 首帧 → 视频 → 质检、成片 |
+| 漫剧 | 剧本 → 人物、场景与道具 → 对白音色和实测时长 → 分镜与首帧 → 视频与逐镜质检 → 配乐与合成 |
 
 工程始终保存在原目录，不自动搬迁、擦除或覆盖旧作品。普通启动器与工作台应使用同一导演状态及审批证据；首次处理未初始化项目时先明确迁移。旧产物可读取核验，但不能被当成新流程已经批准的候选。
 

@@ -150,13 +150,14 @@ try {
   const {renderDialogueStage}=await import(pathToFileURL(join(tmp,"studio-music.js")));
   const voicePath="audio/voice.wav";
   const dialogueSnapshot={kind:"comic",shots:[{shot_id:1,narration:"真实台词",production:{dialogue:{mode:"dialogue",speaker:"角色"}}}],
-    flow:{intent:{timeline:{shots:[{shot_id:1,dialogue:{audio:{path:voicePath,sha256:hash,approved:true},
+    flow:{intent:{timeline:{shots:[{shot_id:1,dialogue:{audio:{path:voicePath,sha256:hash,approved:true,duration_seconds:2},
       windows:[{start_seconds:0.25,end_seconds:1.5}]}}]}}},
     media:[{path:voicePath,sha256:hash,kind:"audio"}]};
   const voiceCtx={...ctx,viewer:true,state:{projectId:"comic/series/episode",snapshot:dialogueSnapshot}};
   let voicePage=renderDialogueStage(voiceCtx);
   assert.match(voicePage.textContent,/录音已绑定并与素材摘要一致/);
   assert.match(voicePage.textContent,/已记录发声时窗/);
+  assert.match(voicePage.textContent,/录音片段 2 秒/);
   assert.match(voicePage.textContent,/0\.25–1\.5 秒/);
   assert.match(voicePage.all("audio")[0].attrs.src,new RegExp("sha256="+hash));
   // The normal media inventory carries file metadata only. Playback still requires the approved binding.

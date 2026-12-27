@@ -62,36 +62,41 @@ class RealRunnerLoop(unittest.TestCase):
                          project_revision=packet["project_revision"],state_revision=packet["state_revision"],
                          observation={"method":method,"evidence":evidence,"notes":"synthetic fixture evidence for regression"})
 
+        def approve_audio(packet):
+            self.assertEqual(packet["status"],"needs_choice",packet)
+            if kind=="mv":
+                flac=fx.root/"test_music.flac"
+                subprocess.run([ffmpeg_bin(),"-v","error","-n","-i",str(wav),str(flac)],check=True)
+                payload=intent(json.loads(fx.path.read_bytes()),"ace-step-turbo","instrumental")
+                m=music_fixture.FakeComfy(compile_graph(payload,12,"studio_music_test"),flac.read_bytes())
+                m.hold=True
+                native.music_client=m
+                packet=engine.run(fx.root,rid,adapter=native,choice={"action":"render_music","route_id":"ace-step-turbo","seed":12})
+                self.assertEqual(packet["status"],"waiting",packet)
+                self.assertEqual(len(m.posts),1)
+                packet=engine.run(fx.root,rid,adapter=native)
+                self.assertEqual(len(m.posts),1)
+            else:
+                packet=engine.run(fx.root,rid,adapter=native,choice={"action":"import_music","path":wav.name,"sha256":fixtures.bytes_sha(wav)})
+            self.assertEqual(packet["status"],"needs_choice",packet)
+            choice={"action":"approve_music","candidate_id":packet["candidates"][0]["candidate_id"]}
+            # Neither a generated route outside the grant nor an imported source
+            # without authorized_audio may be newly approved.
+            denied=authorize(fx.root,kind,["approve_music"],
+                rights={"original_music":True,"authorized_audio":False,"music_routes":[]})
+            with self.assertRaises(ValueError):
+                engine.run(fx.root,denied,adapter=native,choice=choice)
+            packet=engine.run(fx.root,rid,adapter=native,choice=choice)
+            self.assertEqual(packet["next"]["action"],"approve_music",packet)
+            packet=engine.run(fx.root,rid,adapter=native,choice=choice,decision_ref=approve_packet(packet))
+            if kind=="mv":
+                self.assertEqual(packet["next"]["action"],"approve_timeline",packet)
+                packet=engine.run(fx.root,rid,adapter=native,decision_ref=approve_packet(packet))
+            return packet
+
         packet=engine.run(fx.root,rid,adapter=native)
-        self.assertEqual(packet["status"],"needs_choice",packet)
         if kind=="mv":
-            flac=fx.root/"test_music.flac"
-            subprocess.run([ffmpeg_bin(),"-v","error","-n","-i",str(wav),str(flac)],check=True)
-            payload=intent(json.loads(fx.path.read_bytes()),"ace-step-turbo","instrumental")
-            m=music_fixture.FakeComfy(compile_graph(payload,12,"studio_music_test"),flac.read_bytes())
-            m.hold=True
-            native.music_client=m
-            packet=engine.run(fx.root,rid,adapter=native,choice={"action":"render_music","route_id":"ace-step-turbo","seed":12})
-            self.assertEqual(packet["status"],"waiting",packet)
-            self.assertEqual(len(m.posts),1)
-            packet=engine.run(fx.root,rid,adapter=native)
-            self.assertEqual(len(m.posts),1)
-        else:
-            packet=engine.run(fx.root,rid,adapter=native,choice={"action":"import_music","path":wav.name,"sha256":fixtures.bytes_sha(wav)})
-        self.assertEqual(packet["status"],"needs_choice",packet)
-        choice={"action":"approve_music","candidate_id":packet["candidates"][0]["candidate_id"]}
-        # Neither a generated route outside the grant nor an imported source
-        # without authorized_audio may be newly approved.
-        denied=authorize(fx.root,kind,["approve_music"],
-            rights={"original_music":True,"authorized_audio":False,"music_routes":[]})
-        with self.assertRaises(ValueError):
-            engine.run(fx.root,denied,adapter=native,choice=choice)
-        packet=engine.run(fx.root,rid,adapter=native,choice=choice)
-        self.assertEqual(packet["next"]["action"],"approve_music",packet)
-        packet=engine.run(fx.root,rid,adapter=native,choice=choice,decision_ref=approve_packet(packet))
-        if kind=="mv":
-            self.assertEqual(packet["next"]["action"],"approve_timeline",packet)
-            packet=engine.run(fx.root,rid,adapter=native,decision_ref=approve_packet(packet))
+            packet=approve_audio(packet)
         self.assertEqual(packet["status"],"needs_decision",packet)
         self.assertEqual(packet["next"]["action"],"approve_plan")
         packet=engine.run(fx.root,rid,adapter=native,decision_ref=approve_packet(packet))
@@ -113,6 +118,11 @@ class RealRunnerLoop(unittest.TestCase):
         native.visual_client=videos
         packet=engine.run(fx.root,rid,adapter=native,decision_ref=approve_packet(packet))
         self.assertEqual(packet["status"],"needs_choice",packet)
+        if kind=="comic":
+            self.assertEqual(packet["choice_action"],"render_music")
+            self.assertEqual(len(videos.jobs),1)
+            packet=approve_audio(packet)
+            self.assertEqual(pipeline.plan_project(fx.root)["plan_id"],plan["plan_id"])
         self.assertEqual(packet["choice_action"],"select_final")
         choice={"action":"select_final","selection":{sid:options[0]["attempt_id"] for sid,options in packet["options"].items()}}
         packet=engine.run(fx.root,rid,adapter=native,choice=choice)

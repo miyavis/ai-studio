@@ -69,6 +69,36 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertFalse({"media", "production", "candidates", "observation_revision"} & outline.keys())
         self.assertEqual(tree(self.project), before)
 
+    def test_screenplay_confirmation_is_bound_to_exact_authored_script(self):
+        project = self.projects / "comic" / "series" / "episode"
+        script = {"title": "episode", "status": "review_required", "duration_seconds": 2,
+                  "source_sha256": "a" * 64, "shots": [{"number": 1, "description": "first scene"}]}
+        data = {**self.data, "screenplay": script}
+        self.write(project, data)
+        raw = (project / "project.json").read_bytes()
+        self.assertEqual(project_snapshot(project)["project"]["screenplay"]["status"], "review_required")
+        previous = observation_revision(project)
+        digest = hashlib.sha256(json.dumps(script, sort_keys=True, ensure_ascii=True,
+                                           separators=(",", ":"), allow_nan=False).encode("ascii")).hexdigest()
+        receipt = project / "output" / "director" / "screenplay" / (digest + ".json")
+        receipt.parent.mkdir(parents=True)
+        record = {"schema_version": 1, "screenplay_sha256": digest, "decision": "confirmed",
+                  "confirmed_at": "2026-12-27T07:28:25Z", "source_message_id": "explicit-user-reply"}
+        receipt.write_text(json.dumps(record), encoding="utf-8")
+        before = tree(project)
+        snapshot = project_snapshot(project)
+        self.assertEqual(snapshot["project"]["screenplay"]["status"], "confirmed")
+        self.assertEqual(project_outline(project)["project"]["screenplay"]["status"], "confirmed")
+        self.assertNotEqual(snapshot["observation_revision"], previous)
+        self.assertEqual(tree(project), before)
+        self.assertEqual((project / "project.json").read_bytes(), raw)
+        receipt.write_text(json.dumps({**record, "screenplay_sha256": "b" * 64}), encoding="utf-8")
+        self.assertEqual(project_snapshot(project)["project"]["screenplay"]["status"], "review_required")
+        receipt.write_text(json.dumps(record), encoding="utf-8")
+        script["shots"][0]["description"] = "revised scene"
+        self.write(project, data)
+        self.assertEqual(project_outline(project)["project"]["screenplay"]["status"], "review_required")
+
     def test_project_depth_and_project_id_validation(self):
         self.write(self.projects / "comic" / "剧", self.data)
         self.write(self.projects / "comic" / "剧" / "第一集", self.data)

@@ -199,6 +199,34 @@ def _pika_template_revisions(project):
     return stamps
 
 
+def _screenplay_confirmation(root, project):
+    """Observe explicit editorial approval without rewriting frozen production input."""
+    script = project.get("screenplay")
+    if not isinstance(script, dict) or script.get("status") != "review_required" or not script.get("shots"):
+        return None
+    digest = hashlib.sha256(json.dumps(script, sort_keys=True, ensure_ascii=True,
+                                       separators=(",", ":"), allow_nan=False).encode("ascii")).hexdigest()
+    try:
+        record, revision = paths.document(root, f"output/director/screenplay/{digest}.json", limit=4096)
+    except _ERRORS:
+        return None
+    if (set(record) != {"schema_version", "screenplay_sha256", "decision", "confirmed_at", "source_message_id"}
+            or type(record["schema_version"]) is not int or record["schema_version"] != 1
+            or record["screenplay_sha256"] != digest or record["decision"] != "confirmed"
+            or not isinstance(record["confirmed_at"], str) or not record["confirmed_at"].strip()
+            or not isinstance(record["source_message_id"], str) or not record["source_message_id"].strip()):
+        return None
+    return record, revision
+
+
+def _confirmed_screenplay(display, confirmation):
+    if confirmation is not None:
+        display["screenplay"] = {**display["screenplay"], "status": "confirmed",
+                                 "confirmation": {"screenplay_sha256": confirmation[0]["screenplay_sha256"],
+                                                  "confirmed_at": confirmation[0]["confirmed_at"]}}
+    return display
+
+
 def _observed(root, project, revision, *, _asset_versions=None):
     groups = dict(_GROUPS)
     authored = _declared(project)
@@ -227,11 +255,14 @@ def _observed(root, project, revision, *, _asset_versions=None):
     # Independent local delivery is observational only. Broken independent
     # evidence must never block or authorize the native production planner.
     states["local_delivery"] = paths.local_delivery_observation(root)
+    confirmation = _screenplay_confirmation(root, project)
+    states["screenplay_confirmation"] = confirmation[1] if confirmation else None
     if (pika_templates := _pika_template_revisions(project)) is not None:
         states["pika_templates"] = pika_templates
     if _asset_versions is not None:
         _asset_versions.update(asset_tasks=states["asset_tasks"], authored=states["authored"],
-                               local_delivery=states["local_delivery"], pika_templates=pika_templates)
+                               local_delivery=states["local_delivery"], pika_templates=pika_templates,
+                               screenplay_confirmation=confirmation)
     # The legacy quality reader falls back to repository-relative input or will
     # accept an absolute reference. Do not invoke it with either in the web view.
     legacy = [project.get("character_ref_image")]
@@ -354,7 +385,8 @@ def project_outline(project: Path) -> dict:
     shots = _shots(data, warnings)
     return _scrub({
         "outline": True, "revision": revision, "title": _title(data, root.name), "kind": _kind(root, data),
-        "project": _reading_fields(data), "shots": shots, "counts": {"shots": len(shots)}, "warnings": warnings,
+        "project": _confirmed_screenplay(_reading_fields(data), _screenplay_confirmation(root, data)),
+        "shots": shots, "counts": {"shots": len(shots)}, "warnings": warnings,
     }, root)
 
 
@@ -419,7 +451,7 @@ def project_snapshot(project: Path) -> dict:
     from ai_studio.web.actions.postprocess import postprocess_view
     postprocess = postprocess_view(root, problems)
     from .delivery import delivery_view, progress_view
-    delivery = delivery_view(root, formal, postprocess)
+    delivery = delivery_view(root, formal, postprocess, project=data, music=music, soundtrack=soundtrack)
     # Direct, proof-bound video only. The directory itself is never inventoried
     # as a trusted media namespace; unbound cover/other attachments stay private.
     for row in delivery["independent"]:
@@ -451,6 +483,7 @@ def project_snapshot(project: Path) -> dict:
     shot_progress, native_jobs = progress_view(root, formal, candidates, shots, director, delivery)
     display = {key: value for key, value in data.items() if key in _PROJECT_FIELDS}
     display.update(_reading_fields(data))
+    _confirmed_screenplay(display, asset_versions["screenplay_confirmation"])
     if "shots" in display:
         display["shots"] = shots
     counts = {"shots": len(shots), "media": len(media), "candidates": len(candidates),
@@ -468,6 +501,8 @@ def project_snapshot(project: Path) -> dict:
         raise paths.ReadBoundary("独立交付证据在生成工作台快照期间发生变化，请刷新")
     if asset_versions["pika_templates"] != _pika_template_revisions(data):
         raise paths.ReadBoundary("Pika 模板在生成工作台快照期间发生变化，请刷新")
+    if asset_versions["screenplay_confirmation"] != _screenplay_confirmation(root, data):
+        raise paths.ReadBoundary("Screenplay confirmation changed during snapshot; refresh")
     if paths.document(root, "project.json")[1] != revision:
         raise paths.ReadBoundary("工程在生成工作台快照期间已发生变化，请刷新")
     return _scrub({

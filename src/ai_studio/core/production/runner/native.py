@@ -116,11 +116,10 @@ class Native:
             return _step("postprocess", {"export_id":source["export_id"], **request, "plan_id":plan["plan_id"]}, evidence=plan)
         if storage.checked(root,destination).exists():
             return _block("authorized destination exists without a verified export; never overwrite")
-        from ai_studio.core import soundtrack
-        if kind=="mv" or (kind=="comic" and project.get("music") and not soundtrack.enabled(project)):
+        if kind=="mv":
             from ai_studio.core.music.config import _lyrics
             lyrics=project.get("music",{}).get("lyrics","")
-            mode="song" if kind=="mv" and _lyrics(lyrics.strip()) else "instrumental"
+            mode="song" if _lyrics(lyrics.strip()) else "instrumental"
             part=self.music(root, spec, rows, choice, rev, mode=mode)
             if part is not None:
                 return part
@@ -249,6 +248,10 @@ class Native:
         phase=cfg["phase"]
         if phase=="video" and kind=="comic":
             from ai_studio.core import soundtrack
+            if project.get("music") and not soundtrack.enabled(project):
+                part=self.music(root,spec,rows,choice,plan["project_sha256"],mode="instrumental")
+                if part is not None:
+                    return part
             sound=soundtrack.status(root)["timeline"]
             if sound["status"]=="blocked":
                 return _block("soundtrack blocked",soundtrack=sound)

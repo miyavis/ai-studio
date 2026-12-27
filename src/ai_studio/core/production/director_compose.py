@@ -136,7 +136,17 @@ def _voice_slot(root, row, work, i):
     return output
 
 
-def _comic_audio_and_subtitles(root, project, plan, work, total, *, approved_mix=None):
+def _comic_track(root, project):
+    from ai_studio.core.music import selected_track
+    track = selected_track(root, required=False)
+    if project.get("music") and track is None:
+        raise p.Blocked("工程声明了漫剧配乐；先明确试听并定稿器乐音轨，或明确移除配乐配置")
+    if track and track["mode"] != "instrumental":
+        raise p.Blocked("漫剧正式背景音乐需要已批准的器乐音轨")
+    return track
+
+
+def _comic_audio_and_subtitles(root, project, plan, work, total, *, approved_mix=None, track=None):
     rows = plan["shots"]
     cues = []
     for row in rows:
@@ -156,9 +166,6 @@ def _comic_audio_and_subtitles(root, project, plan, work, total, *, approved_mix
         audio = _stage(root, approved_mix, work, "approved-mix", _MAX_AUDIO, _AUDIO_FORMATS)
         return audio, ["-map", "1:a:0"], total, docs
     has_dialogue = any((row.get("dialogue") or {}).get("audio") for row in rows)
-    track = plan["production_flow"].get("background_music")
-    if project.get("music") and track is None:
-        raise p.Blocked("工程声明了漫剧配乐；先明确试听并定稿器乐音轨，或明确移除配乐配置")
     # Supply ambience only when the user has an authorized source; never mix
     # an unapproved video model's voice or native generated background music.
     args = []
@@ -224,14 +231,15 @@ def _compose_contract(root, plan_id, selection, destination):
     if timeline is not None and total_frames != timeline["total_frames"]:
         raise p.Blocked("镜头交付帧数与批准音乐时间轴不一致")
     approved_mix = None
+    track = None
     if kind == "comic":
         from ai_studio.core import soundtrack
         if soundtrack.enabled(project):
             approved_mix = soundtrack.require_mix(root)
             if approved_mix["duration_seconds"] != total_seconds:
                 raise p.Blocked("当前批准的声音混音与正式镜头帧数不一致")
-        elif project.get("music") and plan["production_flow"].get("background_music") is None:
-            raise p.Blocked("工程声明了漫剧配乐；先明确试听并定稿器乐音轨，或明确移除配乐配置")
+        else:
+            track = _comic_track(root, project)
     rel, dst = _destination(root, destination, create=False)
     export_data = {"production_plan_id": plan_id, "selection": shots, "destination": rel,
                    "size": list(size),
@@ -240,7 +248,7 @@ def _compose_contract(root, plan_id, selection, destination):
                                  ({"kind":"approved-soundtrack-mix",**{key:approved_mix[key] for key in
                                    ("plan_id","path","sha256","duration_seconds","approval_id")}}
                                   if approved_mix is not None else
-                                  plan["production_flow"].get("background_music"))}
+                                  track)}
     return project, plan, shots, timeline, approved_mix, size, total_frames, export_data
 
 
@@ -285,6 +293,8 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
                 from ai_studio.core import soundtrack
                 if soundtrack.require_mix(root) != approved_mix:
                     raise p.Blocked("合成期间批准的声音混音已变化，未交付")
+            elif timeline is None and _comic_track(root, project) != binding["soundtrack"]:
+                raise p.Blocked("合成期间批准的配乐已变化，未交付")
             if plan.get("video_carry_forward"):
                 from .video_adoption import adopted_videos
                 adopted=adopted_videos(root,project,plan)
@@ -311,7 +321,8 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
                 documents = subtitle_documents(timeline, project.get("title", root.name))
             else:
                 audio, mapping, sound, documents = _comic_audio_and_subtitles(
-                    root, project, plan, work, total_seconds, approved_mix=approved_mix)
+                    root, project, plan, work, total_seconds, approved_mix=approved_mix,
+                    track=binding["soundtrack"] if approved_mix is None else None)
             temp_output = work / "assembled.mp4"
             _ff([*video, *audio, "-map", "0:v:0", *mapping, "-sn", "-dn", "-map_metadata", "-1",
                  "-map_chapters", "-1", "-c:v", "copy", *(["-c:a", "aac", "-b:a", "192k"] if mapping else ["-an"]),

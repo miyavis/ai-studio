@@ -180,6 +180,7 @@ def _director_steps(snapshot, phase, production):
         return [_action("visual", "director_select_stills", plan_id=pid,
                         note="逐镜选定并核验静帧后，明确切换到视频阶段。")]
     if any(item.get("verified") and item.get("plan_id") == pid
+           and (snapshot.get("kind") not in {"comic", "animation"} or item.get("current_soundtrack") is True)
            for item in (snapshot.get("delivery") or {}).get("formal_exports", [])):
         return []
     if (snapshot.get("project") or {}).get("compose", True) is not True:

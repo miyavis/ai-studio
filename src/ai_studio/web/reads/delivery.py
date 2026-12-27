@@ -189,15 +189,51 @@ def _independent(root, folder, exports, formal, budget):
     return {"path": found[0], "sha256": final["output_sha256"], "frames": cursor,
             "fps": final["fps"], "size": final["size"], "verified": True,
             "visual_qc_go": True, "plan_id": match["plan_id"], "current_plan": match["current_plan"],
+            **({"current_soundtrack": match["current_soundtrack"]} if "current_soundtrack" in match else {}),
             "export_id": export_id, "sidecars": sidecars, "report_sha256": rd,
             "verification": "independent_record_and_local_sources_verified",
             "note": "独立验收报告记录 GO；已核对工程内凭据和媒体，未重新运行报告中的外部实验或视觉验收，不是原生批准。"}
 
 
-def delivery_view(root, formal, postprocess):
-    """Verify existing historical native exports separately from the current live plan."""
+def _current_comic_soundtrack(project, music, soundtrack):
+    """Use already validated snapshot evidence; return (verified, exact binding).
+
+    A visual plan is independent of an instrumental selection or Cue mix.
+    Neither a missing required audio approval nor a bad ledger means silence.
+    """
+    from ai_studio.core.soundtrack import enabled
+    try:
+        if enabled(project):
+            timeline = soundtrack["timeline"]
+            mix = timeline.get("mix")
+            if (timeline["status"] != "mixed" or not isinstance(mix, dict)
+                    or timeline["plan_id"] != mix["plan_id"]
+                    or timeline["approval_id"] != mix["approval_id"]):
+                return False, None
+            return True, {"kind": "approved-soundtrack-mix", **{k: mix[k] for k in
+                ("plan_id", "path", "sha256", "duration_seconds", "approval_id")}}
+        if music.get("reason") or music.get("status") not in {"ready", "approved"}:
+            return False, None
+        track = music.get("selected")
+        if track is None:
+            return (not project.get("music") and not music.get("active_approval_id")), None
+        if (music["status"] != "approved" or track.get("mode") != "instrumental"
+                or track.get("approval_id") != music.get("active_approval_id")):
+            return False, None
+        return True, track
+    except ERRORS:
+        return False, None
+
+
+def delivery_view(root, formal, postprocess, *, project=None, music=None, soundtrack=None):
+    """Verify existing historical native exports separately from current picture and audio."""
+
     from ai_studio.core.postprocess.evidence import EXPORTS, export_record
 
+    production = project.get("production") if isinstance(project, dict) else None
+    comic = isinstance(production, dict) and production.get("kind") == "comic"
+    approved_audio, audio_binding = (_current_comic_soundtrack(project, music or {}, soundtrack or {})
+                                     if comic else (False, None))
     rows = []
     budget = [MAX_VERIFY_BYTES]
     for row in postprocess.get("exports", [])[:MAX_EXPORTS]:
@@ -207,6 +243,8 @@ def delivery_view(root, formal, postprocess):
         item = {"export_id": eid, "path": row.get("source"), "sha256": row.get("source_sha256"),
                 "verified": False, "current_plan": False, "visual_qc_go": False,
                 "verification": "recorded_manifest_only"}
+        if comic:
+            item["current_soundtrack"] = False
         try:
             record, digest = _record(root, f"{EXPORTS}/{eid}/export.json", budget)
             source = paths.relative(record["destination"])
@@ -223,6 +261,9 @@ def delivery_view(root, formal, postprocess):
                         frames=proof["frames"], fps=proof["fps"], size=proof["size"], cuts=proof["cuts"],
                         selection=_selection_rows(record), selected_shot_ids=[x["shot_id"] for x in record["selection"]],
                         verified=True, verification="director_export_record_and_media_verified")
+            if comic:
+                item["current_soundtrack"] = (approved_audio and "soundtrack" in record
+                                              and record["soundtrack"] == audio_binding)
         except DeliveryLimit:
             item["verification"] = "verification_budget_exceeded"
         except ERRORS:

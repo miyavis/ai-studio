@@ -29,9 +29,13 @@ export function deliveryProof(s) {
   const formal=list(delivery.formal_exports).filter(row=>row?.verified===true && hasHash(row.sha256) && text(row.path));
   const independent=list(delivery.independent).filter(row=>row?.verified===true && hasHash(row.sha256) && text(row.path));
   const currentPlan=row=>delivery.status==="verified" && row.current_plan===true && hasHash(s?.production?.plan_id) && row.plan_id===s.production.plan_id && s.production?.status!=="blocked" && s.production?.approval_status==="approved";
-  const currentFormal=formal.find(currentPlan)??null;
-  const currentFinal=independent.find(row=>currentPlan(row) && row.visual_qc_go===true)??null;
-  return {formal,independent,currentFormal,currentFinal,recorded:delivery.status==="recorded"||formal.length>0||independent.length>0,blocked:delivery.status==="blocked"};
+  const comic=["comic","animation"].includes(s?.kind);
+  const currentAudio=row=>currentPlan(row) && (!comic || row.current_soundtrack===true);
+  const currentVisualFormal=formal.find(currentPlan)??null;
+  const currentVisualFinal=independent.find(row=>currentPlan(row) && row.visual_qc_go===true)??null;
+  const currentFormal=formal.find(currentAudio)??null;
+  const currentFinal=independent.find(row=>currentAudio(row) && row.visual_qc_go===true)??null;
+  return {formal,independent,currentFormal,currentFinal,currentVisualFormal,currentVisualFinal,recorded:delivery.status==="recorded"||formal.length>0||independent.length>0,blocked:delivery.status==="blocked"};
 }
 
 const progressCount = value => Number.isInteger(value)&&value>=0?value:
@@ -176,7 +180,7 @@ function dialogueStage(s) {
   return node("dialogue","对白与配音",shots.length ? "unknown" : "pending","明确说话人、台词和音频时窗后核听批准。",true);
 }
 
-function visualStages(s,jobs) {
+function visualStages(s,jobs,comic) {
   const current = s.project?.production?.director;
   const phase = current?.phase;
   const p = s.production ?? {};
@@ -195,7 +199,7 @@ function visualStages(s,jobs) {
     const n = new Set(matches(kind).map(row=>row.shot_id).filter(Number.isInteger)).size;
     const progress=shotProgress(s,id);
     if (p.status === "blocked") return node(id,label,"blocked",reason(p,"正式计划前置尚未满足。"));
-    if (id==="video" && (deliveryProof(s).currentFormal || deliveryProof(s).currentFinal)) {
+    if (id==="video" && (deliveryProof(s).currentVisualFormal || deliveryProof(s).currentVisualFinal)) {
       if (!progress) return node(id,label,"unknown","已有成片，当前计划的逐镜选片与质检证据尚未核验。");
       if (progress.running>0) return node(id,label,"unknown",progressText(progress)+" · 原作业尚待确认或恢复，未推断 GPU 正在运行。",true);
       if (progress.repair>0 || progress.review>0 || progress.failed>0) return node(id,label,"needs_review",progressText(progress),true);
@@ -204,6 +208,11 @@ function visualStages(s,jobs) {
         return node(id,label,"unknown","已有成片，部分镜头缺少匹配的选片或质检记录。");
       return node(id,label,"complete",`质检记录通过 ${progress.go}/${progress.total} 镜 · 已正式选片并合成。`);
     }
+    if (comic && id==="video" && selected && p.approval_status==="approved" &&
+        progress && progress.go===progress.total && progress.candidate===progress.total &&
+        [progress.running,progress.repair,progress.failed,progress.review,progress.pending].every(n=>n===0) &&
+        !list(p.unresolved_attempts).length && s.shot_progress.selection_status!=="multiple_exports")
+      return node(id,label,"complete",progressText(progress)+" · 全部镜头质检通过，最终选片在合成时记录。",false,"质检通过");
     if (progress?.running>0) return node(id,label,"unknown",progressText(progress)+" · 原作业尚待确认或恢复，未推断 GPU 正在运行。",true);
     if (progress && (progress.review>0 || progress.repair>0 || progress.failed>0 || progress.candidate>0)) return node(id,label,"needs_review",progressText(progress)||`${progress.candidate} 镜有当前候选。`,true);
     if (n) return node(id,label,"needs_review",`${n} 镜有当前计划候选；等待质检与逐镜选择。`,true);
@@ -226,19 +235,30 @@ function visualStages(s,jobs) {
   return [stage("stills","正式首帧","image"),stage("video","视频制作","video")];
 }
 
-function deliveryStage(s,jobs,comic) {
+function deliveryStage(s,jobs,comic,videoReady) {
   const label = comic ? "配乐与合成" : "合成成片";
   const soundtrack = s.soundtrack?.timeline;
   if (liveJob(jobs,["director_compose","soundtrack_mix"])) return node("delivery",label,"running","本项目混音或合成作业进行中。");
   const proof=deliveryProof(s);
   if (proof.currentFormal || proof.currentFinal) return node("delivery",label,"complete","当前正式合成文件及选片凭据已核验；最终视觉交付另行确认。");
   if (proof.blocked) return node("delivery",label,"blocked","当前交付证据未通过核验；历史版本仍可浏览。");
+  if (comic && (proof.currentVisualFormal || proof.currentVisualFinal) && videoReady)
+    return node("delivery",label,"needs_review","当前配乐与历史成片不匹配；已核验的视频可复用，核对新批准音轨后重新合成。",true,"待重新合成");
   if (proof.recorded || list(s.postprocess?.exports).length) return node("delivery",label,"needs_review","发现历史正式导出记录；须核对当前成片与实际媒体摘要。",true);
+  if (comic && !videoReady) return node("delivery",label,"pending","逐镜视频质检通过后，再按实际画面和对白安排配乐。");
   if (comic && soundtrack?.status === "blocked") return node("delivery",label,"blocked",reason(soundtrack,"声音 Cue 尚未满足条件。"));
+  if (comic && ["needs_approval","approved"].includes(soundtrack?.status))
+    return node("delivery",label,"needs_review","按画面和对白时间窗核对分段配乐与混音。",true,
+      soundtrack.status==="approved"?"待混音":"配乐待确认");
+  if (comic && soundtrack?.status!=="mixed" && Object.keys(s.project?.music ?? {}).length) {
+    if (liveJob(jobs,["music_render","music_recover"])) return node("delivery",label,"running","本集配乐制作中。");
+    if (s.music?.status==="blocked" || s.music?.reason || (s.music?.selected && s.music.selected.mode!=="instrumental"))
+      return node("delivery",label,"needs_review","本集配乐记录或器乐类型需核对。",true,"配乐待核对");
+    if (!s.music?.selected) return node("delivery",label,"pending","本集已声明配乐，尚未选定器乐音轨。",true,"待配乐");
+  }
+  if (comic) return node("delivery",label,"pending","视频质检已通过，等待正式选片与合成。",true,"待合成");
   const canCompose = list(s.next_actions).some(row=>row.action==="director_select_final");
   if (canCompose) return node("delivery",label,"needs_review","逐镜核对视频候选及批准音轨，明确选择后合成。",true);
-  if (comic && ["needs_approval","approved","mixed"].includes(soundtrack?.status))
-    return node("delivery",label,"pending",soundtrack.status === "mixed" ? "当前混音有凭据；仍需选定视频并核对交付。" : "试听批准 Cue、执行混音；不替代对白录音。",true);
   return node("delivery",label,"pending","逐镜选定视频后，使用批准音轨与新输出路径合成。");
 }
 
@@ -257,9 +277,9 @@ function postStage(s,jobs) {
 export function deriveTimeline(snapshot,jobs = [], kind = snapshot?.kind) {
   const s = snapshot ?? {};
   const comic = ["comic","animation"].includes(kind);
-  const visual = visualStages(s,jobs);
+  const visual = visualStages(s,jobs,comic);
   const stages = comic ?
-    [scriptStage(s),assetStage(s,jobs,true),boardsStage(s,true),dialogueStage(s),...visual,deliveryStage(s,jobs,true),postStage(s,jobs)] :
+    [scriptStage(s),assetStage(s,jobs,true),dialogueStage(s),boardsStage(s,true),...visual,deliveryStage(s,jobs,true,visual[1].state==="complete"),postStage(s,jobs)] :
     [conceptStage(s),musicStage(s,jobs),assetStage(s,jobs,false),boardsStage(s,false),...visual,deliveryStage(s,jobs,false),postStage(s,jobs)];
   // Suggest an actual supported next step in script order, not a navigation lock.
   // Pending upstream work may coexist with already prepared later candidates.
@@ -275,7 +295,7 @@ const DISPLAY = {
   music:["♫","听选定稿 · 节拍"],
   media:["▧","人物 · 场景 · 道具"],
   shots:["▣","镜头 · 机位 · 节奏"],
-  dialogue:["◖","核听 · 发声时窗"],
+  dialogue:["◖","音色 · 实测时长"],
   stills:["▱","正式计划 · 选帧"],
   video:["▶","逐镜生成 · 质检"],
   delivery:["≋","批准音轨 · 合成"],

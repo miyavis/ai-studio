@@ -535,7 +535,8 @@ function dialogueOverview(ctx) {
       e("div",{},ctx.showShot && Number.isInteger(shot.shot_id) ?
         button(label,()=>ctx.showShot(shot.shot_id),{title:"查看分镜"}) : e("small",{},label),e("strong",{},speaker)),
       e("div",{},e("p",{},val(shot.narration,"未登记台词")),
-        e("small",{},[mode,lines(shot.emotion),shot.duration>0?`镜长 ${shot.duration} 秒`:null].filter(Boolean).join(" · ")),
+        e("small",{},[mode,lines(shot.emotion),shot.duration>0?`镜长 ${shot.duration} 秒`:null,
+          audio?.approved && audio.duration_seconds>0 ? `录音片段 ${audio.duration_seconds} 秒` : null].filter(Boolean).join(" · ")),
         ctx.viewer && windows.length ? e("small",{},"已记录发声时窗 · ",windows.join("、")) : null),
       ctx.viewer ? recording || e("small",{},audio?"录音未核验":"暂无录音") : null);
     return {node,speaker,recording};
@@ -567,7 +568,7 @@ export function renderConcept(ctx) {
 }
 
 export function renderSoundtrackStage(ctx) {
-  return e("div",{},sectionTitle("配乐与音效","配乐和环境声按 Cue 或明确批准的器乐音轨制作，不替代对白。"),
+  return e("div",{},sectionTitle("配乐与音效","逐镜视频质检通过后，按画面节奏和对白空隙安排配乐、环境声与音效。"),
     soundtrackControls(ctx,ctx.state.snapshot),
     e("details",{className:"panel section-gap"},e("summary",{},ctx.viewer?"音乐与音效候选":"音乐、音效候选与授权导入"),
       ctx.viewer ? musicRecipe(ctx) : e("div",{className:"timeline-layout"},generateControls(ctx),importController(ctx)), musicCandidates(ctx)));
