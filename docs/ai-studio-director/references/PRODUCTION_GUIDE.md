@@ -462,3 +462,49 @@ python -m ai_studio.cli.production <项目> video-qc 1 <attempt_id>
 新音乐候选图使用受验证的 `SaveAudioAdvanced` 输出，试听节点并非正式产物；当前导演视频图要求唯一 `SaveVideo` 输出，不能以旧 `VHS_VideoCombine` 描述替代。确认模板及节点用 [环境指南](COMFYUI_ENVIRONMENT.md) 的只读预检，继续按 [主技能](../SKILL.md) 处理授权、真实候选、失败恢复与交付。
 
 外部剪辑（如剪映）仅在正式合成与交付证据成立后，复制真实 export 中的成片、独立镜头、授权音轨和已生成的 SRT 等字幕（以实际导出清单为准）；导入时间轴复核切点、字幕与声音，不重复混入同一对白，不覆盖正式母版。不要沿用旧手册的固定输出路径、旧会员权益、自动配音或直接删除 keyframes/output 以返工的指令。
+
+## 漫剧接戏、预演和审片
+
+### 表演和跨镜状态
+
+在首帧计划前将下例放入单镜的 `production.drama`。本例适用于 `cast: ["lin"]`，正式定妆引用和对白仍在原字段维护。未使用该字段的旧工程继续原流程。
+
+```json
+{
+  "group": "hospital-night",
+  "looks": {"lin": {"identity": "long black hair, oval face", "wardrobe": "navy coat"}},
+  "entry": {"door": "closed", "lin.hand": "holding key"},
+  "beats": [{"actor": "lin", "action": "turns the key", "expression": "slight frown", "gaze": "toward the latch"}],
+  "exit": {"door": "open"},
+  "expected_cut": false
+}
+```
+
+- `looks` 逐一覆盖出镜角色，空镜用空对象。全集核对角色身份描述，同一 `group` 跨插镜保留衣着、定妆引用及状态。仅比较明确填写的条目。缺定妆引用会提示人工检查。
+- 首帧提示使用外观和入镜状态。视频提示加入依次发生的动作、微表情、视线、离镜状态及说话人限制。用实图和视频复核面孔与表演。
+- 下一镜进门时若门已关，明确写入 `"entry":{"door":"closed"}` 和 `"changes":{"state.door":"切走期间保安关门"}`。其他变更键包括 `identity.lin`、`wardrobe.lin` 和 `ref.lin.identity.front`。未说明的冲突阻断计划，说明保留待复核记录。原素材审批仍生效。`expected_cut` 只影响有意切镜的亮度警示。
+- 工作台镜头详情展开“3D 导演台”。按 `production.camera`、`production.previs` 预演取景与俯视站位。无绑定时使用临时参数。滑杆只在当前面板有效，复位后回到原位。可查看参数，由导演核对后在新计划中明确填写。不会自动写回工程或生成控制图。
+
+### 操作顺序
+
+以下命令均接在 `python -m ai_studio.cli.production <工程目录>` 之后。参数中的 JSON 作为一个命令行参数传入。选择表形如 `{"1":"<第一镜的 attempt_id>","2":"<第二镜的 attempt_id>"}`，逐镜填写当前已批计划的真实候选 ID。
+
+1. 首帧阶段执行 `animatic <首帧计划ID> --selection '<首帧选择表>'`。按剪辑帧窗生成 24 fps MP4 草片，使用已批准对白和字幕时窗，有字幕时另存 SRT。输出在 `output/production/animatics/`，不覆盖同版，不自动推进阶段。核听后再执行原有的 `advance`。已进入视频阶段的工程也可预演，改用当前已批视频计划 ID，选择表仍须逐项匹配原冻结首帧。
+2. 视频阶段执行 `episode-qc <视频计划ID> --selection '<视频选择表>'`。审片按场次汇总，核对剪辑帧窗内的抽样画面、相邻选片切点、运镜、等长镜节奏和对白。检查 `flag_counts`、`review_shot_ids` 及各镜 `visual`、`lip_sync`。范围限混音前的选片。退出码 2 时区分 `needs_review` 和 `blocked`，不可自动签收。
+3. 若需局部修复，先运行 `layer-plan <镜号> <视频候选ID> --overlay '<图层>' --mask '<遮罩>' --start-frame 4 --end-frame 32`。两项素材分别给出 `{"path":"工程相对路径","sha256":"实际文件摘要","approved":true}`，只使用经过确认的素材。图层须与底片同尺寸、同帧率、同总帧数且无声。遮罩是同尺寸 8 位灰度 PNG，黑色保留底片，白色取图层，灰色混合。适用于固定区域，帧号从零计，含 4 不含 32。
+4. 核对方案后用 `layer-apply <镜号> <视频候选ID> <layer_id>` 加原样四项参数。核验后生成独立的静音 FFV1 MKV，位于 `output/production/layers/`。不覆盖源文件、不替换正式候选、不会进入自动合成。
+
+### 中文口型复核
+
+画内对白先运行一次 `episode-qc`，取得单镜的 `lip_scope_id` 和选片视频摘要。再次运行时传入 `--mouth`，以下为一镜的结构示例。坐标为归一化的固定嘴部区域，仅在确实核准时标记批准。运动镜头改用原有 `lip-qc` 的 `observations` 结构，二者互斥。
+
+```json
+{"1":{
+  "roi":{"approved":true,"locked_framing":true,"video_sha256":"<本镜视频摘要>","x":0.42,"y":0.42,"width":0.16,"height":0.08},
+  "mandarin":{"approved":true,"lip_scope_id":"<本镜复核ID>","events":[
+    {"index":0,"initial":"b","audio_time":0.5,"closed_frame":12}
+  ]}
+}}
+```
+
+可选 `mandarin` 由核听人标注 b、p、m。字序从台词第 0 个字符起算，含标点。时间按批准音频截取后的秒数，闭唇帧从镜头第 0 帧起算。未闭唇写 `null`。标记缺失或绝对偏差达到 150 毫秒的事件，供回看。相对时间、嘴部活动和人工标注均不能自动判定读音正确。换镜、换人或换音轨后需重新核对。

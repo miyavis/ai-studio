@@ -101,7 +101,7 @@ def _production_evidence(plan, media):
         "media": [assets[key] for key in sorted(assets) if _path_value(media, *key)],
         "facts": {"plan_id": plan["plan_id"], "project_sha256": plan["project_sha256"],
                   "shots": facts, "source_media_count": len(assets),
-                  **{key: plan[key] for key in ("camera_sequence_review", "continuity_review",
+                  **{key: plan[key] for key in ("camera_sequence_review", "continuity_review", "drama_review",
                       "dialogue_review", "asset_task_review", "production_flow") if key in plan}},
     }
 

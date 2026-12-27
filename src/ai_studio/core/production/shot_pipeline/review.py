@@ -51,6 +51,10 @@ def _page(root, plan):
     if 'dialogue_review' in plan:
         page.append('<h2>对白与口型导演（作者时间轴）</h2><p>审核批准输入和说话人意图。此视觉路线不绑定、复制或生成音频，也不能保证真实口型对齐。</p><pre>'
                     + esc(json.dumps(plan['dialogue_review'],ensure_ascii=False,sort_keys=True,indent=2)) + '</pre>')
+    if 'drama_review' in plan:
+        page.append('<h2>表演与接戏</h2><p>仅核对作者声明与参考图，不自动判断视频中的面孔和表演。</p>')
+        for item in plan['drama_review']['findings']:
+            page.append('<p>镜 ' + esc(item['shot_id']) + ' · ' + esc(item['message']) + '</p>')
     if 'continuity_review' in plan:
         page.append('<h2>跨镜连续性审核</h2><p>锁定已审参考输入和作者记录的镜头状态，不代表自动识别成片角色或服装。</p><pre>'
                     + esc(json.dumps(plan['continuity_review'], ensure_ascii=False, sort_keys=True, indent=2)) + '</pre>')

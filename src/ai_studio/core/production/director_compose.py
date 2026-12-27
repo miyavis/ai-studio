@@ -78,20 +78,31 @@ def _check_video(path, frames, size, *, sound=None):
             raise p.Blocked("输出音轨不匹配批准时长")
 
 
-def _normalize(root, artifact, route, work, i, size):
-    source = _stage(root, artifact, work, f"source-{i:04d}", _MAX_VIDEO, _VIDEO_MAP)
-    w, h = size
+def _cut_filter(path, route):
+    """Use identical frame indices for delivery and episodic visual checks."""
     count = route["timing"]["frames"]
-    output = work / f"cut-{i:04d}.mp4"
+    if type(count) is not int or count < 1:
+        raise ValueError("无效的剪辑帧数")
     selection = f"trim=end_frame={count}"
     if route.get("render_mode") == "h3-director-fl2va":
         rendered = route["render_frames"]
-        tracks = _probe(Path(source[-1]))
+        if type(rendered) is not int or rendered < count or count < 2:
+            raise ValueError("无效的首尾帧采样范围")
+        tracks = _probe(path)
         if len(tracks) != 1 or int(tracks[0].get("nb_frames", 0)) != rendered:
             raise p.Blocked("FL2VA 实际总帧数未核验，不能保证保留两个端点")
         if rendered > count:
             end, tail = rendered - 1, count - 1
             selection = f"select='eq(n,round(round(n*{tail}/{end})*{end}/{tail}))'"
+    return selection
+
+
+def _normalize(root, artifact, route, work, i, size):
+    source = _stage(root, artifact, work, f"source-{i:04d}", _MAX_VIDEO, _VIDEO_MAP)
+    w, h = size
+    count = route["timing"]["frames"]
+    output = work / f"cut-{i:04d}.mp4"
+    selection = _cut_filter(Path(source[-1]), route)
     filters = (f"{selection},setpts=N/({_FPS}*TB),"
                f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")

@@ -249,6 +249,11 @@ def _decode_args(path, count):
 
 
 def _compose(stage, plan, inputs):
+    return composite_verified(stage, plan, inputs, _matte)
+
+
+def composite_verified(stage, plan, inputs, read_matte):
+    """Shared bounded RGB compositing engine. Each caller owns its own mask policy."""
     src = plan["source"]
     width, height, count, fps = _alignment(src)
     frame_bytes = width * height * 3
@@ -258,7 +263,7 @@ def _compose(stage, plan, inputs):
             _run([*_decode_args(path, count), "-f", "rawvideo", "pipe:1"], stdout=out, timeout=120)
         if raw.stat().st_size != frame_bytes * count:
             raise ValueError("实际解码帧数或字节数与已审核的片段不符")
-    matte, box = _matte(inputs[2], (width, height))
+    matte, box = read_matte(inputs[2], (width, height))
     if box != plan["mask_bbox"]:
         raise ValueError("遮罩与已审核的位置不一致")
     merged = stage / "comp.rgb"

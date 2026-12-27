@@ -47,6 +47,9 @@ def apply_still_prompts(graph, bindings, project, shot, settings, *, turbo):
     if style is not None and not isinstance(style, str):
         raise ValueError("style_suffix must be text")
     style = (style or "").strip()
+    if "drama" in settings and project.get("production", {}).get("kind") == "comic":
+        from ai_studio.core.director.drama import direction
+        style = " ".join(filter(None, (style, direction(shot))))
 
     negative = None
     for authored in (settings, shot, project):

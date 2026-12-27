@@ -108,6 +108,9 @@ def prepare_route(root, project, shot, st, settings, plan, source, camera, caps,
     backend = select_h3_backend(project)[0] if project.get("h3_backend") else None
     wid = settings["video_workflow"]
     pika_selected = wid == "pika-dialogue-take"
+    if prod["kind"] == "comic" and not pika_selected and "drama" in st:
+        from ai_studio.core.director.drama import motion_prompt
+        shot = {**shot, "h3_motion_prompt": motion_prompt(shot, shot.get("h3_motion_prompt"))}
     if backend is not None:
         r._need((backend == "pika_h3_ref2va") == pika_selected
                 and not (backend == "pi_h3_fl2va" and prod["kind"] == "comic" and wid != FL2VA_ID),

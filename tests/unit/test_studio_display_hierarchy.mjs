@@ -8,7 +8,7 @@ class NodeMock {
   set textContent(t){this.text=t;this.children=[];}
   append(...c){this.children.push(...c);}
   replaceChildren(...c){this.children=c;}
-  setAttribute(k,v){this.attrs[k]=String(v);}
+  setAttribute(k,v){this.attrs[k]=String(v);if(k==="width"||k==="height")this[k]=Number(v);}
   addEventListener(k,v){this.handlers[k]=v;}
   all(tag){return this.children.flatMap(c=>[...(c.tag===tag?[c]:[]),...c.all(tag)]);}
 }
@@ -87,3 +87,35 @@ oldOnly.delivery.formal_exports[0].selection[0].artifact_sha256=h("f");assert.do
 
 ctx.state.snapshot={kind:"comic",project:{},media:[],shots:[],candidates:[]};assert.doesNotThrow(()=>renderMedia(ctx));assert.doesNotThrow(()=>renderShots(ctx));assert.doesNotThrow(()=>renderCandidates(ctx));
 console.log("Display hierarchy: authored labels, formal assets, compact shots, selected/current vs historical and explicit unknown");
+
+// No scene mutation or rendering on opening a project. Exercise manual trial and reset.
+const {projector} = await import("../../src/ai_studio/web/static/studio-stage.js");
+const camera={position:[0,-5,1],target:[0,0,1],focal_length_mm:36,sensor_width_mm:36};
+const project=projector(camera,160,96,.1,15);
+assert.deepEqual(project([0,0,1]).slice(0,2),[80,48]);
+assert.equal(project([1,-6,1]),null);
+assert.equal(project([1,0,1])[0],112);
+let strokes=0;
+NodeMock.prototype.getContext=()=>({beginPath(){},moveTo(){},lineTo(){},arc(){},fill(){},stroke(){strokes++;},fillRect(){},fillText(){},strokeRect(){}});
+assert.doesNotMatch(renderShots(ctx).textContent,/3D 导演台/);
+const sceneShot = {...shot(1,"desk"),production:{camera,previs:{canvas:{width:160,height:96},
+    actors:[{id:"lin",position:[0,0,0]}],objects:[{id:"box",center:[1,0,1],size:[.6,.6,.6]}]}}};
+for(const phase of ["active","finished"]) {
+  for (const kind of ["comic","mv"]) {
+    const s={...snapshot,kind,shots:[sceneShot],delivery:phase==="finished"?{formal_exports:[{verified:true}]}:{}};
+    ctx.state.snapshot=s;
+    const initial=JSON.stringify(s);
+    const view=renderShots(ctx);
+    const panel=view.all("details").find(el=>el.className==="stage-panel");
+    if(kind==="mv"){assert.equal(panel,undefined);continue;}
+    assert.equal(panel.all("canvas").length,0);
+    panel.open=true;panel.handlers.toggle();
+    assert.equal(panel.all("canvas").length,2);
+    assert.ok(strokes>10);
+    panel.all("input").find(el=>el.attrs["aria-label"]==="环绕").handlers.input({target:{value:"45"}});
+    assert.ok(JSON.parse(panel.all("pre")[0].textContent).camera.position[0]>3);
+    panel.all("button")[0].handlers.click();
+    assert.deepEqual(JSON.parse(panel.all("pre")[0].textContent).camera.position,camera.position);
+    assert.equal(initial,JSON.stringify(s));
+  }
+}

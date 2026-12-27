@@ -1,3 +1,4 @@
+import {stagePanel} from "./studio-stage.js";
 import {
   button, details, element as e, empty, fact, formatBytes, formatTime, labeled, list,
   media, imageZoom, own, record, same, sectionTitle, selectInput, status, val,
@@ -503,6 +504,11 @@ function shotDetails(ctx, model) {
   return [
     model.shot ? shotContext(snapshot, model.shot, frame) : null,
     shotPreviews(ctx, model, frame),
+    snapshot.kind === "comic" && model.shot?.production?.drama
+      ? details("表演与接戏", { ...model.shot.production.drama,
+          findings:list(snapshot.production?.evidence?.facts?.drama_review?.findings)
+            .filter(item=>same(item.shot_id,model.id)).map(item=>item.message) }) : null,
+    snapshot.kind === "comic" && model.shot ? stagePanel(model.shot, snapshot.project?.production) : null,
     prompts.filter(([field]) => field !== "keyframe_end_t2i_prompt" || model.values[field])
       .map(([field,label]) => promptBlock(label, model.values[field])),
     fields.length ? details("镜头参数", fields.map(([field,label]) => label + "  " + model.values[field]).join("\n")) : null,

@@ -301,6 +301,9 @@ def _build_packet(root, project, project_sha256, sid, editor, route):
         im.verify()
     override = route.get("pika_recipe_override", {}) if editor is not None else {}
     motion=override.get("motion",shot.get('h3_motion_prompt'))
+    if editor is not None and project["production"].get("kind") == "comic":
+        from ai_studio.core.director.drama import motion_prompt
+        motion = motion_prompt(shot, motion)
     _require(isinstance(motion,str) and 0<len(motion.strip())<=8192,'镜头缺少有效画面表演提示')
     context={'protocol':'pika-dialogue-take/1','shot_id':sid,'project_sha256':project_sha256,
              'template_sha256':route['workflow_sha256'] if editor is not None else (_LANDSCAPE_SHA if width>height else _TEMPLATE_SHA),

@@ -136,9 +136,38 @@ def main(argv=None):
     finish.add_argument('--look', default='neutral')
     finish.add_argument('--accept-review', action='store_true', help='确认已人工检查主观效果，不跳过技术失败')
     finish.add_argument('--preserve-audio', action='store_true', help='只复制原有、已获授权的输入音轨')
+    for cmd in ("animatic", "episode-qc"):
+        sub = commands.add_parser(cmd, help="漫剧选片动态分镜预览" if cmd == "animatic" else "漫剧选片整集审片")
+        sub.add_argument("plan_id")
+        sub.add_argument("--selection", required=True, help="镜号到已检查候选 attempt_id 的 JSON 对象")
+        if cmd == "episode-qc":
+            sub.add_argument("--mouth", help="镜号到视频摘要绑定的 roi 或 observations 的 JSON 对象")
+    for cmd in ("layer-plan", "layer-apply"):
+        sub = commands.add_parser(cmd, help="漫剧固定机位分层合成，输出独立静音候选")
+        sub.add_argument("shot_id", type=int)
+        sub.add_argument("attempt_id")
+        sub.add_argument("--overlay", required=True, help="已批准的同帧长静音图层 JSON")
+        sub.add_argument("--mask", required=True, help="已批准的灰度 PNG JSON")
+        sub.add_argument("--start-frame", required=True, type=int)
+        sub.add_argument("--end-frame", required=True, type=int)
+        if cmd == "layer-apply":
+            sub.add_argument("layer_id")
     args = parser.parse_args(argv)
     try:
-        if args.command == 'authorize':
+        if args.command in ("animatic", "episode-qc"):
+            from ai_studio.core.production import episode
+            selected = json.loads(args.selection)
+            if args.command == "animatic":
+                res = episode.animatic(args.project, args.plan_id, selected)
+            else:
+                res = episode.episode_qc(args.project, args.plan_id, selected,
+                                         json.loads(args.mouth) if args.mouth else None)
+        elif args.command in ("layer-plan", "layer-apply"):
+            from ai_studio.core.production.layers import layer
+            res = layer(args.project, args.shot_id, args.attempt_id, json.loads(args.overlay),
+                        json.loads(args.mask), args.start_frame, args.end_frame,
+                        layer_id=getattr(args, "layer_id", None))
+        elif args.command == 'authorize':
             from ai_studio.core.project.decision import create_run_authorization
             res=create_run_authorization(args.project,json.loads(args.spec),expected_revision=args.project_revision)
         elif args.command == 'decide':

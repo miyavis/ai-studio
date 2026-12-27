@@ -93,14 +93,31 @@ def _decode(path, filter_, *, start=0, count):
     return rows
 
 
+def edit_window(path, info, route):
+    from ..director_compose import _cut_filter
+    frames = route["timing"]["frames"]
+    selection = _cut_filter(path, route)
+    if (route["timing"]["fps"] != 24 or abs(info["fps"] - 24) > .01
+            or frames / 24 > info["duration"] + .01):
+        raise ValueError("素材与本次剪辑帧窗不一致")
+    return dict(info, duration=frames/24, edit_frames=frames,
+                edit_filter=selection + ",settb=1/24,setpts=N,")
+
+
 def decode_samples(path, info):
     # select only real decoded frames; never duplicate via the fps filter.
     step = max(1 / 6, 1 / info["fps"], info["duration"] / (MAX_SAMPLES - 1))
-    return _decode(path, f"select=isnan(prev_selected_t)+gte(t-prev_selected_t+0.000001\\,{step:.9f}),",
+    return _decode(path, info.get("edit_filter", "") + f"select=isnan(prev_selected_t)+gte(t-prev_selected_t+0.000001\\,{step:.9f}),",
                    count=MAX_SAMPLES)
 
 
 def decode_tail(path, info):
+    if "edit_filter" in info:
+        index = info["edit_frames"] - 1
+        tail = _decode(path, info["edit_filter"] + f"trim=start_frame={index},", count=1)
+        if not tail or abs(tail[0][0] - index / 24) > .001:
+            raise ValueError("无法定位成片剪辑点的末帧")
+        return tail[0]
     start = max(0, info["duration"] - .8)
     samples = _decode(path, "", start=start, count=152)
     if not samples or len(samples) == 152 or abs(samples[-1][0] - info["duration"]) > max(.25, 2 / info["fps"]):
