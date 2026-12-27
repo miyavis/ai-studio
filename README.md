@@ -4,7 +4,7 @@
 
 本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责查看实际记录；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
 
-> **0.12.1**：只读工作台优先展示文稿和分镜，按既有制作与质检记录展示镜头、正式成片和独立交付，不在浏览时重新抽帧。生产 CLI 的审批、逐镜质检和合成校验不变。先读 [制作 SKILL](docs/ai-studio-director/SKILL.md)，完整目录可直接复制安装，详见 [安装说明](docs/ai-studio-director/README.md)；参数按需查 [导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md)，版本记录见 [更新日志](CHANGELOG.md)。
+> **0.12.2**：MV 和漫剧工作台直接读取已有计划与质检记录，分别展示分镜草案、素材登记、选曲和配音进度。生产 CLI 的审批、逐镜质检和合成校验不变。先读 [制作 SKILL](docs/ai-studio-director/SKILL.md)，完整目录可直接复制安装，详见 [安装说明](docs/ai-studio-director/README.md)；参数按需查 [导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md)，版本记录见 [更新日志](CHANGELOG.md)。
 >
 > **0.11.0 开发验收**：8 条音乐路线与定稿、音乐分析及 LoRA、自由音乐分镜、双流程统一导演、声音 Cue 与视频后期。云端最终回归 947 项（946 通过、1 可选跳过），独立 GPT-6.2 Astra Ultra 完整复验 GO，真实本机模型和产出质量仍须实机核验。
 

@@ -4,7 +4,7 @@ description: "Use when the user requests AI Studio creation or continuation of a
 license: Apache-2.0
 ---
 
-# AI Studio 导演制作 Skill（0.12.1）
+# AI Studio 导演制作 Skill（0.12.2）
 
 ## 安装包边界与运行位置
 
