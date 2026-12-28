@@ -4,7 +4,7 @@ description: "Use when the user requests AI Studio creation or continuation of a
 license: Apache-2.0
 ---
 
-# AI Studio 导演制作 Skill（0.13.0）
+# AI Studio 导演制作 Skill（0.13.1）
 
 ## 安装包边界与运行位置
 
@@ -62,7 +62,7 @@ license: Apache-2.0
 
 6. **配乐与合成**：画面节奏确定后，按情绪转折和对白空隙安排音乐、环境音、音效和留白。单曲配乐须试听并批准器乐音轨，分段配乐按实际时间窗批准并混音。核对对白清晰度、字幕同步和最终输出，避免重复混入对白或模型生成音轨。
 
-漫剧新增步骤见[接戏、预演和审片](references/PRODUCTION_GUIDE.md#漫剧接戏预演和审片)。新工程对关键镜填写 `shot.production.drama`，分镜时按需在工作台试调 3D 站位。选定首帧后、`advance` 前用 `animatic` 核听对白节奏。视频选片后用 `episode-qc` 审查场次、切点和口型，对问题镜按需用 `layer-plan`、`layer-apply` 制作独立合成候选。核对实片后再决定是否采用，已冻结工程不为补填字段而改写。
+漫剧新增步骤见[接戏、预演和审片](references/PRODUCTION_GUIDE.md#漫剧接戏预演和审片)。新工程对关键镜填写 `shot.production.drama`，分镜时按需在工作台试调 3D 站位。选定首帧后、`advance` 前用 `animatic` 核听对白节奏。视频候选可用 `episode-qc --partial` 增量审查，全部选片后再做整集审片；对问题镜按需用 `layer-plan`、`layer-apply` 生成独立修复候选，不自动采用。实际逐镜播放并独立复审通过后，总导演对确切候选登记 `video-visual-review`。自动漫剧运行器只在每镜有真实视觉 GO 后进入配乐和最终选片；技术通过、底片待后期和待修均不等同 GO。已冻结工程不为补填字段而改写。
 
 ## 4. 授权一次，Agent 按证据推进
 

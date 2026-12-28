@@ -142,6 +142,7 @@ def main(argv=None):
         sub.add_argument("--selection", required=True, help="镜号到已检查候选 attempt_id 的 JSON 对象")
         if cmd == "episode-qc":
             sub.add_argument("--mouth", help="镜号到视频摘要绑定的 roi 或 observations 的 JSON 对象")
+            sub.add_argument("--partial", action="store_true", help="只审所选已生成镜头，不跨缺镜比较切点，也不批准整集")
     for cmd in ("layer-plan", "layer-apply"):
         sub = commands.add_parser(cmd, help="漫剧固定机位分层合成，输出独立静音候选")
         sub.add_argument("shot_id", type=int)
@@ -152,16 +153,26 @@ def main(argv=None):
         sub.add_argument("--end-frame", required=True, type=int)
         if cmd == "layer-apply":
             sub.add_argument("layer_id")
+    visual = commands.add_parser("video-visual-review", help="实际观看并独立复审后登记准确候选的视觉GO")
+    visual.add_argument("shot_id", type=int)
+    visual.add_argument("attempt_id")
+    visual.add_argument("--sha256", required=True, help="已实际观看的视频摘要")
+    visual.add_argument("--notes", required=True, help="主审核实际观察")
+    visual.add_argument("--independent-notes", required=True, help="独立复审实际观察")
     args = parser.parse_args(argv)
     try:
-        if args.command in ("animatic", "episode-qc"):
+        if args.command == "video-visual-review":
+            from ai_studio.core.production.visual_review import record_go
+            res = record_go(args.project, args.shot_id, args.attempt_id, sha256=args.sha256,
+                            notes=args.notes, independent_notes=args.independent_notes)
+        elif args.command in ("animatic", "episode-qc"):
             from ai_studio.core.production import episode
             selected = json.loads(args.selection)
             if args.command == "animatic":
                 res = episode.animatic(args.project, args.plan_id, selected)
             else:
                 res = episode.episode_qc(args.project, args.plan_id, selected,
-                                         json.loads(args.mouth) if args.mouth else None)
+                                         json.loads(args.mouth) if args.mouth else None, partial=args.partial)
         elif args.command in ("layer-plan", "layer-apply"):
             from ai_studio.core.production.layers import layer
             res = layer(args.project, args.shot_id, args.attempt_id, json.loads(args.overlay),

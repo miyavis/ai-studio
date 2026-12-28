@@ -117,8 +117,29 @@ class RealRunnerLoop(unittest.TestCase):
         videos=fx.fake("workflows/production_director_i2v_api.json",movie=video.read_bytes())
         native.visual_client=videos
         packet=engine.run(fx.root,rid,adapter=native,decision_ref=approve_packet(packet))
-        self.assertEqual(packet["status"],"needs_choice",packet)
         if kind=="comic":
+            # A rendered and technically valid video does not unlock soundtrack.
+            self.assertEqual(packet["status"], "blocked", packet)
+            self.assertEqual(packet["pending_visual_review"], [1])
+            candidate = packet["options"]["1"][0]
+            aid, pin = candidate["attempt_id"], candidate["artifact"]["sha256"]
+            args = ["video-visual-review", 1, aid, "--sha256", pin,
+                    "--notes", "Synthetic regression primary visual observation",
+                    "--independent-notes", "Synthetic regression independent confirmation"]
+            invalid = list(args)
+            invalid[4] = "0" * 64
+            self.assertEqual(fx.cli(*invalid, success=False)["status"], "blocked")
+            review = fx.cli(*args)
+            self.assertEqual(review["status"], "reviewed")
+            review_file = fx.root / review["path"]
+            original = review_file.read_bytes()
+            changed = json.loads(original)
+            changed["artifact"]["sha256"] = "0" * 64
+            review_file.write_text(json.dumps(changed))
+            self.assertEqual(engine.run(fx.root, rid, adapter=native)["pending_visual_review"], [1])
+            review_file.write_bytes(original)
+            packet = engine.run(fx.root, rid, adapter=native)
+            self.assertEqual(packet["status"],"needs_choice",packet)
             self.assertEqual(packet["choice_action"],"render_music")
             self.assertEqual(len(videos.jobs),1)
             packet=approve_audio(packet)

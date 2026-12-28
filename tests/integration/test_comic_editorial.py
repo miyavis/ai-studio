@@ -69,6 +69,21 @@ class Editorial(unittest.TestCase):
         self.assertAlmostEqual(shots[1]["visual"]["transition"]["previous_time_seconds"], 95/24, places=5)
         self.assertLess(max(shots[0]["visual"]["sampling"]["timestamps_seconds"]), 4)
         self.assertIsNone(shots[0]["lip_sync"])
+        # Partial review is explicit, not a replacement for full episode/compose selection.
+        part = {"2": targets["2"]}
+        self.cli("episode-qc", pid, "--selection", json.dumps(part), success=False)
+        partial = self.cli("episode-qc", pid, "--selection", json.dumps(part), "--partial", success=False)
+        self.assertEqual(partial["status"], "needs_review", partial)
+        self.assertEqual(partial["coverage"], {"reviewed_shot_ids": [2], "pending_shot_ids": [1],
+                                               "reviewed_frames": 96, "total_frames": 192,
+                                               "complete": False})
+        self.assertEqual(partial["scenes"][0]["start_frame"], 96)
+        self.assertNotIn("transition", partial["scenes"][0]["shots"][0]["visual"])
+        self.assertEqual(self.cli("episode-qc", pid, "--selection", "{}", "--partial",
+                                  success=False)["status"], "blocked")
+        self.assertEqual(self.cli("episode-qc", pid, "--selection", json.dumps({"99": targets["2"]}),
+                                  "--partial", success=False)["status"], "blocked")
+        self.assertTrue(report["coverage"]["complete"])
         self.cli("episode-qc", pid, "--selection", json.dumps(targets),
                  "--mouth", '{"2":{"roi":{}}}', success=False)
         plate, mask = self.root / "plate.mp4", self.root / "mask.png"

@@ -192,6 +192,8 @@ class Native:
         pid=plan["plan_id"]
         from ai_studio.core.production.shot_recovery import same_effect_pending
         options={}
+        visual_options={}
+        visual_proofs={}
         missing=[]
         for shot in plan["shots"]:
             sid=shot["shot_id"]
@@ -226,6 +228,16 @@ class Native:
                                      **({'adoption':attempt['adoption']} if 'adoption' in attempt else {})})
             if eligible:
                 options[str(sid)]=eligible
+                if kind=="comic" and cfg["phase"]=="video":
+                    from ai_studio.core.production.visual_review import visual_go_proof
+                    eligible_ids = {x["attempt_id"] for x in eligible}
+                    for a in candidates:
+                        if a["attempt_id"] not in eligible_ids:
+                            continue
+                        proof = visual_go_proof(root,plan,shot,a,verified_adoption=(a is imported and imported is not None))
+                        if proof is not None:
+                            visual_proofs[str(sid),a["attempt_id"]] = proof
+                    visual_options[str(sid)] = [x for x in eligible if (str(sid),x["attempt_id"]) in visual_proofs]
             else:
                 missing.append(sid)
             if choice and choice.get("action")=="new_take" and choice.get("shot_id")==sid:
@@ -247,6 +259,11 @@ class Native:
             return _block("missing objective-pass candidates",shot_ids=missing)
         phase=cfg["phase"]
         if phase=="video" and kind=="comic":
+            pending_visual = [int(sid) for sid, candidates in visual_options.items() if not candidates]
+            if pending_visual:
+                return _block("actual visual GO is required before soundtrack and composition",
+                              pending_visual_review=pending_visual, plan_id=pid, options=options)
+            options=visual_options
             from ai_studio.core import soundtrack
             if project.get("music") and not soundtrack.enabled(project):
                 part=self.music(root,spec,rows,choice,plan["project_sha256"],mode="instrumental")
@@ -273,7 +290,10 @@ class Native:
         else:
             from ai_studio.core.production.director_compose import compose_binding
             binding=compose_binding(root,pid,selection,destination)
-        return _step(action,binding,evidence={"options":options})
+        evidence = {"options": options}
+        if phase == "video" and kind == "comic":
+            evidence["visual_review_proofs"] = [visual_proofs[sid, aid] for sid, aid in selection.items()]
+        return _step(action,binding,evidence=evidence)
 
     def music(self,root,spec,rows,choice,rev,*,mode="song"):
         from ai_studio.core import music, music_timeline, music_analysis
@@ -556,7 +576,13 @@ class Native:
             selection={str(row["shot_id"]):row["attempt_id"] for row in b["selection"]}
             if a=="select_stills":
                 return director_job.advance(root,b["plan_id"],selection,decision_ref=ref)
-            return director_job.compose(root,b["production_plan_id"],selection,b["destination"],decision_ref=ref,guard_external=guard)
+            proofs = (step.evidence or {}).get("visual_review_proofs")
+            def final_guard():
+                if guard: guard()
+                if proofs is not None:
+                    from ai_studio.core.production.visual_review import check_proofs
+                    check_proofs(root, proofs)
+            return director_job.compose(root,b["production_plan_id"],selection,b["destination"],decision_ref=ref,guard_external=final_guard)
         if a=="approve_soundtrack":
             return soundtrack.approve(root,b["plan_id"],decision_ref=ref)
         if a=="mix_soundtrack":

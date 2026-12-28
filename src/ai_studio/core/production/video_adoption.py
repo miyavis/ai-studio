@@ -122,9 +122,8 @@ class _VideoEvidence(_Evidence):
         note=record.get("visual_notes") or record.get("actual_observation")
         # Legacy schema 1 contains a combined observer attestation, not
         # independent identity proof. The new plan approves its exact text.
-        supported_record=(record.get("dual_agent_visual") is True or
-              (record.get("schema_version")==1 and "dual_agent_visual" not in record and
-               isinstance(record.get("actual_observation"),str)))
+        from .visual_review import supported_review
+        supported_record=supported_review(record)
         if (review.get("record_sha256")!=p._sha(raw) or review["notes"]!=[note]
                 or record.get("visual_result")!="pass" or not supported_record
                 or (record.get("plan_id"),record.get("shot_id"),record.get("attempt_id"),record.get("job_id"))

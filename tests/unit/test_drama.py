@@ -59,8 +59,83 @@ class DramaTests(unittest.TestCase):
             {"index": 0, "initial": "b", "audio_time": .5, "closed_frame": 12},
             {"index": 1, "initial": "p", "audio_time": .8, "closed_frame": 25},
             {"index": 2, "initial": "m", "audio_time": 2, "closed_frame": None}]}
-        measured = compare_closures(marks, scope, "别怕妈", 24)
+        measured = compare_closures(marks, scope, "别怕妈", 24, shot_frames=96)
         self.assertEqual([None,"check_closure_timing","missing_closure"], [m["flag"] for m in measured["events"]])
-        self.assertRaises(ValueError, compare_closures, marks, dict(scope, speaker="妹"), "别怕妈", 24)
+        self.assertRaises(ValueError, compare_closures, marks, dict(scope, speaker="妹"), "别怕妈", 24, shot_frames=96)
         marks["events"][1]["audio_time"] = 1.2
-        self.assertRaises(ValueError, compare_closures, marks, scope, "别怕妈", 24)
+        self.assertRaises(ValueError, compare_closures, marks, scope, "别怕妈", 24, shot_frames=96)
+
+    def test_closure_after_dialogue_but_inside_shot_remains_reviewable(self):
+        scope = {"speaker": "林", "audio": {"duration_seconds": 2}, "windows": [[.2, 2]]}
+        marks = {"approved": True, "lip_scope_id": pipeline._sha(pipeline._bytes(scope)), "events": [
+            {"index": 0, "initial": "b", "audio_time": 1.9, "closed_frame": 51}]}
+        row = compare_closures(marks, scope, "别", 24, shot_frames=96)["events"][0]
+        self.assertEqual(row["flag"], "check_closure_timing")
+        self.assertAlmostEqual(row["delta_seconds"], .225)
+        marks["events"][0]["closed_frame"] = 96
+        self.assertRaises(ValueError, compare_closures, marks, scope, "别", 24, shot_frames=96)
+        marks["events"][0].update(closed_frame=51, audio_time=2.1)
+        self.assertRaises(ValueError, compare_closures, marks, scope, "别", 24, shot_frames=96)
+
+
+class EditorialCoverageTests(unittest.TestCase):
+    def test_interior_gap_does_not_compare_nonadjacent_same_scene(self):
+        from unittest.mock import patch
+        from ai_studio.core.production import episode
+
+        rows = [{"shot_id": sid, "shot": {}, "route": {"timing": {
+            "fps": 24, "start_frame": (sid-1)*96, "end_frame": sid*96, "frames": 96}}}
+                for sid in (1, 2, 3)]
+        takes = [{"shot_id": sid, "attempt_id": str(sid), "artifact": {"path": f"{sid}.mp4"}}
+                 for sid in (1, 3)]
+        project = {"production": {"flow": {"scenes": [{"id": "room", "shot_ids": [1,2,3]}]}}}
+        with patch.object(episode, "_selected", return_value=(None, project, {"shots": rows}, takes, 288, lambda: None)), \
+             patch.object(episode, "inspect_video_continuity", return_value={"status": "needs_review", "findings": []}) as qc:
+            report = episode.episode_qc(None, "a"*64, {"1":"1","3":"3"}, partial=True)
+        self.assertEqual(report["coverage"]["pending_shot_ids"], [2])
+        self.assertEqual([(r["start_frame"],r["end_frame"]) for r in report["scenes"]], [(0,96),(192,288)])
+        self.assertEqual(qc.call_count, 2)
+        self.assertTrue(all(call.kwargs["previous"] is None for call in qc.call_args_list))
+
+    def test_current_visual_record_requires_independent_observation_and_guard(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from ai_studio.core.production import visual_review
+        from ai_studio.core.asset_tasks.ledger import storage
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            plan = {"plan_id": "a"*64}
+            row = {"shot_id": 1, "route": {"director_source":{"sha256":"b"*64},
+                    "render_frames": 100, "timing": {"frames": 96}}}
+            candidate={"attempt_id":"c"*32,"job_id":"job","artifact":{
+                "path":"candidate.mp4","sha256":"d"*64,"kind":"video"}}
+            record=visual_review._binding(plan,row,candidate)
+            record.update(schema_version=2,visual_result="pass",dual_agent_visual=True,
+                          visual_notes="primary real clip review",basis="declared-actual-video-observations")
+            rel=visual_review._path(plan["plan_id"],1,candidate["attempt_id"])
+            path=root/rel
+            path.parent.mkdir(parents=True)
+            path.write_bytes(storage.encoded(record))
+            self.assertFalse(visual_review.visual_go(root,plan,row,candidate))
+            record["independent_notes"]=record["visual_notes"]
+            path.write_bytes(storage.encoded(record))
+            self.assertFalse(visual_review.visual_go(root,plan,row,candidate))
+            record["independent_notes"]="independent clip review"
+            path.write_bytes(storage.encoded(record))
+            proof=visual_review.visual_go_proof(root,plan,row,candidate)
+            self.assertTrue(proof)
+            visual_review.check_proofs(root,[proof])
+            record["independent_notes"]="changed evidence"
+            path.write_bytes(storage.encoded(record))
+            with self.assertRaises(ValueError):
+                visual_review.check_proofs(root,[proof])
+            record["schema_version"]=99
+            path.write_bytes(storage.encoded(record))
+            self.assertFalse(visual_review.visual_go(root,plan,row,candidate))
+            # The ordinary result may contain an untrusted adoption-shaped field.
+            # Only the exact object returned by authenticated adopted_candidates
+            # may bypass reading the existing approved original GO record.
+            path.unlink()
+            candidate["adoption"]={"adoption_id":"e"*64,"source_plan_id":"f"*64}
+            self.assertFalse(visual_review.visual_go(root,plan,row,candidate))
+            self.assertIsNotNone(visual_review.visual_go_proof(root,plan,row,candidate,verified_adoption=True))

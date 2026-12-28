@@ -249,16 +249,22 @@ def chosen_source(root, shot, assets, snapshot, flow):
             **({'adoption':snapshot['chosen'][sid]['adoption']} if 'adoption' in snapshot['chosen'][sid] else {})}
 
 
-def selected_attempts(root, project, plan, selection, kind, contracts):
+def selected_attempts(root, project, plan, selection, kind, contracts, *, partial=False):
     if not isinstance(selection, dict):
         raise p.Blocked("必须明示每个镜号对应的已检查候选尝试 ID")
-    if set(selection) != {str(row["shot_id"]) for row in plan["shots"]}:
+    expected = {str(row["shot_id"]) for row in plan["shots"]}
+    if partial:
+        if kind != "video" or not selection or not set(selection) <= expected:
+            raise p.Blocked("增量审片须选择当前计划的一个或多个已生成视频镜头")
+    elif set(selection) != expected:
         raise p.Blocked("必须为当前计划每个镜头各选择一个候选")
     from .video_adoption import adopted_candidates
-    adopted=adopted_candidates(root,project,plan)
+    adopted=adopted_candidates(root,project,plan, only_ids={int(sid) for sid in selection}) if partial else adopted_candidates(root,project,plan)
     out = []
     for row in plan["shots"]:
         sid = row["shot_id"]
+        if partial and str(sid) not in selection:
+            continue
         aid = p._id(selection[str(sid)], 32, "attempt_id")
         attempts = p._receipts(root, plan["plan_id"], sid)
         imported=adopted.get(sid)

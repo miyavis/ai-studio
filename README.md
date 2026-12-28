@@ -4,6 +4,8 @@
 
 本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责查看实际记录；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
 
+> **0.13.1** 修复中文闭唇时序边界，新增分段审片覆盖率及真实观看双审凭据；自动漫剧流程仅在全部镜头视觉质检通过后进入配乐与正式选片。真实模型画质仍需实机验收。
+>
 > **0.13.0** 新增漫剧跨镜接戏检查、表演提示、带对白的分镜预演、分场审片与固定遮罩分层合成。工作台的 3D 导演台可试调机位和站位，不写回工程。详见[漫剧接戏、预演和审片](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#漫剧接戏预演和审片)。
 >
 > 先读 [制作 SKILL](docs/ai-studio-director/SKILL.md)，完整目录可直接复制安装，详见 [安装说明](docs/ai-studio-director/README.md)；参数按需查 [导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md)，版本记录见 [更新日志](CHANGELOG.md)。

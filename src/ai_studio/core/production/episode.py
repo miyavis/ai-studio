@@ -17,7 +17,7 @@ from .video_commands import _dialogue_review_scope, _normalize_lip_evidence
 from .lip_sync_qc import inspect_lip_sync
 
 
-def _selected(project_dir, pid, selection, kind):
+def _selected(project_dir, pid, selection, kind, *, partial=False):
     root = storage.root_path(project_dir)
     contracts = {}
     _, project, plan = p._context(root, _image_contracts=contracts, _reuse_asset_snapshot=True)
@@ -29,7 +29,7 @@ def _selected(project_dir, pid, selection, kind):
 
     def resolve(document, approved):
         if kind != "image" or approved["director_phase"] == "stills":
-            return director_phase.selected_attempts(root, document, approved, selection, kind, contracts)
+            return director_phase.selected_attempts(root, document, approved, selection, kind, contracts, partial=partial)
         # Current video routes already checked the original receipts, SHA, flow and frame windows.
         frozen = []
         for row in approved["shots"]:
@@ -136,7 +136,8 @@ def _lips(root, plan, row, take, evidence):
     if "mandarin" in evidence:
         from .lip_sync_qc.mandarin import compare_closures
         measured["mandarin"] = compare_closures(evidence["mandarin"], scope, row["shot"].get("narration"),
-                                                row["route"]["timing"]["fps"])
+                                                row["route"]["timing"]["fps"],
+                                                shot_frames=row["route"]["timing"]["frames"])
         for event in measured["mandarin"]["events"]:
             if event["flag"]:
                 measured["findings"].append({"code": event["flag"], "index": event["index"],
@@ -145,9 +146,9 @@ def _lips(root, plan, row, take, evidence):
             "listeners": design.get("listeners", []), "manual_review_required": True}
 
 
-def episode_qc(project_dir, pid, selection, mouth=None):
+def episode_qc(project_dir, pid, selection, mouth=None, *, partial=False):
     """Decode selected cuts, not the newest render. Return scene and episode findings."""
-    root, project, plan, takes, total, guard = _selected(project_dir, pid, selection, "video")
+    root, project, plan, takes, total, guard = _selected(project_dir, pid, selection, "video", partial=partial)
     mouth = {} if mouth is None else mouth
     if not isinstance(mouth, dict) or set(mouth) - set(selection):
         raise p.Blocked("口型证据包含未知镜号")
@@ -158,14 +159,24 @@ def episode_qc(project_dir, pid, selection, mouth=None):
     segments, counters, flagged = [], Counter(), set()
     previous = previous_route = None
     blocked = False
-    for row, take in zip(plan["shots"], takes):
+    by_shot = {take["shot_id"]: take for take in takes}
+    reviewed_frames = 0
+    gap = False
+    for row in plan["shots"]:
         sid, shot = row["shot_id"], row["shot"]
+        take = by_shot.get(sid)
+        if take is None:
+            gap = True
+            previous = previous_route = None
+            continue
         t = row["route"]["timing"]
         d = drama.parse(shot) or {}
         scene = scenes.get(sid) or shot.get("scene_id") or d.get("group") or "未分场"
-        if not segments or scene != segments[-1]["scene_id"]:
+        if gap or not segments or scene != segments[-1]["scene_id"]:
             segments.append({"scene_id": scene, "start_frame": t["start_frame"], "shots": [], "flags": 0})
             previous = previous_route = None
+        gap = False
+        reviewed_frames += t["frames"]
         segment = segments[-1]
         segment["end_frame"] = t["end_frame"]
         camera = row["route"].get("director_camera", {}).get("camera", {})
@@ -197,8 +208,13 @@ def episode_qc(project_dir, pid, selection, mouth=None):
         segment["shots"].append({"shot_id": sid, "attempt_id": take["attempt_id"], "frames": t["frames"],
                                  "start_frame": t["start_frame"], "visual": visual, "lip_sync": lips, "flags": flags})
     guard()
+    pending = [row["shot_id"] for row in plan["shots"] if row["shot_id"] not in by_shot]
+    coverage = {"reviewed_shot_ids": sorted(by_shot), "pending_shot_ids": pending,
+                "reviewed_frames": reviewed_frames, "total_frames": total, "complete": not pending}
     report = {"status": "blocked" if blocked else "needs_review", "plan_id": pid, "selection": selection,
+              "coverage": coverage,
               "frames": total, "fps": 24, "scenes": segments, "flag_counts": dict(counters),
               "review_shot_ids": sorted(flagged), "manual_review_required": True,
-              "scope": "selected-clips-before-mix", "identity_verified": False, "phonemes_verified": False}
+              "scope": "partial-selected-clips-before-mix" if pending else "selected-clips-before-mix",
+              "identity_verified": False, "phonemes_verified": False}
     return {**report, "report_id": p._sha(p._bytes(report))}
