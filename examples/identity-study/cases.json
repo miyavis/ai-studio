@@ -1,0 +1,59 @@
+{
+  "seeds": [42731, 91853],
+  "actors": {
+    "Lin": {
+      "profile": "Lin, an East Asian woman in her late twenties. A gently arched brow, almond eye, defined upper lip and small tapered chin in silhouette. Long dark glossy waves fall behind her near ear, revealing one gold drop earring. A single broad shoulder strap in profile, a narrow satin waistband and a smooth fitted burgundy satin dress flaring just above the ankles. Black pointed pumps.",
+      "face": "Lin, an adult East Asian woman in her late twenties with an oval face tapering to a small chin, gently arched brows, dark almond eyes and a defined cupid's bow.",
+      "upper": "Long glossy dark waves parted off center, gold drop earrings and a sleeveless burgundy satin V-neck dress with broad straps and a matching narrow waistband.",
+      "lower": "A fitted ankle-length flared hem and black pointed pumps."
+    },
+    "Ning": {
+      "profile": "Ning, an East Asian woman in her early thirties. A straight brow, warm brown eye, rounded nose tip and softly curved jaw in silhouette. Chestnut hair tied low on her right with a deep teal ribbon, ponytail trailing behind the neck. Cream field jacket seen along the sleeve and side seam, olive shirt collar, straight charcoal trousers with rolled cuffs and brown leather lace-up ankle boots.",
+      "face": "Ning, an adult East Asian woman in her early thirties with a soft rounded jaw, straight brows, warm brown eyes and a small rounded nose.",
+      "upper": "Dark chestnut hair in a low side ponytail on her right tied with a deep teal ribbon. An open cream field jacket with brass snaps and four flap pockets over an olive button-up shirt.",
+      "lower": "Straight charcoal trousers with rolled cuffs and brown lace-up ankle boots."
+    }
+  },
+  "views": {
+    "front": "Straight front elevation. Both ears level, chin centered and shoulders and feet square to camera, looking into the lens with a relaxed mouth.",
+    "side": "True 90-degree full-body side elevation facing screen left. The camera looks straight along the shoulder axis. Head, rib cage, pelvis and feet all face left, gaze horizontal to the left edge. Exactly one eye visible. Forehead, nose, lips and chin form a clean outer contour against grey. The near shoulder, arm and relaxed hand completely hide their far counterparts. Legs align in projection, both soles flat and parallel, toes pointing straight left, heels superimposed. The far shoe is hidden behind the near shoe.",
+    "back": "Straight 180 degree rear elevation. Head, shoulders, hips and heels face directly away. Only the back of the head is visible. Hair falls naturally down the back, showing its length. Preserve the cut of the clothing. No visible face or mirror."
+  },
+  "studio": "Live-action costume fitting photo. Exactly one adult, a single full-length view. Level fixed camera at waist height, neutral grey seamless floor and wall, broad softbox camera left. Stand upright with hands relaxed beside the hips, natural proportions. Leave clear floor below both shoes and space above the hair. No layout, inset, text or duplicated figure.",
+  "mv": {
+    "lead": "Lin",
+    "shots": [
+      {
+        "name": "verse",
+        "direction": "Medium close-up on the left third of a widescreen frame, near frontal. Lin holds back a smile as she meets someone’s gaze just right of camera. Low amber sun through a train window outlines her cheek, passing fields soft behind her. Both eyes sharp."
+      },
+      {
+        "name": "chorus",
+        "direction": "A tight three-quarter face shot from the opposite side at night. Lin looks up toward screen left, lower lip trembling, one tear caught under her near eye. Cool blue platform lamps and warm distant carriage lights, luminous skin, both eyes readable."
+      },
+      {
+        "name": "outro",
+        "direction": "Eye-level medium shot at dawn, from knees up. Lin stands alone beside an empty bench in a quiet departure hall. She has turned toward the lens with a small, tired smile. A breeze lifts the ends of her hair. Soft window light, face clear against distant blue seats."
+      }
+    ]
+  },
+  "comic": {
+    "lead": "Ning",
+    "shots": [
+      {
+        "name": "offer",
+        "guest": "Lin",
+        "direction": "Vertical two-shot at a walnut ticket counter, warm shaded lamp to the left. Ning on screen left looks anxiously toward Lin on screen right. Ning's right fingertips hold one corner of a single ivory ticket on the counter. Lin's left palm is open just beyond it. Both faces unobstructed at three-quarter angles, distinctly different people."
+      },
+      {
+        "name": "reply",
+        "guest": "Lin",
+        "direction": "Closer reverse angle from the same side of the axis at the walnut counter, warm lamp to the left. Ning stays screen left, empty right hand resting on the counter. Lin stays screen right, holding the one ivory ticket in her left hand and meeting Ning's gaze with a quiet smile. Both faces in focus. Keep each outfit on its owner."
+      },
+      {
+        "name": "reaction",
+        "direction": "Vertical chest-up reaction close-up at the same walnut counter. Ning alone looks a little to screen right, eyebrows relaxing as she exhales. The warm lamp at frame left lights both eyes. Empty foreground, the other woman and the ticket are off camera."
+      }
+    ]
+  }
+}
