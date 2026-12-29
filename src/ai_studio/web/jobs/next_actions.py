@@ -185,12 +185,22 @@ def _director_steps(snapshot, phase, production):
         return []
     if (snapshot.get("project") or {}).get("compose", True) is not True:
         return []
+    if snapshot.get("kind") in {"comic", "animation"}:
+        progress = snapshot.get("shot_progress") or {}
+        if (progress.get("proof_status") != "verified" or progress.get("plan_id") != pid
+                or progress.get("go_shots") != len(expected)):
+            return []
     return [_action("visual", "director_select_final", plan_id=pid,
                     note="逐镜核对视频候选，之后以已批准音轨合成独立交付文件。")]
 
 
 def _additional_steps(snapshot):
     timeline = (snapshot.get("soundtrack") or {}).get("timeline") or {}
+    progress = snapshot.get("shot_progress") or {}
+    if (snapshot.get("kind") in {"comic", "animation"} and progress.get("stage") == "video" and
+            (progress.get("proof_status") != "verified" or not progress.get("total")
+             or progress.get("go_shots") != progress.get("total"))):
+        timeline = {}
     steps = []
     if timeline.get("status") == "needs_approval":
         steps.append(_action("sound", "review_soundtrack", "ai_studio.cli.soundtrack", "plan",

@@ -326,7 +326,10 @@ class ShotRoutingTests(unittest.TestCase):
 
     def test_local_client_requires_real_output_dir_and_own_generated_filename(self):
         cfg = routing.comfy_client
-        with patch.object(cfg, "COMFY_URL", "http://127.0.0.1:8188"):
+        # The root sentinel triggers runtime discovery even in an offline test.
+        with (patch.object(cfg, "endpoint", return_value="http://127.0.0.1:8188"),
+              patch.object(cfg, "runtime_layout") as layout):
+            layout.return_value.output_dir = cfg.BASE_DIR.resolve()
             with patch.object(cfg, "COMFY_OUTPUT_DIR", cfg.BASE_DIR), self.assertRaises(ValueError):
                 routing.LocalVisualClient()
             with patch.object(cfg, "COMFY_OUTPUT_DIR", self.root):

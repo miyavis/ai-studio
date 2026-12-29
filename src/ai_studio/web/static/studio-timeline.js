@@ -45,7 +45,7 @@ export function shotProgress(s,stage=s?.project?.production?.director?.phase) {
   if (s?.production?.status==="blocked" || !p || p.stage!==stage || p.proof_status!=="verified" || !hasHash(p.plan_id) || p.plan_id!==s.production?.plan_id) return null;
   const total=progressCount(p.total);
   if (!total || total!==list(s.shots).length) return null;
-  const fields={go:"go_shots",selected:"selected_shots",candidate:"candidate_shots",repair:"needs_repair_shots",failed:"failed_shots",running:"inflight_shots",review:"review_required_shots",pending:"pending_shots"};
+  const fields={go:"go_shots",selected:"selected_shots",candidate:"candidate_shots",repair:"needs_repair_shots",post:"postproduction_required_shots",failed:"failed_shots",running:"inflight_shots",review:"review_required_shots",pending:"pending_shots"};
   const counts=Object.fromEntries(Object.entries(fields).map(([key,field])=>[key,progressCount(p[field])]));
   if (Object.values(counts).some(value=>value!==null&&value>total)) return null;
   return {total,...counts};
@@ -54,6 +54,7 @@ const progressText = p => [
   p.go==null?null:`质检通过 ${p.go}/${p.total}`,
   p.selected==null?null:`已选 ${p.selected}/${p.total}`,
   p.repair==null?null:`待修 ${p.repair}`,
+  !p.post?null:`待后期 ${p.post}`,
   p.failed==null?null:`失败 ${p.failed}`,
   p.running==null?null:`进行 ${p.running}`,
   p.review==null?null:`待审 ${p.review}`,

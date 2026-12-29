@@ -70,7 +70,8 @@ def _production_card(row):
             "media_type": route.get("media_type"), "workflow_id": route.get("workflow_id"),
             "route_id": route.get("route_id"),
             "timing": route.get("timing"), "render_mode": route.get("render_mode"),
-            "director_source_bound": bool(route.get("director_source")), "review_assets": review_assets}
+            "director_source_bound": bool(route.get("director_source")), "review_assets": review_assets,
+            "visual_review_route": {k: route[k] for k in ("route_id", "director_source", "render_frames", "timing") if k in route}}
 
 
 def production_inputs(shot):
@@ -172,6 +173,7 @@ def _production_history(root, pid, sid, media, pipeline, current_pid):
             "type": "production", "id": receipt["render_id"], "stage": artifact.get("kind"),
             "attempt_id": receipt["attempt_id"], "shot_id": sid, "plan_id": pid,
             "status": state, "path": rel, "sha256": sha, "route_id": receipt.get("route_id"),
+            "job_id": receipt.get("job_id"),
         })
     return receipts, candidates
 

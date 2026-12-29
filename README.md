@@ -4,6 +4,8 @@
 
 本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责查看实际记录；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
 
+MV 和漫剧共用[表演和跨镜状态](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#表演和跨镜状态)。关键镜可对齐歌曲标记、安排同一时刻的主动作与听者反应。续作直接核对已有质检凭据里的剪出帧观察，不增加制作阶段。
+
 > **0.13.1** 修复中文闭唇时序边界，新增分段审片覆盖率及真实观看双审凭据；自动漫剧流程仅在全部镜头视觉质检通过后进入配乐与正式选片。真实模型画质仍需实机验收。
 >
 > **0.13.0** 新增漫剧跨镜接戏检查、表演提示、带对白的分镜预演、分场审片与固定遮罩分层合成。工作台的 3D 导演台可试调机位和站位，不写回工程。详见[漫剧接戏、预演和审片](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#漫剧接戏预演和审片)。
@@ -200,6 +202,8 @@ python -m ai_studio.cli.video_sr <工程> import <plan_id> <actual_prompt_id> <o
 2. 通过 `python -m ai_studio.cli.production <工程> init --kind mv`（漫剧 `comic`）只读预览，确认后以返回 revision 增加 `--project-revision <SHA>` 初始化。保留原工程、旧素材和备份，不自动批准。
 3. 按文首制作 SKILL 策划音乐定稿、时间轴或台本与对白、素材依赖、创作分镜。完整作品获得真实有限授权后，由 Agent 使用 `production authorize --project-revision <SHA> --spec <完整授权JSON对象>`、`run <run_id>`、`run-status <run_id>`，按实际候选和证据 `decide`、`resume`。在授权与预算内连续推进，不需要用户逐镜操作；已提交但未确认的作业只由 `recover` 查询原 ID/确切历史，不盲重投，合格候选保留。
 4. `plan/review/approve/render/advance/compose` 及 `take-*` 是现有正式低层接口或明确的原作业核验手段；仅在实际 `--help`、计划与批准素材、音频 SHA/窗口、候选选择和授权满足时使用，不能绕过统一运行器的决策/身份门禁。目标为新文件。Pika H3 按实际批准图和明确声画条件生成，画内对白需绑定批准同源音频与发音窗口；MV 完整选定歌曲用于合成，镜头音频参考仅在确切批准的对应路线上有效，不默认注入全部歌曲切片。pi-H3 I2V/FL2VA 需显式选择，FL2VA 绑定批准真实尾帧；口型、画质仍须实机验收。
+   - 漫剧正式成片需要当前候选实际双审、剪辑窗末态与冻结计划一致，并完成所需后期；未通过只能显式 `compose --draft` 产出无声草片，不记正式成片。MV 不强制新增双审。正式导出的字幕随精确选片绑定摘要；中断恢复只接纳原决策、选片、成片和字幕均可核验的证据，不重复渲染。
+
 5. 原 `scripts/启动MV生产.bat`、`scripts/启动漫剧生产.bat`、`ai_studio.cli.run_mv`、`ai_studio.cli.run_comic` 仅用于兼容入口、状态或低层排障参考，不当作新的全自动作品入口。动画本地 Qwen3-TTS 或授权录音核听绑定见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)，可选只读工作台见 [WORKBENCH](docs/ai-studio-director/references/WORKBENCH.md)。
 
 `projects/`、模型权重、生成媒体和私人配置不纳入版本管理。保留所有历史候选；只在明确选择新候选时启动新作业，未确认作业先查原服务，不盲目重发。

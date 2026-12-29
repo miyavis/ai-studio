@@ -46,6 +46,7 @@ def main(argv=None):
         sub.add_argument('--selection', required=True, help='JSON 映射：镜号到已检查过的候选尝试 ID')
         if mode == 'compose':
             sub.add_argument('--destination', required=True, help='工程 output 下新 MP4 路径')
+            sub.add_argument('--draft', action='store_true', help='草片仅存 output/drafts，不登记正式交付')
     reopen = commands.add_parser('reopen', help='显式返回首帧阶段，保留历史候选与审批')
     reopen.add_argument('--project-revision', required=True)
     for mode in ('take-plan', 'take-prepare', 'take-stage', 'take-review', 'take-import'):
@@ -159,12 +160,16 @@ def main(argv=None):
     visual.add_argument("--sha256", required=True, help="已实际观看的视频摘要")
     visual.add_argument("--notes", required=True, help="主审核实际观察")
     visual.add_argument("--independent-notes", required=True, help="独立复审实际观察")
+    visual.add_argument("--exit-state", help="可选，实际剪出帧的接戏状态 JSON 对象")
     args = parser.parse_args(argv)
     try:
         if args.command == "video-visual-review":
             from ai_studio.core.production.visual_review import record_go
+            observed = json.loads(args.exit_state) if args.exit_state is not None else None
+            if args.exit_state is not None and not isinstance(observed, dict):
+                raise ValueError("--exit-state 须为 JSON 对象")
             res = record_go(args.project, args.shot_id, args.attempt_id, sha256=args.sha256,
-                            notes=args.notes, independent_notes=args.independent_notes)
+                            notes=args.notes, independent_notes=args.independent_notes, exit_state=observed)
         elif args.command in ("animatic", "episode-qc"):
             from ai_studio.core.production import episode
             selected = json.loads(args.selection)
@@ -208,7 +213,7 @@ def main(argv=None):
             if args.command == 'advance':
                 res = director_job.advance(args.project, args.plan_id, json.loads(args.selection))
             elif args.command == 'compose':
-                res = director_job.compose(args.project, args.plan_id, json.loads(args.selection), args.destination)
+                res = director_job.compose(args.project, args.plan_id, json.loads(args.selection), args.destination, draft=args.draft)
             else:
                 res = director_job.reopen(args.project, args.project_revision)
         elif args.command.startswith('take-'):

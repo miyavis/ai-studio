@@ -103,7 +103,7 @@ export function candidateEvidence(snapshot,row) {
     fact.artifact_sha256===row.sha256 && (!fact.source_plan_id || fact.source_plan_id===source)) ?? null;
 }
 export function qcLabel(proof) {
-  return {pass:"质检通过",fail:"待返工",needs_repair:"待返工",missing:"暂无质检记录",mismatch:"质检记录不匹配"}[proof?.qc_status];
+  return {pass:"质检通过",fail:"待返工",needs_repair:"待返工",missing:"暂无质检记录",mismatch:"质检记录不匹配",needs_review:"待独立复审",postproduction_required:"底片待后期"}[proof?.qc_status];
 }
 export function candidateScope(snapshot,row,task) {
   if (["failed","error","invalid_or_unavailable","invalid","rejected","cancelled"].includes(row?.status)) return "failed";

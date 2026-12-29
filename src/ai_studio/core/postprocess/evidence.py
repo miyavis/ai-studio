@@ -37,6 +37,29 @@ def fingerprint(root, rel, *, copy_to=None):
     return h.hexdigest()
 
 
+def verify_sidecars(root, export_id, record):
+    """Validate exact approved document paths and bytes, including empty subtitles."""
+    if "sidecar_sha256" not in record:
+        return  # Historical masters remain readable; not valid for new reconciliation.
+    hashes = record["sidecar_sha256"]
+    if not isinstance(hashes, dict):
+        raise ValueError("invalid subtitle binding")
+    for name in hashes:
+        if storage.relative(name) != name or "/" in name or name == "export.json":
+            raise ValueError("invalid subtitle filename")
+    expected = {name:f"{EXPORTS}/{export_id}/{name}" for name in hashes}
+    if record.get("sidecars") != expected:
+        raise ValueError("subtitle paths differ from approved export")
+    for name, rel in expected.items():
+        before = storage.version(root, rel)
+        if not 0 <= before[2] <= 16 << 20:
+            raise ValueError("subtitle exceeds size limit")
+        with storage.verified_read(root, rel, before, single_link=True) as stream:
+            data = stream.read(before[2] + 1)
+        if len(data) != before[2] or _sha(data) != hashes[name]:
+            raise ValueError("subtitle differs from approved bytes")
+
+
 def export_record(root, export_id):
     storage.ident(export_id, 64, "director export ID")
     record = storage.document(root, f"{EXPORTS}/{export_id}/export.json")
@@ -80,6 +103,7 @@ def export_record(root, export_id):
     # the project. No newly chosen song or current unapproved clip is inferred.
     if fingerprint(root, rel) != digest:
         raise ValueError("正式源成片缺失或 SHA-256 改变；不能使用旧交付批准")
+    verify_sidecars(root, export_id, record)
     return {"export_id": export_id, "relpath": rel, "sha256": digest,
             "production_plan_id": record["production_plan_id"], "frames": cursor,
             "fps": 24, "size": record["size"], "cuts": cuts,

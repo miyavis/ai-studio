@@ -10,6 +10,9 @@ MV 和漫剧均由 Agent 按 [制作 Skill](../SKILL.md) 调用统一导演 CLI�
 - 双流程：`ai_studio.cli.asset_tasks` 真实素材审批 → `ai_studio.cli.production plan/review/approve` → 每镜 `render/recover` → `advance <plan_id> --selection <镜号到首帧候选ID的JSON>` → 重新 plan/review/approve → 视频候选 → `compose <plan_id> --selection <镜号到视频候选ID的JSON> --destination output/<新成片.mp4>`。
 - 显式保留 Pika Ref2VA、pi-H3 I2V 与已声明的 FL2VA（`shots[].production.tail_frame:{path,sha256,approved:true}`，尾帧须与首帧不同且同画幅）。Pika 指定发声意图时固定原音频片段与实际首帧；MV 演唱片段必须引用当前定稿并起于对应镜头帧切点。正式 render/recover 可提交/恢复原图，take-* 手工历史核验仍可用。未核验本机真实节点权重、口型或生产画质不能宣称通过。原选后端的冲突明确阻断，不自动换图。
 
+- 漫剧正式合成必须逐镜真实双审，且没有待后期标记或冻结计划的已观察末态冲突；工作台、自动运行和手动正式合成共享这一门禁。独立草片命令 `compose --draft` 仅写 `output/drafts/` 的无声预览，不能冒充交付。MV 不新增强制视觉双审。
+- 正式选片在合成前绑定字幕内容摘要，原决策下恢复只在已发布成片、清单、全部应有侧件的准确路径与字节一致时补回执，不能重渲染或采信缺失/篡改/改址的字幕。旧无侧件摘要的历史成片仍可查阅，但缺少新绑定的中断记录不自动补成功回执。离线验证不证明 GPU 实测通过。
+
 ### 漫剧配音预阶段（本地、逐镜）
 
 剧本与人物、场景、道具确定后，先锁定角色音色并实测对白时长，再定分镜和首帧。可提前声明单曲配乐或分段声音设计，单曲定稿在合成时绑定。逐镜视频质检完成后再试听选曲或完成分段混音。只更换单曲定稿时无需重做画面，合成前仍需确认当前音轨，合成期间音轨变更会阻止交付。
@@ -463,27 +466,35 @@ python -m ai_studio.cli.production <项目> video-qc 1 <attempt_id>
 
 外部剪辑（如剪映）仅在正式合成与交付证据成立后，复制真实 export 中的成片、独立镜头、授权音轨和已生成的 SRT 等字幕（以实际导出清单为准）；导入时间轴复核切点、字幕与声音，不重复混入同一对白，不覆盖正式母版。不要沿用旧手册的固定输出路径、旧会员权益、自动配音或直接删除 keyframes/output 以返工的指令。
 
-## 漫剧接戏、预演和审片
+## 表演和跨镜状态
 
-### 表演和跨镜状态
-
-在首帧计划前将下例放入单镜的 `production.drama`。本例适用于 `cast: ["lin"]`，正式定妆引用和对白仍在原字段维护。未使用该字段的旧工程继续原流程。
+MV 和漫剧按需在首帧计划前填写单镜的 `production.drama`。下例用于 `cast: ["lin", "mei"]`。按现有字段绑定定妆、场景和音轨。未使用该字段时继续原流程。
 
 ```json
 {
   "group": "hospital-night",
-  "looks": {"lin": {"identity": "long black hair, oval face", "wardrobe": "navy coat"}},
-  "entry": {"door": "closed", "lin.hand": "holding key"},
-  "beats": [{"actor": "lin", "action": "turns the key", "expression": "slight frown", "gaze": "toward the latch"}],
-  "exit": {"door": "open"},
+  "looks": {
+    "lin": {"identity": "long black hair, oval face", "wardrobe": "navy coat"},
+    "mei": {"identity": "short chestnut bob, round face", "wardrobe": "grey sweater"}
+  },
+  "entry": {"door": "closed", "lin.hand": "right hand on the handle", "mei.position": "screen left"},
+  "beats": [{"actor": "lin", "action": "eases the door open", "gaze": "toward the latch",
+             "also": {"mei": "stops folding the letter and watches the gap"}}],
+  "exit": {"door": "open", "lin.hand": "right hand on the handle"},
   "expected_cut": false
 }
 ```
 
-- `looks` 逐一覆盖出镜角色，空镜用空对象。全集核对角色身份描述，同一 `group` 跨插镜保留衣着、定妆引用及状态。仅比较明确填写的条目。缺定妆引用会提示人工检查。
-- 首帧提示使用外观和入镜状态。视频提示加入依次发生的动作、微表情、视线、离镜状态及说话人限制。用实图和视频复核面孔与表演。
+- 同一段连续时空沿用同一 `group`，插镜回来仍记得衣着、定妆引用和状态。`looks` 逐一覆盖出镜角色，空镜用空对象。身份描述跨组核对。衣服参考无法证明面部身份，缺少身份引用时提示人工核对。首帧只补外观与入镜状态，视频再补表演与出镜状态。只写跨切点需要保留的键，例如 `axis`、`lin.gaze`、`light.direction`、`key.holder`，相同状态沿用相同文字。
+- `beats` 最多八段，按发生顺序写。`also` 的键限本镜主动作以外的出镜角色。用手、视线、呼吸表现潜台词。漫剧对白按实测时长留出听者反应，`production.dialogue` 继续决定发声人和口型窗。不要在 `h3_motion_prompt` 重复这段表演或另写相反动作。
+- MV 先在定稿歌曲的 `production.timeline.markers` 确认乐句转折。例如四秒镜头从歌曲第 4 秒开始，标记为 `{"time":5.25,"kind":"beat","label":"release"}`，在该动作段加 `"marker":"release"`。24 fps 下，`route.timing.markers` 保留镜内偏移 30 帧，供审片时对照歌曲。H3 提示只描述动作在镜头前段发生，不插入时间码。按剪辑帧窗换算，含起点、不含终点。标签须在镜内唯一，多个落点按帧严格递增。无精确落点就省略，空镜沿用常规运动提示。提示不能保证实际落拍。
 - 下一镜进门时若门已关，明确写入 `"entry":{"door":"closed"}` 和 `"changes":{"state.door":"切走期间保安关门"}`。其他变更键包括 `identity.lin`、`wardrobe.lin` 和 `ref.lin.identity.front`。未说明的冲突阻断计划，说明保留待复核记录。原素材审批仍生效。`expected_cut` 只影响有意切镜的亮度警示。
-- 工作台镜头详情展开“3D 导演台”。按 `production.camera`、`production.previs` 预演取景与俯视站位。无绑定时使用临时参数。滑杆只在当前面板有效，复位后回到原位。可查看参数，由导演核对后在新计划中明确填写。不会自动写回工程或生成控制图。
+- 正式视频经两人实际观看通过时，原 `video-visual-review` 可追加 `--exit-state '{"door":"open","lin.hand":"right hand on the handle"}'`。只填剪辑窗最后保留帧能看到的状态，遮挡项留空缺。命令将观察与本镜 `exit`、下一同组镜的 `entry` 按同名键核对，冲突时停止本次登记并指出镜号和状态。先核对真实切点，必要时局部返工或重审计划。不得改写观察迁就原计划。
+- 成功后原质检凭据只追加 `observed_exit`。命令另返回 `next_shot_id` 和有后镜时的 `next_entry`，供总导演核对。续作按[工作台记录](WORKBENCH.md#agent-与界面同步)读取已有观察，不从计划补齐未知事实，不自动改下一镜。MV 自愿登记，漫剧沿用现有双审要求。无须另建表或重做已通过的审核。
+
+## 漫剧接戏、预演和审片
+
+工作台镜头详情展开“3D 导演台”。按 `production.camera`、`production.previs` 预演取景与俯视站位。无绑定时使用临时参数。滑杆只在当前面板有效，复位后回到原位。可查看参数，由导演核对后在新计划中明确填写。不会自动写回工程或生成控制图。
 
 ### 操作顺序
 
@@ -514,4 +525,4 @@ python -m ai_studio.cli.production <项目> video-qc 1 <attempt_id>
 - 先用既有同款定妆、道具与场景，挑选代表难点做小批验收：对白特写、双人视线接戏、手与道具近景、反光玻璃、含动作的全景、场景转场。沿用同一批准首帧、帧窗、模型及种子，只改变本次要验证的控制或表演指令。首轮小样至少 5/6 视觉 GO 才扩大批量；样本不足或有严重剧情/身份错误时先解决具体问题，不宣称整片通过。
 - 主审核完整播放实际剪辑窗，检查起始、25%、50%、75% 和最后实际保留帧，关键动作和嘴部再逐帧复看；独立审核另看同一 SHA 视频及必要的前后镜/批准素材。出现换脸换衣、关键肢体/道具错误、非预期跳跃闪烁、漏动作、无声角色乱动口型或关键接戏错误，结论须待修。底片可用但需后期同样不是 GO。记录时间码、具体缺陷和最小修复目标；同一镜每次只调整明确的根因，预算内最多两轮优先修复，仍不合格则改机位/拆动作/重新布置，不无差别重生已合格镜头。
 - 仅当两次实际观看均确认 GO，由总导演执行 `video-visual-review <镜号> <attempt_id> --sha256 <视频SHA256> --notes '<主审核实际观察>' --independent-notes '<独立复审实际观察>'`。命令只是记录声明并验证当前批准计划、候选、首帧及帧窗的准确绑定，不检测真实身份、不产生自动美术判断或冒充人工批准。原 `video_visual_qc` 记录可按确切证据复用；不能用技术质检、模型名、提示词或联系表替代观看。记录不可覆盖；问题镜返工后按新候选复审。底片待后期和固定遮罩候选不能直接登记为正式选片。
-- 自动漫剧运行器在全部镜头技术通过后检查真实视觉 GO，缺失时列出待审镜号，不进入配乐；原始批准的视频候选可继续生成、审看或者按授权返工，该门禁不改变已冻结计划。正式选片只从视觉 GO 候选中选取。直接手工操作也应保持同样顺序。全部视觉 GO 并核对完整剪辑和对白后才安排配乐、混音、合成和交付；后期成片仍需完整播放验收。
+- 自动漫剧运行器在全部镜头技术通过后检查真实视觉 GO，缺失时列出待审镜号，不进入配乐；原始批准的视频候选可继续生成、审看或者按授权返工，该门禁不改变已冻结计划。正式选片只从视觉 GO 候选中选取。手工 `compose` 同样强制正式漫剧视觉 GO，并将确切审核凭据绑定交付。未审视频可显式 `compose --draft --destination output/drafts/preview.mp4` 导出无声草片，不产生正式交付清单。仅已实际双审、无待后期且准确绑定当前候选的记录可视为 GO。全部视觉 GO 并核对完整剪辑和对白后才安排配乐、混音、合成和交付；后期成片仍需完整播放验收。

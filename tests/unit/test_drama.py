@@ -44,6 +44,92 @@ class DramaTests(unittest.TestCase):
         self.assertNotIn("drama_review", self.check({"shot": {}}))
         self.assertEqual(drama.motion_prompt({}, "plain"), "plain")
 
+    def test_same_beat_reaction_and_local_time(self):
+        beat = {"actor": "lin", "action": "lowers hand", "marker": "chorus",
+                "also": {"mei": "glances down"}}
+        row = self.actor(1, beats=[beat])
+        shot = row["shot"]
+        shot["cast"].append("mei")
+        shot["production"]["drama"]["looks"]["mei"] = {"identity": "bob", "wardrobe": "red"}
+        shot["production"]["dialogue"] = {"mode": "dialogue", "speaker": "lin"}
+        timing = {"fps": 24, "frames": 96, "markers": [{"label": "chorus", "frame": 132, "offset_frame": 36}]}
+        row["route"] = {"timing": timing}
+        self.assertEqual("ready", self.check(row)["status"])
+        self.assertNotIn("glances", drama.direction(shot))
+        motion = drama.motion_prompt(shot, "Hold.", timing=timing)
+        self.assertIn("Early in the shot, lin: lowers hand. At the same time, mei: glances down.", motion)
+        self.assertNotIn("1.5", motion)
+        self.assertIn("Only lin speaks", motion)
+        self.assertNotIn("chorus", motion)
+        for actor in ("lin", "extra"):
+            beat["also"] = {actor: "blinks"}
+            self.assertRaises(ValueError, drama.parse, shot)
+
+    def test_marker_must_be_unique_in_range_and_ordered(self):
+        for offsets in ([], [96], [-1], [36, 36], [48, 24], [12, 12]):
+            with self.subTest(offsets=offsets):
+                markers = [{"label": str(i), "offset_frame": v} for i, v in enumerate(offsets)]
+                beats = [{"actor": "lin", "action": "turns", "marker": str(i)}
+                         for i in range(max(1, len(markers)))]
+                if offsets == [36, 36]:
+                    markers[1]["label"] = "0"
+                row = self.actor(1, beats=beats)
+                row["route"] = {"timing": {"fps": 24, "frames": 96, "markers": markers}}
+                self.assertEqual("blocked", self.check(row)["status"])
+
+    def test_observation_survives_cutaway_without_inventing_unseen_details(self):
+        rows = [self.actor(1, exit={"lamp": "on"}), self.actor(2, group="street"),
+                self.actor(3, entry={"hand": "open"})]
+        self.assertRaises(ValueError, drama.handoff, rows, 1, {})
+        self.assertRaises(ValueError, drama.handoff, rows, 1, {"lamp": "off"})
+        self.assertRaises(ValueError, drama.handoff, rows, 1, {"hand": "closed"})
+        rows[2]["shot"]["production"]["drama"]["changes"] = {"state.hand": "opens off camera"}
+        result = drama.handoff(rows, 1, {"hand": "closed"})
+        self.assertEqual(result, {"observed_exit": {"hand": "closed"}, "next_shot_id": 3,
+                                  "next_entry": {"hand": "open"}})
+        self.assertIsNone(drama.handoff(rows, 3, {"hand": "open"})["next_shot_id"])
+
+    def test_observation_checks_next_declared_entry_across_empty_same_group(self):
+        rows = [self.actor(1), self.actor(2), self.actor(3, entry={"lamp": "off"})]
+        with self.assertRaisesRegex(ValueError, r"3.*off"):
+            drama.handoff(rows, 1, {"lamp": "on"})
+
+        rows[2]["shot"]["production"]["drama"]["entry"]["lamp"] = "on"
+        self.assertEqual(drama.handoff(rows, 1, {"lamp": "on"}), {
+            "observed_exit": {"lamp": "on"}, "next_shot_id": 2, "next_entry": {}})
+
+    def test_observation_tracks_each_field_until_next_declaration(self):
+        rows = [self.actor(1), self.actor(2, entry={"lamp": "on"}),
+                self.actor(3, group="street", entry={"door": "open"}),
+                self.actor(4, entry={"door": "open"})]
+        with self.assertRaisesRegex(ValueError, r"4.*open"):
+            drama.handoff(rows, 1, {"lamp": "on", "door": "closed"})
+        rows[3]["shot"]["production"]["drama"]["changes"] = {"state.door": "opens off camera"}
+        self.assertEqual(drama.handoff(rows, 1, {"lamp": "on", "door": "closed"})["next_shot_id"], 2)
+
+    def test_observation_does_not_cross_later_declared_transition_or_invent_facts(self):
+        # An intervening authored exit may change the field. The original
+        # observation cannot establish the later clip's actual exit.
+        rows = [self.actor(1, exit={"door": "closed"}), self.actor(2, exit={"lamp": "off"}),
+                self.actor(3, entry={"lamp": "off", "door": "open"})]
+        result = drama.handoff(rows, 1, {"lamp": "on"})
+        self.assertEqual(result["observed_exit"], {"lamp": "on"})
+        # Another group's declared exit cannot consume the original group's fact.
+        rows[1]["shot"]["production"]["drama"]["group"] = "street"
+        with self.assertRaises(ValueError):
+            drama.handoff(rows, 1, {"lamp": "on"})
+
+    def test_unmatched_change_does_not_discard_observation(self):
+        rows = [self.actor(1), self.actor(2, changes={"state.lamp": "unspecified change"}),
+                self.actor(3, entry={"lamp": "off"})]
+        with self.assertRaises(ValueError):
+            drama.handoff(rows, 1, {"lamp": "on"})
+
+    def test_wardrobe_only_does_not_count_as_identity(self):
+        row = self.actor(1)
+        row["assets"]["refs"][0]["reference_role"] = "wardrobe"
+        self.assertEqual("manual_identity", drama.review([row])["findings"][0]["code"])
+
     def test_prompt_scopes(self):
         shot = self.actor(1, entry={"lamp": "lit"}, exit={"lamp": "dark"})["shot"]
         shot["production"]["dialogue"] = {"mode": "dialogue", "speaker": "lin"}

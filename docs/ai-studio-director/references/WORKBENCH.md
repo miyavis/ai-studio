@@ -56,6 +56,7 @@
 - `role_briefs` 给总导演列出可并行的只读建议。先核对本次授权和停止点，暂停时不派发。只有总导演操作生产 CLI。分工复用这次快照，不写新记录，空列表或空对象均不表示验收通过。
 - 例如镜 3 等待审看、镜 8 需修复，`qa` 可审镜 3，美术和摄影可同时分析镜 8。按需共用一次完整 `status`，用 `shot_progress.shots` 中的 `current` 找到正式选用或当前批次，再按镜号、`source_plan_id`、`attempt_id` 和 `artifact_sha256` 对照 `candidates`。沿用镜查看 `adoption.source_plan_id`。成片按 `export_id` 核对当前音轨与文件。只传各自需要的证据。版本变化、来源不唯一或记录冲突时交回总导演复核。
 - `next_actions` 仅列建议，缺少建议不等于完工。查看完整快照定位镜号、候选、质检备注和交付文件。历史导出需核对当前计划及音轨，判断交付还须满足本次委托范围。
+- 连续镜头用完整 `status` 的 `shot_progress.shots`。只用来源唯一、`current: true`、`qc_status: "pass"` 且带 `observed_exit` 的那条记录，核对镜号、候选、媒体摘要和在途任务。该字段来自已有双审记录，代表剪辑窗最后保留帧的观察。无记录时查看原观察或经授权复核，不能把预计出镜状态当作事实。已持久化的旧观察也重新校验当前冻结计划；跨计划复用还核对原冻结计划，隔有未声明状态的同场景镜头不会丢失接戏约束。矛盾时显示待核验，不投影实际末态；待后期也不计正式 GO。已带字幕摘要的导出若字幕缺失、改址或被篡改，不能显示为已验证交付。历史导出仍可核验原成片，不代表拥有新的字幕绑定。摘要仍省略逐镜详情，工作台不重新质检。
 - 等待沿用 `wait`。已有运行用 `python -m ai_studio.cli.production <项目目录> run-status <run_id>` 核对授权、预算和决策。工作台版本号不能代替运行器要求的决策凭据。
 
 执行 `python -m ai_studio.cli.workbench_status <项目目录> status` 读取同一工程账本。通过 `next` 查询真实下一步，不能把建议 argv 直接当作无条件执行指令；正式审核/提交须符合当前的 plan_id、approval_id 和已授权的阶段。通过 `wait --timeout 60 --since <state_revision>` 做有界等待，状态变化或超时返回。工程原始 `revision` 用于编辑防冲突，`state_revision` 用于观察审批/候选变化；`media_revision` 与 `observation_revision` 仅用于界面感知媒体新增或替换，不会仅因新增临时缩略图就唤醒 Agent 审批等待。不在 CLI 中使用 Web 服务或额外大模型；已退出的 Agent 不会被界面自动唤醒，下一次启动重读持久状态即可。
@@ -87,3 +88,5 @@
 ### 工作台视觉层级
 
 左侧 MV／漫剧项目库选择工程；顶部项目概览显示镜头、素材、候选数及真实状态，漫剧按作品 / 分集归组。制作时间线呈现剧本 → 资产与定妆 → 对白与配音 → 镜头设计 → 正式首帧 → 视频制作 → 配乐与合成 → 后期与交付；MV 呈现创意与歌词 → 音乐与节拍（定稿）→ 视觉资产 → 分镜 → 正式首帧 → 视频制作 → 合成成片 → 后期与交付。候选对比、生产监控始终可直接打开，而非强制生产步骤；点击时间线节点只切换查看页，不执行任务。当前查看与生产状态独立显示；状态来自现有核验凭据，历史导出记录不表示当前验收通过；未观察到的状态显示未核验。漫剧剧本页读取本集 project.json 的 screenplay，只读呈现完整镜号、时段及台词，若尚无正式确认则向导演 Agent 核对，预案不等于定稿。已冻结工程补记剧本确认时，Agent 应保存独立的 `output/director/screenplay/<screenplay_SHA>.json` 凭据：`schema_version: 1`、`screenplay_sha256`、`decision: "confirmed"`、真实 `confirmed_at` 和 `source_message_id`。摘要为完整 screenplay 对象按 Python JSON `sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False` 序列化后 ASCII 字节的 SHA-256；仅对原状态为 review_required 且摘要精确匹配的台本展示已确认。此记录不变更 project.json、选帧或正式生产审批，台本改动则原确认不再适用。素材卡片等比完整预览，不裁切源图；双击或点放大查看原图，技术路径默认折叠。素材页按人物、服装、场景、道具及画风列出已有任务，当前素材候选可就地预览，也可在候选对比页查看；登记与晋升由 Agent 按授权执行。窄屏时导航可横向滚动。
+
+视频质检显示区分待审、待返工、底片待后期与正式 GO；后期未完成、双审或来源凭据不匹配时不计 GO。

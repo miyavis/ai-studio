@@ -295,6 +295,66 @@ class DirectorEndToEnd(unittest.TestCase):
                     self.assertNotEqual(blocked["approval_status"], "approved")
                     self.assertEqual(plan_project(self.root)["status"], "blocked")
 
+    def test_mv_performance_uses_local_marker_in_pika_only_after_stills(self):
+        ref = self.root / "ref.png"
+        ref.write_bytes(self.png.getvalue())
+        shot = self.shot(2) | {"cast": ["lin"], "production": {
+            "workflow": "qwen-ref-1-research", "assets": {"characters": {"lin": {"view": "front"}}},
+            "drama": {"group": "platform", "entry": {"ticket": "folded"},
+                      "looks": {"lin": {"identity": "short hair", "wardrobe": "blue coat"}},
+                      "beats": [{"actor": "lin", "action": "unfolds ticket", "marker": "release"}]}}}
+        self.init("mv", {"title": "Fixture", "music": {"lyrics": "First", "duration": 8},
+                         "h3_backend": "pika", "production": {"director": {"qwen_research_only": True},
+                         "flow": {"sections": [{"id": "a", "start_seconds": 0, "end_seconds": 8}]},
+                         "timeline": {"markers": [{"time": 5.25, "label": "release", "kind": "beat"}]}},
+                         "visual_assets": {"characters": {"lin": {"references": [
+                             {"path": ref.name, "view": "front", "approved": True, "sha256": bytes_sha(ref)}]}}},
+                         "shots": [self.shot(1), shot]})
+        self.audio("music.wav", 8, mode="song")
+        approve_timeline(self.root, plan_timeline(self.root)["timeline_id"])
+        plan = self.plan_and_approve()
+        self.assertEqual(["untracked"], [f["code"] for f in plan["drama_review"]["findings"]])
+        selections = {}
+        for sid, template in enumerate(("zimage_t2i", "qwen_ref"), 1):
+            service = self.fake(f"workflows/production_{template}_api.json")
+            with patch("ai_studio.core.production.routing.LocalVisualClient", return_value=service):
+                selections[str(sid)] = self.cli("render", sid, plan["plan_id"])["attempt_id"]
+        self.assertIn("ticket: folded", dump(service.jobs[0]))
+        self.assertNotIn("unfolds ticket", dump(service.jobs[0]))
+        self.cli("advance", plan["plan_id"], "--selection", dump(selections))
+        video = self.plan_and_approve()
+        self.assertEqual(30, video["shots"][1]["route"]["timing"]["markers"][0]["offset_frame"])
+        _, _, files = dialogue_take._build(self.root, 2)
+        data = json.loads(json.loads(files["graph_api.json"])["12"]["inputs"]["timeline_data"])
+        prompt = data["segments"][0]["prompt"]
+        self.assertEqual(1, prompt.count("Early in the shot, lin: unfolds ticket"))
+        self.assertNotIn("1.25", prompt)
+
+    def test_mv_optional_visual_handoff_uses_exact_approved_take(self):
+        first = self.shot(1) | {"production": {"drama": {"group": "room", "exit": {"lamp": "lit"}}}}
+        second = self.shot(2) | {"production": {"drama": {"group": "room", "entry": {"lamp": "lit"}}}}
+        self.init("mv", {"title": "Fixture", "music": {"lyrics": "First", "duration": 8},
+                         "production": {"flow": {"sections": [{"id": "a", "start_seconds": 0, "end_seconds": 8}]}},
+                         "shots": [first, second]})
+        self.audio("music.wav", 8, mode="song")
+        approve_timeline(self.root, plan_timeline(self.root)["timeline_id"])
+        self.render_stills_then_advance()
+        plan = self.plan_and_approve()
+        clip = self.old_video_fixture(plan["shots"][0]["route"]["render_frames"])
+        service = self.fake("workflows/production_director_i2v_api.json", movie=clip.read_bytes())
+        with patch("ai_studio.core.production.routing.LocalVisualClient", return_value=service):
+            take = self.cli("render", 1, plan["plan_id"])
+        self.assertIn("End: lamp: lit", dump(service.jobs[0]))
+        args = ["video-visual-review", 1, take["attempt_id"], "--sha256", take["artifact"]["sha256"],
+                "--notes", "Fixture primary", "--independent-notes", "Fixture secondary", "--exit-state"]
+        for value in (None, {}, {"lamp": "dark"}):
+            self.assertEqual("blocked", self.cli(*args, dump(value), success=False)["status"])
+        response = self.cli(*args, dump({"lamp": "lit"}))
+        self.assertEqual(2, response["next_shot_id"])
+        receipt = json.loads((self.root / response["path"]).read_bytes())
+        self.assertEqual({"lamp": "lit"}, receipt["observed_exit"])
+        self.assertNotIn("next_entry", receipt)
+
     def test_mv_shots_compose_exact_cuts_and_independent_lyrics(self):
         self.init("mv", {"title":"Fixture", "music":{"lyrics":"First\nSecond\nFirst","duration":8},
                          "production":{"flow":{"sections":[{"id":"a","start_seconds":0,"end_seconds":5},
@@ -323,6 +383,33 @@ class DirectorEndToEnd(unittest.TestCase):
                  "--destination", "output/not-published.mp4", success=False)
         self.assertFalse((self.root / "output/not-published.mp4").exists())
 
+    def test_formal_comic_requires_visual_go_but_draft_is_not_delivery(self):
+        self.init("comic", {"title": "Visual gate", "music":{"duration":4,"lyrics":"[Instrumental]"}, "production": {"flow": {"scenes": [{"id": "s", "shot_ids": [1]}]}},
+                            "shots": [self.shot(1)]})
+        self.render_stills_then_advance()
+        plan, picks = self.render_videos()
+        args = ("compose", plan["plan_id"], "--selection", dump(picks))
+        self.cli(*args, "--destination", "output/blocked.mp4", success=False)
+        self.assertFalse((self.root / "output/blocked.mp4").exists())
+        result = self.cli(*args, "--draft", "--destination", "output/drafts/preview.mp4")
+        self.assertEqual(result["status"], "draft")
+        self.assertNotIn("export_id", result)
+        self.assertFalse(list((self.root / "output/production/director/exports").glob("*/export.json")))
+        self.cli(*args, "--draft", "--destination", "output/not-a-draft.mp4", success=False)
+        self.approve_visuals(plan, picks)
+        self.cli(*args, "--destination", "output/final.mp4", success=False)  # approved soundtrack still required
+        self.audio("bgm.wav",4,mode="instrumental")
+        result = self.cli(*args, "--destination", "output/final.mp4")
+        self.assertEqual(result["status"], "composed")
+        self.assertEqual(len(result["visual_review_proofs"]), 1)
+
+    def approve_visuals(self, plan, picks):
+        from ai_studio.core.production import pipeline
+        for sid, aid in picks.items():
+            candidate = next(a for a in pipeline._receipts(self.root, plan["plan_id"], int(sid)) if a["attempt_id"] == aid)
+            self.cli("video-visual-review", int(sid), aid, "--sha256", candidate["artifact"]["sha256"],
+                     "--notes", "Synthetic primary observation", "--independent-notes", "Independent synthetic observation")
+
     def test_animation_voiceover_and_authorized_bgm_mix(self):
         wav = self.audio("voice.wav", 5)
         shot = self.shot(1) | {"narration":"原创旁白", "no_anchor":True,
@@ -335,6 +422,7 @@ class DirectorEndToEnd(unittest.TestCase):
         self.audio("bgm.wav", 4, mode="instrumental")
         self.render_stills_then_advance()
         plan, targets = self.render_videos()
+        self.approve_visuals(plan, targets)
         out = self.cli("compose", plan["plan_id"], "--selection", dump(targets), "--destination", "output/comic.mp4")
         self.assertEqual(out["frames"], 96)
         self.assertIn("原创旁白", (self.root / out["sidecars"]["字幕.srt"]).read_text())
@@ -352,6 +440,7 @@ class DirectorEndToEnd(unittest.TestCase):
         plan, targets = self.render_videos()
         self.assertEqual(plan["shots"][0]["route"]["workflow_id"], "h3-director-fl2va")
         self.assertEqual(plan["shots"][0]["route"]["director_tail"]["sha256"], bytes_sha(tail))
+        self.approve_visuals(plan, targets)
         out = self.cli("compose", plan["plan_id"], "--selection", dump(targets), "--destination", "output/fl2va.mp4")
         self.assertEqual(out["frames"], 96)
         Image.new("RGB", (320, 256), "#bfc361").save(tail)
@@ -424,6 +513,7 @@ class DirectorEndToEnd(unittest.TestCase):
                 imported = self.cli("take-import", 1, plan["plan_id"], "--take-plan-id", pack["plan_id"],
                                     "--prompt-id", "observed", "--video-sha256", bytes_sha(source))
         self.assertEqual(imported["provenance"], "EXACT_LOCAL_HISTORY_AND_APPROVED_INPUTS")
+        self.approve_visuals(plan, {"1": imported["attempt_id"]})
         delivered = self.cli("compose", plan["plan_id"], "--selection", dump({"1": imported["attempt_id"]}),
                              "--destination", "output/speaking.mp4")
         self.assertEqual(delivered["frames"], 96)

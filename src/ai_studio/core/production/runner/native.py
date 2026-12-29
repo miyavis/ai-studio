@@ -627,6 +627,44 @@ class Native:
         """Only recognize existing native receipts, never repeat the interrupted POST."""
         a,b=reservation["action"],reservation["binding"]
         try:
+            if a=="select_final":
+                from ai_studio.core.project import decision
+                from ai_studio.core.postprocess.evidence import EXPORTS, export_record
+                from ai_studio.core.production import pipeline
+                ref=reservation.get("decision_ref")
+                if ("sidecar_sha256" not in b or not isinstance(ref,dict)
+                        or storage.sha(load_project(root)[2])!=reservation["project_revision"]):
+                    return None
+                decision.require_action(root,ref["run_id"],a,b)
+                record=decision.verify_decision(root,ref,action=a,binding=b,for_apply=True)
+                if (record["project_revision"]!=reservation["project_revision"] or
+                        record["state_revision"]!=reservation["state_revision"]):
+                    return None
+                fields=decision.approval_fields(root,b,a,"explicit-human-video-selection",ref,for_apply=False)
+                export_id=pipeline._sha(pipeline._bytes(b|fields))
+                rel=f"{EXPORTS}/{export_id}/export.json"
+                raw=storage.bounded(root,rel,16<<20)
+                import json
+                manifest=json.loads(raw)
+                if (storage.checked(root,rel).stat().st_nlink!=1 or pipeline._bytes(manifest)!=raw
+                        or {k:v for k,v in manifest.items() if k not in ("sha256","sidecars")}!=b|fields):
+                    return None
+                if "visual_review_proofs" in b:
+                    from ai_studio.core.production.visual_review import check_proofs
+                    check_proofs(root,b["visual_review_proofs"])
+                    if any("adoption" in proof for proof in b["visual_review_proofs"]):
+                        from ai_studio.core.production.video_adoption import adopted_videos
+                        plan=pipeline.plan_project(root)
+                        originals=adopted_videos(root,load_project(root)[1],plan)
+                        for choice in b["selection"]:
+                            if "adoption" in choice and any(originals[choice["shot_id"]][key]!=choice[key]
+                                    for key in ("attempt_id","artifact","adoption")):
+                                return None
+                verified=export_record(root,export_id)
+                if (verified["relpath"]!=b["destination"] or verified["sha256"]!=manifest["sha256"]
+                        or verified["production_plan_id"]!=b["production_plan_id"]):
+                    return None
+                return {**manifest,"status":"composed","export_id":export_id}
             if a=="approve_music":
                 from ai_studio.core import music
                 track=music.selected_track(root,required=False)

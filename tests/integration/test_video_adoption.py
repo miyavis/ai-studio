@@ -9,6 +9,7 @@ from ai_studio.core.comfy.runner import video_dialogue as packet
 
 
 class VideoAdoption(unittest.TestCase):
+    approve_visuals=fixtures.DirectorEndToEnd.approve_visuals
     setUp=revision.VideoOnlyRevision.setUp
     cli=revision.VideoOnlyRevision.cli
     save=revision.VideoOnlyRevision.save
@@ -64,8 +65,8 @@ class VideoAdoption(unittest.TestCase):
         self.assertIsNone(adopted["qc_record_sha256"])
         self.assertEqual(adopted["qc_approval_notes"], pin["review"]["notes"])
         notes = "\n".join(pin["review"]["notes"])
-        self.assertEqual(snap["shot_progress"]["go_shots"], 0)
-        self.assertEqual(snap["shot_progress"]["shots"][0]["qc_status"], "missing")
+        self.assertEqual(snap["shot_progress"]["go_shots"], 1)
+        self.assertEqual(snap["shot_progress"]["shots"][0]["qc_status"], "pass")
         self.assertEqual(snap["shot_progress"]["shots"][0]["visual_notes"], notes)
         # A later QC document was never part of this explicitly reviewed pin.
         late = self.root/f"output/production/video_visual_qc/{old['plan_id']}/01-{receipt['attempt_id']}.json"
@@ -98,6 +99,7 @@ class VideoAdoption(unittest.TestCase):
         picks=director_phase.selected_attempts(self.root,project,plan,selection,"video",{})
         self.assertEqual(picks[0]["artifact"],receipt["artifact"]);self.assertIn("adoption",picks[0])
         self.assertEqual((self.root/f"output/production/attempts/{new['plan_id']}/1").exists(),False)
+        self.approve_visuals(new,{"2":fresh["attempt_id"]})
         delivered=self.cli("compose",new["plan_id"],"--selection",fixtures.dump(selection),"--destination","output/adopted-composed.mp4")
         self.assertEqual(delivered["frames"],192)
         self.assertEqual(fixtures.bytes_sha(self.root/delivered["destination"]),delivered["sha256"])

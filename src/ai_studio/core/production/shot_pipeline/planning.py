@@ -114,7 +114,7 @@ def _context(project_dir, *, _image_contracts=None, _reuse_asset_snapshot=False)
     plan = {'schema_version': 1, 'scope': 'local-visual-only', 'project_sha256': _sha(raw),
             'status': 'ready' if all(r['status'] == 'ready' for r in records) else 'blocked',
             'shots': records}
-    if project['production'].get('kind') == 'comic':
+    if project['production'].get('kind') in ('comic', 'mv'):
         from ai_studio.core.director.drama import attach
         attach(plan)
     if director:

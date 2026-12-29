@@ -148,7 +148,48 @@ class RealRunnerLoop(unittest.TestCase):
         choice={"action":"select_final","selection":{sid:options[0]["attempt_id"] for sid,options in packet["options"].items()}}
         packet=engine.run(fx.root,rid,adapter=native,choice=choice)
         self.assertEqual(packet["status"],"needs_decision",packet)
-        packet=engine.run(fx.root,rid,adapter=native,choice=choice,decision_ref=approve_packet(packet))
+        ref=approve_packet(packet)
+        if kind=="comic":
+            from ai_studio.core.production.runner import ledger
+            from ai_studio.core.production import director_job
+            append=ledger.append
+            def crash_before_result(root,run_id,rows,data):
+                if data["kind"]=="result":
+                    raise OSError("crash after composition")
+                return append(root,run_id,rows,data)
+            with patch.object(ledger,"append",side_effect=crash_before_result):
+                with self.assertRaises(OSError):
+                    engine.run(fx.root,rid,adapter=native,choice=choice,decision_ref=ref)
+            master=fx.root/"output/test.mp4"
+            before=master.read_bytes()
+            manifest=next((fx.root/"output/production/director/exports").glob("*/export.json"))
+            original_manifest=manifest.read_bytes()
+            with patch.object(director_job,"compose",side_effect=AssertionError("must not rerender")):
+                wrong=json.loads(original_manifest)
+                wrong["decision_ref"]["decision_id"]="0"*64
+                manifest.write_bytes(pipeline._bytes(wrong))
+                self.assertEqual(engine.run(fx.root,rid,adapter=native)["status"],"interrupted")
+                manifest.write_bytes(original_manifest)
+                sidecar=fx.root/next(iter(json.loads(original_manifest)["sidecars"].values()))
+                content=sidecar.read_bytes()
+                sidecar.unlink()
+                self.assertEqual(engine.run(fx.root,rid,adapter=native)["status"],"interrupted")
+                sidecar.write_bytes(content+b"changed subtitle")
+                self.assertEqual(engine.run(fx.root,rid,adapter=native)["status"],"interrupted")
+                sidecar.write_bytes(content)
+                wrong=json.loads(original_manifest)
+                name=next(iter(wrong["sidecars"]))
+                wrong["sidecars"][name]="output/nonexistent-subtitle.srt"
+                manifest.write_bytes(pipeline._bytes(wrong))
+                self.assertEqual(engine.run(fx.root,rid,adapter=native)["status"],"interrupted")
+                manifest.write_bytes(original_manifest)
+                master.write_bytes(before+b"changed")
+                self.assertEqual(engine.run(fx.root,rid,adapter=native)["status"],"interrupted")
+                master.write_bytes(before)
+                packet=engine.run(fx.root,rid,adapter=native)
+            self.assertTrue(any(e.get("reconciled") for e in ledger.events(fx.root,rid) if e["kind"]=="result"))
+        else:
+            packet=engine.run(fx.root,rid,adapter=native,choice=choice,decision_ref=ref)
         self.assertEqual(packet["status"],"completed",packet)
         self.assertEqual(fixtures.bytes_sha(fx.root/"output/test.mp4"),packet["export"]["sha256"])
         self.assertEqual(len(stills.jobs),1); self.assertEqual(len(videos.jobs),1)

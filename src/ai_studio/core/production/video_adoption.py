@@ -112,26 +112,20 @@ class _VideoEvidence(_Evidence):
     def visual_review(self,pid,sid,row,receipt,review):
         rel=f"output/production/video_visual_qc/{pid}/{sid:02d}-{receipt['attempt_id']}.json"
         path=storage.checked(self.root,rel)
+        from .visual_review import _binding, distinct_notes, handoff_valid, review_state
         if not path.exists():
-            if "record_sha256" in review:
-                raise p.Blocked("original visual QC record is missing")
+            if ("record_sha256" in review or review.get("basis") != "new-explicit-review"
+                    or not distinct_notes(review.get("notes"))):
+                raise p.Blocked("original visual QC record is missing or lacks two distinct observations")
             self.absent_reviews.add(rel)
-            return  # No existing visual ledger; new approved explicit notes bind the clip.
-        raw=self.read(rel,1<<20);record=json.loads(raw)
-        source=row["route"]["director_source"]["sha256"]
-        note=record.get("visual_notes") or record.get("actual_observation")
-        # Legacy schema 1 contains a combined observer attestation, not
-        # independent identity proof. The new plan approves its exact text.
-        from .visual_review import supported_review
-        supported_record=supported_review(record)
-        if (review.get("record_sha256")!=p._sha(raw) or review["notes"]!=[note]
-                or record.get("visual_result")!="pass" or not supported_record
-                or (record.get("plan_id"),record.get("shot_id"),record.get("attempt_id"),record.get("job_id"))
-                    !=(pid,sid,receipt["attempt_id"],receipt.get("job_id"))
-                or record.get("artifact")!=receipt["artifact"]
-                or record.get("source_sha256",record.get("source_still_sha256"))!=source
-                or record.get("generated_frames")!=row["route"]["render_frames"]
-                or record.get("edit_frames")!=row["route"]["timing"]["frames"]):
+            return  # Explicit new dual review approved in the new plan.
+        raw=self.read(rel,64<<10);record=json.loads(raw)
+        note=(record.get("visual_notes") or record.get("actual_observation")) if isinstance(record,dict) else None
+        digest=p._sha(raw)
+        if (review.get("record_sha256")!=digest or review["notes"]!=[note]
+                or review_state(record, _binding({"plan_id":pid},row,receipt), digest=digest,
+                                single_link=path.stat().st_nlink==1, handoff_rows=self.plan(pid)["shots"])!="pass"
+                or not handoff_valid(record, sid, self.target["shots"])):
             raise p.Blocked(f"shot {sid} original visual QC record is not the exact approved GO evidence")
 
     def packet_proof(self,old,row,accepted,seed):

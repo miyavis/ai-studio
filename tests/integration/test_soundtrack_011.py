@@ -234,6 +234,7 @@ class SoundtrackTests(unittest.TestCase):
         mix=soundtrack.mix(harness.root,sound["plan_id"])
         harness.render_stills_then_advance()
         plan,targets=harness.render_videos()
+        harness.approve_visuals(plan,targets)
         # Visual phase change must not invalidate a still-identical sound plan.
         self.assertEqual(mix,soundtrack.require_mix(harness.root))
         from ai_studio.core.production import director_compose

@@ -24,12 +24,15 @@ class WebSamplingTests(unittest.TestCase):
         self.source, self.pid, self.take = "b" * 64, "a" * 64, "c" * 32
         self.row = {"type": "production", "shot_id": 1, "stage": "video", "plan_id": self.pid,
                     "path": "output/candidate.mp4", "sha256": "d" * 64, "attempt_id": self.take,
-                    "status": "needs_human_qc", "adoption": {"source_plan_id": self.source}}
-        self.shot = {"shot_id": 1, "media_type": "video", "attempt_id": self.take}
+                    "status": "needs_human_qc", "route_id": "e"*64, "job_id":"job1", "adoption": {"source_plan_id": self.source}}
+        self.shot = {"shot_id": 1, "media_type": "video", "attempt_id": self.take, "route_id":"e"*64,
+                     "visual_review_route":{"route_id":"e"*64,"director_source":{"sha256":"e"*64},
+                                            "timing":{"frames":96},"render_frames":96}}
         self.formal = {"status": "ready", "plan_id": self.pid, "approval_status": "approved", "shots": [self.shot]}
         self.record = {"shot_id": 1, "attempt_id": self.take, "plan_id": self.source,
                        "artifact": {"kind": "video", "path": self.row["path"], "sha256": self.row["sha256"]},
-                       "visual_result": "pass", "actual_observation": "Original review"}
+                       "visual_result": "pass", "actual_observation": "Original review", "dual_agent_visual": True,
+                       "source_sha256":"e"*64,"generated_frames":96,"edit_frames":96,"job_id":"job1"}
         self.path = self.root / f"output/production/video_visual_qc/{self.source}/01-{self.take}.json"
         self.path.parent.mkdir(parents=True)
 
@@ -68,6 +71,23 @@ class WebSamplingTests(unittest.TestCase):
         self.assertIsNone(wrong["shots"][0]["visual_notes"])
         self.assertEqual(wrong["go_shots"], 0)
         self.assertEqual(wrong["review_required_shots"], 1)
+
+    def test_only_current_pinned_review_supplies_exit_state(self):
+        self.row.pop("adoption")
+        self.row["plan_id"] = self.formal["plan_id"] = self.source
+        self.formal["evidence"] = {"facts":{"shots":[
+            {"shot_id":1,"shot":{"production":{"drama":{"group":"room","exit":{"hand":"right"}}}}}]}}
+        self.record.update(schema_version=2, basis="declared-actual-video-observations",
+                           visual_notes="Right hand visible", independent_notes="Same grip at cut",
+                           dual_agent_visual=True, observed_exit={"hand": "right"})
+        self.path.write_bytes(pipeline._bytes(self.record))
+        self.row["qc_record_sha256"] = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        self.assertEqual({"hand": "right"}, self.progress()["shots"][0]["observed_exit"])
+        self.shot["attempt_id"] = "e" * 32
+        self.assertNotIn("observed_exit", self.progress()["shots"][0])
+        self.shot["attempt_id"] = self.take
+        self.row["sha256"] = "f" * 64
+        self.assertNotIn("observed_exit", self.progress()["shots"][0])
 
     def test_unpinned_carry_forward_cannot_promote_later_pass_record(self):
         self.row["qc_record_sha256"] = None

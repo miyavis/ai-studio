@@ -157,7 +157,7 @@ def _comic_track(root, project):
     return track
 
 
-def _comic_audio_and_subtitles(root, project, plan, work, total, *, approved_mix=None, track=None):
+def _comic_subtitle_documents(plan):
     rows = plan["shots"]
     cues = []
     for row in rows:
@@ -170,7 +170,12 @@ def _comic_audio_and_subtitles(root, project, plan, work, total, *, approved_mix
             cues.extend([str(len(cues) // 4 + 1),
                          f"{srt_time(time + windows[0]['start_seconds'])} --> {srt_time(time + windows[-1]['end_seconds'])}",
                          subtitle, ""])
-    docs = {"字幕.srt": ("\n".join(cues) + ("\n" if cues else "")).encode("utf-8")}
+    return {"字幕.srt": ("\n".join(cues) + ("\n" if cues else "")).encode("utf-8")}
+
+
+def _comic_audio_and_subtitles(root, project, plan, work, total, *, approved_mix=None, track=None):
+    rows = plan["shots"]
+    docs = _comic_subtitle_documents(plan)
     # An explicit soundtrack mix already contains the approved dialogue and
     # cue buses exactly once. Never regenerate speech or add fallback BGM.
     if approved_mix is not None:
@@ -201,28 +206,31 @@ def _comic_audio_and_subtitles(root, project, plan, work, total, *, approved_mix
     return args, mapping, total, docs
 
 
-def _destination(root, rel, *, create=True):
+def _destination(root, rel, *, create=True, draft=False):
     rel = storage.relative(rel)
     parts = rel.split("/")
-    if (parts[0] != "output" or len(parts) != 2 or Path(rel).suffix.lower() != ".mp4"
+    expected_parent = ["output", "drafts"] if draft else ["output"]
+    if (parts[:-1] != expected_parent or Path(rel).suffix.lower() != ".mp4"
             or parts[-1].lower().startswith(("shot_", "candidate", "_"))):
-        raise p.Blocked("正式交付仅可输出到工程 output/ 下新的非镜头 MP4 文件")
+        raise p.Blocked("草片仅可输出到 output/drafts/ 下新 MP4" if draft else
+                        "正式交付仅可输出到工程 output/ 下新的非镜头 MP4 文件")
     path = storage.checked(root, rel, mkdir=create)
     if path.exists():
         raise FileExistsError("目标成片已存在；取新名称，不覆盖")
     return rel, path
 
 
-def _compose_contract(root, plan_id, selection, destination):
-    from ai_studio.core.music_timeline import require_approved_timeline
+def _compose_contract(root, plan_id, selection, destination, *, draft=False):
+    from ai_studio.core.music_timeline import require_approved_timeline, subtitle_documents
     _, project, plan = p._context(root, _reuse_asset_snapshot=True)
     spec = settings(project)
     if not spec or spec["phase"] != "video" or project.get("compose", True) is not True:
         raise p.Blocked("只有明确授权合成的导演台视频阶段可交付成片")
     p._match(plan, plan_id)
     p._review(root, plan, "check")
-    shots = selected_attempts(root, project, plan, selection, "video", {})
     kind = project["production"]["kind"]
+    proofs = [] if kind == "comic" and not draft else None
+    shots = selected_attempts(root, project, plan, selection, "video", {}, visual_proofs=proofs)
     timeline = None
     if kind == "mv":
         timeline = require_approved_timeline(root, expected_timeline_id=plan["production_flow"]["timeline_id"])
@@ -243,7 +251,7 @@ def _compose_contract(root, plan_id, selection, destination):
         raise p.Blocked("镜头交付帧数与批准音乐时间轴不一致")
     approved_mix = None
     track = None
-    if kind == "comic":
+    if kind == "comic" and not draft:
         from ai_studio.core import soundtrack
         if soundtrack.enabled(project):
             approved_mix = soundtrack.require_mix(root)
@@ -251,15 +259,20 @@ def _compose_contract(root, plan_id, selection, destination):
                 raise p.Blocked("当前批准的声音混音与正式镜头帧数不一致")
         else:
             track = _comic_track(root, project)
-    rel, dst = _destination(root, destination, create=False)
+    rel, dst = _destination(root, destination, create=False, draft=draft)
     export_data = {"production_plan_id": plan_id, "selection": shots, "destination": rel,
                    "size": list(size),
                    "frames": total_frames, "fps": _FPS,
-                   "soundtrack": timeline["audio"] if timeline is not None else
+                   "soundtrack": None if draft else timeline["audio"] if timeline is not None else
                                  ({"kind":"approved-soundtrack-mix",**{key:approved_mix[key] for key in
                                    ("plan_id","path","sha256","duration_seconds","approval_id")}}
                                   if approved_mix is not None else
                                   track)}
+    if not draft:
+        docs = subtitle_documents(timeline, project.get("title", root.name)) if timeline is not None else _comic_subtitle_documents(plan)
+        export_data["sidecar_sha256"] = {name:p._sha(data) for name,data in docs.items()}
+    if proofs is not None:
+        export_data["visual_review_proofs"] = proofs
     return project, plan, shots, timeline, approved_mix, size, total_frames, export_data
 
 
@@ -269,10 +282,12 @@ def compose_binding(project_dir, plan_id, selection, destination):
     return _compose_contract(root, plan_id, selection, destination)[-1]
 
 
-def compose(project_dir, plan_id, selection, destination, *, _project_claim_held=False, guard_external=None, decision_ref=None):
+def compose(project_dir, plan_id, selection, destination, *, _project_claim_held=False, guard_external=None, decision_ref=None, draft=False):
     """Explicit selection of each reviewed clip; assemble and publish a new MP4."""
     from ai_studio.core.music_timeline import subtitle_documents
 
+    if draft and decision_ref is not None:
+        raise p.Blocked("草片不是正式交付决策")
     root = storage.root_path(project_dir)
     lock = nullcontext(True) if _project_claim_held else storage.claim(root, PROJECT_CLAIM, create=True)
     with lock as acquired:
@@ -281,10 +296,10 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
         if guard_external is not None:
             guard_external()
         project, plan, shots, timeline, approved_mix, size, total_frames, binding = _compose_contract(
-            root, plan_id, selection, destination)
+            root, plan_id, selection, destination, draft=draft)
         rows = plan["shots"]
         total_seconds = total_frames / _FPS
-        rel, dst = _destination(root, binding["destination"])
+        rel, dst = _destination(root, binding["destination"], draft=draft)
         fields = delegation.approval_fields(root, binding, "select_final",
                                              "explicit-human-video-selection", decision_ref)
         export_data = binding | fields
@@ -300,11 +315,14 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
             if p.plan_project(root)["plan_id"] != plan_id:
                 raise p.Blocked("合成期间音轨、镜头或工程已变化，未发布")
             p._review(root, plan, "check")
+            if "visual_review_proofs" in binding:
+                from .visual_review import check_proofs
+                check_proofs(root, binding["visual_review_proofs"])
             if approved_mix is not None:
                 from ai_studio.core import soundtrack
                 if soundtrack.require_mix(root) != approved_mix:
                     raise p.Blocked("合成期间批准的声音混音已变化，未交付")
-            elif timeline is None and _comic_track(root, project) != binding["soundtrack"]:
+            elif not draft and timeline is None and _comic_track(root, project) != binding["soundtrack"]:
                 raise p.Blocked("合成期间批准的配乐已变化，未交付")
             if plan.get("video_carry_forward"):
                 from .video_adoption import adopted_videos
@@ -324,7 +342,9 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
             listing = work / "cuts.list"
             listing.write_text("".join(f"file {f.name}\n" for f in files), encoding="utf-8")
             video = ["-f", "concat", "-safe", "1", "-i", str(listing)]
-            if timeline is not None:
+            if draft:
+                audio, mapping, sound, documents = [], [], None, {}
+            elif timeline is not None:
                 track = timeline["audio"]
                 audio = _stage(root, {**track, "path": track["relpath"]}, work, "soundtrack", _MAX_AUDIO, _AUDIO_FORMATS)
                 mapping = ["-map", "1:a:0"]
@@ -340,6 +360,12 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
                  "-movflags", "+faststart", temp_output], timeout=max(180, round(total_seconds * 3)))
             _check_video(temp_output, total_frames, size, sound=sound)
             digest = p._file_sha(temp_output)
+            if draft:
+                guard()
+                os.link(temp_output, storage.checked(root, rel))
+                return {**binding, "status": "draft", "sha256": digest, "formal_delivery": False}
+            if {name:p._sha(data) for name,data in documents.items()} != binding["sidecar_sha256"]:
+                raise p.Blocked("subtitle documents differ from approved delivery binding")
             for name, data in documents.items():
                 storage.publish(root, f"{export}/{name}", data, guard=guard)
             document_paths = {name: f"{export}/{name}" for name in documents}

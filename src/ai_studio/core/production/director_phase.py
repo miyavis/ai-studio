@@ -93,7 +93,7 @@ def _validate_video_revision(project, spec):
                     raise p.Blocked("carry-forward requires exact GO review record or two explicit positive review notes")
                 if "record_sha256" in review:
                     p._id(review["record_sha256"],64,"visual QC record SHA")
-                elif review["basis"]!="new-explicit-review":
+                elif review["basis"]!="new-explicit-review" or review["notes"][0].strip()==review["notes"][1].strip():
                     raise p.Blocked("no original QC record: explicit new review required, not historical dual approval")
             if "seed" in value and (type(value["seed"]) is not int or not 0 <= value["seed"] < (1 << 48)):
                 raise p.Blocked("video seed must be an unsigned 48-bit integer")
@@ -249,7 +249,7 @@ def chosen_source(root, shot, assets, snapshot, flow):
             **({'adoption':snapshot['chosen'][sid]['adoption']} if 'adoption' in snapshot['chosen'][sid] else {})}
 
 
-def selected_attempts(root, project, plan, selection, kind, contracts, *, partial=False):
+def selected_attempts(root, project, plan, selection, kind, contracts, *, partial=False, visual_proofs=None):
     if not isinstance(selection, dict):
         raise p.Blocked("必须明示每个镜号对应的已检查候选尝试 ID")
     expected = {str(row["shot_id"]) for row in plan["shots"]}
@@ -287,6 +287,12 @@ def selected_attempts(root, project, plan, selection, kind, contracts, *, partia
         if report["status"] not in {"pass", "needs_review"} or report["metrics"]["objective_status"] != "pass":
             failing = [c["message"] for c in report["checks"] if c["status"] in {"blocked", "failed", "needs_review"}]
             raise p.Blocked(f"镜 {sid} 技术质检未通过：" + "；".join(failing))
+        if visual_proofs is not None:
+            from .visual_review import visual_go_proof
+            proof = visual_go_proof(root, plan, row, candidate, verified_adoption=(candidate is imported and imported is not None))
+            if proof is None:
+                raise p.Blocked(f"镜 {sid} 缺少正式视觉 GO：需实际双审且后期已完成")
+            visual_proofs.append(proof)
         out.append({"shot_id": sid, "attempt_id": aid, "artifact": artifact,
                     **({'adoption':candidate['adoption']} if 'adoption' in candidate else {})})
     return out

@@ -239,6 +239,7 @@ class AgentNativeDecisions(unittest.TestCase):
                          "shots":[f.shot(1)]})
         f.render_stills_then_advance()
         plan, selection=f.render_videos()
+        f.approve_visuals(plan,selection)
         with self.assertRaisesRegex(ValueError,"声明了漫剧配乐"):
             director_compose.compose_binding(f.root,plan["plan_id"],selection,"output/missing-bgm.mp4")
         self.assertFalse((f.root/"output/missing-bgm.mp4").exists())

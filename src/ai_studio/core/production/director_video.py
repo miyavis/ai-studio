@@ -108,9 +108,9 @@ def prepare_route(root, project, shot, st, settings, plan, source, camera, caps,
     backend = select_h3_backend(project)[0] if project.get("h3_backend") else None
     wid = settings["video_workflow"]
     pika_selected = wid == "pika-dialogue-take"
-    if prod["kind"] == "comic" and not pika_selected and "drama" in st:
+    if prod["kind"] in ("comic", "mv") and not pika_selected and "drama" in st:
         from ai_studio.core.director.drama import motion_prompt
-        shot = {**shot, "h3_motion_prompt": motion_prompt(shot, shot.get("h3_motion_prompt"))}
+        shot = {**shot, "h3_motion_prompt": motion_prompt(shot, shot.get("h3_motion_prompt"), timing=timing)}
     if backend is not None:
         r._need((backend == "pika_h3_ref2va") == pika_selected
                 and not (backend == "pi_h3_fl2va" and prod["kind"] == "comic" and wid != FL2VA_ID),
@@ -187,6 +187,9 @@ def prepare_route(root, project, shot, st, settings, plan, source, camera, caps,
         override = settings.get("video_overrides", {}).get(str(shot["shot_id"]), _carry_recipe)
         if override is not None:
             plan["pika_recipe_override"] = override
+        if "drama" in st:
+            from ai_studio.core.director.drama import motion_prompt
+            motion_prompt(shot, (override or {}).get("motion", shot.get("h3_motion_prompt")), timing=timing)
         # Manual packet generation and verification dispatch no unreviewed
         # backend requests. No generic visual adapter may pretend to run it.
         compiled = (root, None, {}, assets, {"media_type": "video"})

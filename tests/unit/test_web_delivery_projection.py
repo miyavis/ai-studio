@@ -55,7 +55,9 @@ class DeliveryProjectionTest(unittest.TestCase):
         rp=f"output/production/attempts/{pid}/1/{take}/result.json"
         rs=put(rp,{"receipt":receipt,"sha256":_sha(_bytes(receipt))})
         qp=f"output/production/video_visual_qc/{pid}/01-{take}.json"
-        qs=put(qp,{"plan_id":pid,"shot_id":1,"attempt_id":take,"artifact":art,"visual_result":"pass"})
+        qs=put(qp,{"plan_id":pid,"shot_id":1,"attempt_id":take,"artifact":art,"visual_result":"pass",
+                   "dual_agent_visual":True,"actual_observation":"legacy combined dual review",
+                   "job_id":"job1","source_sha256":"e"*64,"generated_frames":24,"edit_frames":24})
         selection={"shot_id":1,"attempt_id":take,"artifact":art}
         master="output/master.mp4"; ms=put(master,b"master")
         ep=f"output/production/director/exports/{eid}/export.json"
@@ -124,9 +126,10 @@ class DeliveryProjectionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);proof,post,art,qp,_=self.fixture(root)
             current={"type":"production","stage":"video","plan_id":H,"shot_id":1,"status":"needs_human_qc","path":art["path"],
-                     "sha256":art["sha256"],"attempt_id":"c"*32}
+                     "sha256":art["sha256"],"attempt_id":"c"*32,"route_id":"e"*64,"job_id":"job1"}
             old={**current,"plan_id":"e"*64}
-            formal={"plan_id":H,"status":"ready","approval_status":"approved","shots":[{"shot_id":1},{"shot_id":2}]}
+            formal={"plan_id":H,"status":"ready","approval_status":"approved","shots":[{"shot_id":1,"route_id":"e"*64,"visual_review_route":{
+                        "route_id":"e"*64,"director_source":{"sha256":"e"*64},"timing":{"frames":24},"render_frames":24}},{"shot_id":2}]}
             with patch("ai_studio.core.postprocess.evidence.export_record",return_value=proof):
                 d=delivery_view(root,formal,post)
             pr,_=progress_view(root,formal,[current,current,old],[{"shot_id":1},{"shot_id":2}],{"phase":"video"},d)
@@ -137,8 +140,10 @@ class DeliveryProjectionTest(unittest.TestCase):
         proof, post, art, _, _ = self.fixture(root)
         pick = {"type":"production","stage":"video","plan_id":H,"shot_id":1,
                 "status":"needs_human_qc","path":art["path"],"sha256":art["sha256"],
-                "attempt_id":"c"*32}
-        shot = {"shot_id":1,"attempt_id":pick["attempt_id"]}
+                "attempt_id":"c"*32,"route_id":"e"*64,"job_id":"job1"}
+        shot = {"shot_id":1,"attempt_id":pick["attempt_id"],"route_id":"e"*64,
+                "visual_review_route":{"route_id":"e"*64,"director_source":{"sha256":"e"*64},
+                                       "timing":{"frames":24},"render_frames":24}}
         formal = {"plan_id":H,"status":"ready","approval_status":"approved","shots":[shot]}
         with patch("ai_studio.core.postprocess.evidence.export_record",return_value=proof):
             delivery = delivery_view(root,formal,post)

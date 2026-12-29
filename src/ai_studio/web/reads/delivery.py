@@ -314,8 +314,9 @@ def permit_independent_media(root, rel, expected_sha256):
     return rel
 
 
-def _qc(root, row, plan_id):
-    """Resolve the original take and read saved video QC only for its exact bytes."""
+def _qc(root, row, plan_id, card, rows=None, source_rows=None):
+    """Project native visual proof only for the exact approved plan and receipt."""
+    from ai_studio.core.production.visual_review import _binding, distinct_notes, handoff_valid, review_state
     sid, take = row.get("shot_id"), row.get("attempt_id")
     adoption = row.get("adoption")
     source = adoption.get("source_plan_id") if isinstance(adoption, dict) else plan_id
@@ -325,15 +326,31 @@ def _qc(root, row, plan_id):
     if row.get("stage") == "image":
         return {}, source, "unknown"
     try:
-        q, digest = paths.document(root, f"output/production/video_visual_qc/{source}/{sid:02d}-{take}.json",limit=64<<10)
-        if ((adoption is not None and not _hash(pin)) or (pin is not None and pin != digest)
-                or type(q.get("shot_id")) is not int or q["shot_id"] != sid
-                or q.get("plan_id") != source or q.get("attempt_id") != take
-                or q.get("artifact") != {"kind": "video", "path":row.get("path"), "sha256":row.get("sha256")}
-                or q.get("visual_result") not in {"pass", "fail"}):
+        route = card["visual_review_route"]
+        if route["route_id"] != row.get("route_id") or not route.get("director_source"):
             return {}, source, "mismatch"
-        return q, source, q["visual_result"]
+        expected = _binding({"plan_id": source}, {"shot_id": sid, "route": route},
+                            {"attempt_id": take, "job_id": row.get("job_id"), "artifact":
+                             {"kind": "video", "path": row.get("path"), "sha256": row.get("sha256")}})
+        rel = f"output/production/video_visual_qc/{source}/{sid:02d}-{take}.json"
+        q, digest = paths.document(root, rel, limit=64<<10)
+        if ((adoption is not None and not _hash(pin)) or (pin is not None and pin != digest)):
+            return {}, source, "mismatch"
+        state = review_state(q, expected, digest=digest, single_link=paths.checked(root, rel)[1].st_nlink == 1,
+                             handoff_rows=rows)
+        if adoption is not None and state == "pass" and "observed_exit" in q:
+            from ai_studio.core.production.director_phase import _approved_review
+            if source not in source_rows:
+                try:
+                    source_rows[source] = _approved_review(root, source)["shots"]
+                except ERRORS:
+                    source_rows[source] = None
+            if not handoff_valid(q, sid, source_rows[source]):
+                state = "needs_review"
+        return ({} if state == "mismatch" else q), source, state
     except FileNotFoundError:
+        if adoption is not None and pin is None and distinct_notes(row.get("qc_approval_notes")):
+            return {"visual_notes": "\n".join(row["qc_approval_notes"])}, source, "pass"
         return {}, source, "missing"
     except ERRORS:
         return {}, source, "mismatch"
@@ -348,7 +365,7 @@ def progress_view(root, formal, candidates, shots, director, delivery):
              "current_plan": x.get("current_plan") is True, "recoverable": x.get("recoverable") is True}
             for x in formal.get("unresolved_attempts", []) if x.get("shot_id") in ids]
     names = ("candidate_shots", "selected_shots", "pending_shots", "failed_shots",
-             "inflight_shots", "review_required_shots", "go_shots", "needs_repair_shots")
+             "inflight_shots", "review_required_shots", "go_shots", "needs_repair_shots", "postproduction_required_shots")
     result = {"stage": phase, "plan_id": plan_id, "total": len(ids), "shots": [],
               **dict.fromkeys(names, None)}
     if formal.get("status") == "blocked" or formal.get("history_status"):
@@ -365,6 +382,8 @@ def progress_view(root, formal, candidates, shots, director, delivery):
     choices = maps[0] if maps and not ambiguous else {}
     result["selection_status"] = "multiple_exports" if ambiguous else "verified" if maps else "not_recorded"
     selected, current = set(), {}
+    rows = formal.get("evidence", {}).get("facts", {}).get("shots")
+    source_rows = {}
     cards = {x["shot_id"]: x for x in formal.get("shots", []) if x.get("shot_id") in ids}
     latest = {sid: x["latest_attempt"] for sid, x in cards.items() if "latest_attempt" in x}
     receipts = {sid: x for sid, x in latest.items() if isinstance(x, dict)
@@ -374,7 +393,7 @@ def progress_view(root, formal, candidates, shots, director, delivery):
         if (row.get("type") != "production" or row.get("stage") != kind or row.get("plan_id") != plan_id
                 or row.get("status") != "needs_human_qc" or sid not in ids or not _hash(row.get("sha256"))):
             continue
-        q, source, state = _qc(root, row, plan_id)
+        q, source, state = _qc(root, row, plan_id, cards.get(sid, {}), rows, source_rows)
         choice = choices.get(sid) == (row.get("attempt_id"),row["sha256"],source)
         if choice:
             selected.add(sid)
@@ -397,8 +416,13 @@ def progress_view(root, formal, candidates, shots, director, delivery):
                                 "source_plan_id":source,"qc_status":state,"selected":choice,"current":is_current,
                                 "postproduction_required":q.get("postproduction_required"),
                                 "visual_notes":notes if isinstance(notes,str) else None})
+        if is_current and not ambiguous and state == "pass" and "observed_exit" in q:
+            from ai_studio.core.production.visual_review import supported_review
+            if supported_review(q):
+                result["shots"][-1]["observed_exit"] = q["observed_exit"]
     go = {sid for sid, state in current.items() if state == "pass"}
     fail = {sid for sid, state in current.items() if state == "fail"}
+    post = {sid for sid, state in current.items() if state == "postproduction_required"}
     # Production status follows the most recent receipt, independently of an
     # already published selection. Keep unrelated unfinished jobs in the job list.
     inflight = {j["shot_id"] for j in jobs if j["current_plan"] and (
@@ -409,6 +433,7 @@ def progress_view(root, formal, candidates, shots, director, delivery):
     have = set(current)
     result.update(proof_status="verified", candidate_shots=len(have),selected_shots=None if ambiguous else len(selected),
                   inflight_shots=len(inflight), failed_shots=len(failed),
-                  pending_shots=len(ids-have-inflight-failed),review_required_shots=len(have-go-fail),
+                  pending_shots=len(ids-have-inflight-failed),review_required_shots=len(have-go-fail-post),
+                  postproduction_required_shots=len(post),
                   go_shots=len(go),needs_repair_shots=len(fail))
     return result,jobs

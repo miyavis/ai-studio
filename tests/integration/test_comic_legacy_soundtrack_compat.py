@@ -34,6 +34,7 @@ class ComicLegacySoundtrackCompatibility(unittest.TestCase):
         with patch("ai_studio.core.asset_tasks.flows.flow_intent", side_effect=old_flow):
             still = fx.render_stills_then_advance()
             video, choices = fx.render_videos()
+            fx.approve_visuals(video, choices)
             export = fx.cli("compose", video["plan_id"], "--selection", fixtures.dump(choices),
                             "--destination", "output/legacy.mp4")
             old_binding = compose_binding(fx.root, video["plan_id"], choices, "output/next.mp4")
@@ -87,6 +88,7 @@ class ComicLegacySoundtrackCompatibility(unittest.TestCase):
                           "shots": [fx.shot(1)]})
         fx.render_stills_then_advance()
         video, choices = fx.render_videos()
+        fx.approve_visuals(video, choices)
         result = fx.cli("compose", video["plan_id"], "--selection", fixtures.dump(choices),
                         "--destination", "output/no-music.mp4")
         snapshot = project_snapshot(fx.root)
@@ -115,6 +117,7 @@ class ComicLegacySoundtrackCompatibility(unittest.TestCase):
         first_mix = soundtrack.mix(fx.root, first_mix_plan["plan_id"])
         fx.render_stills_then_advance()
         video, choices = fx.render_videos()
+        fx.approve_visuals(video, choices)
         old = fx.cli("compose", video["plan_id"], "--selection", fixtures.dump(choices),
                      "--destination", "output/old-mix.mp4")
         initial = project_snapshot(fx.root)
