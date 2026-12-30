@@ -80,3 +80,66 @@ class NativeObserveSnapshot(unittest.TestCase):
             target.write_bytes(original)
         self.assertEqual(len(self.client.jobs),3)
         self.assertEqual(self.observe()[0].binding["shot_id"],4)
+
+    def test_historical_receipts_are_scanned_once_then_freshly_rechecked(self):
+        self.prepare(count=2, completed=1)
+        previous=self.plan['plan_id']
+        project=json.loads(self.path.read_bytes())
+        project['shots'][1]['keyframe_t2i_prompt']+=' revised'
+        self.save(project)
+        current=self.plan_and_approve()['plan_id']
+        self.assertNotEqual(previous,current)
+        with patch.object(pipeline,'_receipts',wraps=pipeline._receipts) as receipts:
+            step,state=self.observe()
+        self.assertEqual(step.action,'render_shot',state)
+        self.assertEqual(step.binding['shot_id'],1)
+        self.assertEqual(len(self.client.jobs),1)
+        self.assertEqual([(call.args[1],call.args[2]) for call in receipts.call_args_list],
+                         [(current,1),(previous,1),(current,1),(previous,1)])
+
+    def test_historical_unresolved_same_or_changed_route_blocks_observation(self):
+        self.prepare(count=2, completed=0)
+        previous=self.plan['plan_id']
+        with patch.object(self.client,'wait',side_effect=RuntimeError('timeout')):
+            pending=pipeline.render_shot(self.root,1,previous,client=self.client)
+        self.assertEqual(pending['status'],'submitted',pending)
+        step,state=self.observe()
+        self.assertEqual(step.action,'recover_shot',state)
+        self.assertEqual(step.binding['attempt_id'],pending['attempt_id'])
+        for shot_index in (1,0):
+            project=json.loads(self.path.read_bytes())
+            project['shots'][shot_index]['keyframe_t2i_prompt']+=' revised'
+            self.save(project)
+            plan=self.plan_and_approve()
+            self.assertNotEqual(previous,plan['plan_id'])
+            self.assertEqual(plan['shots'][0]['route']['route_id']==pending['route_id'],shot_index==1)
+            step,state=self.observe()
+            self.assertIsNone(step,state)
+            self.assertEqual(state['status'],'blocked')
+            self.assertIn('historical shot job unresolved',state['reason'])
+            self.assertEqual(state['receipt']['attempt_id'],pending['attempt_id'])
+        self.assertEqual(len(self.client.jobs),1)
+
+    def test_historical_receipt_change_during_current_qc_blocks(self):
+        self.prepare(count=2, completed=1)
+        previous=self.plan['plan_id']
+        old=self.receipts[0]['attempt_id']
+        receipt=self.root/'output/production/attempts'/previous/'1'/old/'result.json'
+        raw=receipt.read_bytes()
+        project=json.loads(self.path.read_bytes())
+        project['shots'][1]['keyframe_t2i_prompt']+=' revised'
+        self.save(project)
+        current=self.plan_and_approve()['plan_id']
+        pipeline.render_shot(self.root,1,current,client=self.client)
+        real=pipeline._inspect
+        def inspect(*args,**kwargs):
+            result=real(*args,**kwargs)
+            receipt.write_bytes(b'{}')
+            return result
+        with patch.object(pipeline,'_inspect',side_effect=inspect):
+            step,state=self.observe()
+        self.assertIsNone(step,state)
+        self.assertEqual(state['status'],'blocked')
+        receipt.write_bytes(raw)
+        self.assertEqual(self.observe()[0].binding['shot_id'],2)
+        self.assertEqual(len(self.client.jobs),2)

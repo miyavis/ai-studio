@@ -60,7 +60,7 @@ class WorkbenchHttpTest(unittest.TestCase):
 
     def action(self, action, **fields):
         body = {"type": action, "revision": self.snapshot()["revision"], **fields}
-        from ai_studio.web.actions.service import execute_action
+        from ai_studio.web.actions.legacy import execute_action
         return execute_action(self.comic, body)
 
     def test_outline_and_conditional_observation(self):

@@ -2,7 +2,7 @@
 
 在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
 
-MV 和漫剧均由 Agent 按 [制作 Skill](../SKILL.md) 调用统一导演 CLI，读取原工程的素材和审批账本。工作台只展示进度与结果。暂停、返工、确认和续作均在对话中提出。原 MV/漫剧启动器现在读取导演状态，旧工程先明确初始化/迁移，不进入旧隐式 Qwen 渲染；原作品和审批记录保留供历史查看，不继承为新路线的自动批准。参见 [README 快速开始](PROJECT_COMMANDS.md)、[SKILL 现行规范](../SKILL.md) 与 [工作台](WORKBENCH.md)。
+MV 和漫剧均由 Agent 按 [制作 Skill](../SKILL.md) 调用统一导演 CLI，读取原工程的素材和审批账本。工作台只展示进度与结果。暂停、返工、确认和续作均在对话中提出。原 MV/漫剧启动器现在读取导演状态，旧工程先明确初始化/迁移，不进入旧隐式 Qwen 渲染；原作品和审批记录保留供历史查看，不继承为新路线的自动批准。参见 [项目命令参考](PROJECT_COMMANDS.md)、[SKILL 现行规范](../SKILL.md) 与 [工作台](WORKBENCH.md)。
 
 - 首次 `python -m ai_studio.cli.production <项目> init --kind mv|comic` 只读预览；确认后再加该项目 `--project-revision <SHA>`。未填写的作者素材、场次、音乐段落和对白审批必须由作者补齐。默认 Z-Image 主力、Krea 显式美术候选，Qwen-Image 2.1 只在明确研究路线及 `production.director.qwen_research_only:true` 下工作。
 - MV：`ai_studio.cli.music` 生成明确授权的原创候选或导入已有授权音轨，试听批准，`ai_studio.cli.mv_timeline` 冻结真实音轨时长、镜头帧窗、段落、节拍/乐句及独立字幕。选曲变更或原文件改变必须重新确认。
@@ -62,7 +62,7 @@ python -m ai_studio.cli.director_voice <工程> approve <candidate_id> <SHA> --p
 
 `ai_studio.cli.music_analysis` 分析当前定稿的真实波形，支持显式本地 faster-whisper CTranslate2 模型（先运行 `python -m pip install -r requirements/asr.txt`，并准备完整本地权重目录）或经授权已识别的 JSON 时间字幕，不调用远端 ASR/MediaKit，也不补造未检测节拍或识别文字。按 `show` 查看实际分析结果，再 `apply` 明确把选中空白字段填入工程，保持原作者输入；独立音乐时间轴审批仍必需。ACE-Step LoRA 权重名、SHA、基座与授权强度必须通过原生兼容性预检，不能把不同配方的历史候选当当前批准。
 
-`ai_studio.cli.postprocess` 从正式 export_id 及批准的切点生成独立成片：传统 FFmpeg Lanczos 1080p/2K/4K 和 motion 48/60fps，先 plan 再用 plan_id render。只处理每个真实镜头的时间范围，不跨切点插值，AAC 音轨包数据/时间戳匹配，母片不覆盖。实际 1080p、48/60fps 合成测试通过；2K/4K 真实编码、Windows 性能和运动伪影需实机核对。神经网络超分与传统方式不同，不可把普通缩放当成 AI 恢复细节。命令详见 [README](PROJECT_COMMANDS.md)。原生 SeedVR2 的实验技术候选 `ai_studio.cli.video_sr` 限批准同镜 5–96 帧、比例/像素帧上限、原始帧率，明确预检和准备后手工运行确切图，再按真实 history/输出 SHA 导入；不自动 GPU 提交、跨镜拼接或批准。已知 INT8 黑帧、周期卡顿风险，详见 README 官方链接。
+`ai_studio.cli.postprocess` 从正式 export_id 及批准的切点生成独立成片：传统 FFmpeg Lanczos 1080p/2K/4K 和 motion 48/60fps，先 plan 再用 plan_id render。只处理每个真实镜头的时间范围，不跨切点插值，AAC 音轨包数据/时间戳匹配，母片不覆盖。实际 1080p、48/60fps 合成测试通过；2K/4K 真实编码、Windows 性能和运动伪影需实机核对。神经网络超分与传统方式不同，不可把普通缩放当成 AI 恢复细节。命令详见 [项目命令参考](PROJECT_COMMANDS.md)。原生 SeedVR2 的实验技术候选 `ai_studio.cli.video_sr` 限批准同镜 5–96 帧、比例/像素帧上限、原始帧率，明确预检和准备后手工运行确切图，再按真实 history/输出 SHA 导入；不自动 GPU 提交、跨镜拼接或批准。已知 INT8 黑帧、周期卡顿风险，详见项目命令参考中的官方链接。
 
 以下为 0.9.x–0.8.x 历史技术说明与组件参考；遇到入口、审批和时间轴描述不一致，以本节及 0.11.0 CLI 为准。
 

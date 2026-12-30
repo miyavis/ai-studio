@@ -83,8 +83,9 @@ class SeriesCueWebTests(unittest.TestCase):
                 def snapshot():return client.get("/api/project",params=params).json()
                 def action(kind,fields,*,jobs=False,expected=200):
                     snap=snapshot()
-                    from ai_studio.web.actions.service import execute_action
-                    execute = client.app.state.jobs.start if jobs else execute_action
+                    from ai_studio.web.actions.legacy import execute_action
+                    from ai_studio.web.jobs.legacy import LegacyJobManager
+                    execute = LegacyJobManager().start if jobs else execute_action
                     return execute(path, {"type":kind,"revision":snap["revision"],
                                           **({"state_revision":snap["state_revision"]} if jobs else {}),**fields})
                 available=client.get("/api/soundtrack/series",params=params).json()
@@ -127,8 +128,8 @@ class SeriesCueWebTests(unittest.TestCase):
 class WebPostprocessTests(unittest.TestCase):
     def test_preview_then_real_offline_derivative(self):
         from tests.integration import test_postprocess_011 as fixture
-        from ai_studio.web.actions.service import execute_action
-        from ai_studio.web.jobs.manager import JobManager
+        from ai_studio.web.actions.legacy import execute_action
+        from ai_studio.web.jobs.legacy import LegacyJobManager
         from ai_studio.web.reads.model import project_snapshot
 
         fx=fixture.PostprocessTests()
@@ -138,13 +139,14 @@ class WebPostprocessTests(unittest.TestCase):
         preview=execute_action(fx.root,{"type":"postprocess_plan","revision":start["revision"],**params})
         self.assertEqual(preview["status"],"ready")
         self.assertFalse((fx.root/params["destination"]).exists())
-        manager=JobManager()
+        from ai_studio.web.jobs.manager import status as job_status
+        manager=LegacyJobManager()
         latest=project_snapshot(fx.root)
         with patch("ai_studio.web.jobs.transport.native_loopback_transport",side_effect=AssertionError("offline postprocess")):
             ack=manager.start(fx.root,{"type":"postprocess_render","revision":latest["revision"],
                 "state_revision":latest["state_revision"],"plan_id":preview["plan_id"],**params})
             for _ in range(500):
-                job=next(row for row in manager.status(fx.root) if row["job_id"]==ack["job_id"])
+                job=next(row for row in job_status(fx.root) if row["job_id"]==ack["job_id"])
                 if job["state"]!="running":break
                 time.sleep(.05)
         self.assertEqual(job["state"],"succeeded",job)

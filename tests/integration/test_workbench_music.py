@@ -62,12 +62,13 @@ class WorkbenchMusicTest(unittest.TestCase):
         action = {"type": kind, "revision": snap["revision"], **fields, **overrides}
         if jobs:
             action["state_revision"] = snap["state_revision"]
-        from ai_studio.web.actions import service
-        execute = self.client.app.state.jobs.start if jobs else service.execute_action
+        from ai_studio.web.actions import legacy
+        from ai_studio.web.jobs.legacy import LegacyJobManager
+        execute = LegacyJobManager().start if jobs else legacy.execute_action
         if expect in (400, 409):
             with self.assertRaises((ValueError, RuntimeError)) as caught:
                 execute(self.path, action)
-            conflict = isinstance(caught.exception, service.ActionConflict) or "conflict" in str(caught.exception).lower()
+            conflict = isinstance(caught.exception, legacy.ActionConflict) or "conflict" in str(caught.exception).lower()
             self.assertEqual(expect, 409 if conflict else 400)
             return
         return execute(self.path, action)
@@ -294,7 +295,7 @@ class WorkbenchDirectorRouteTest(unittest.TestCase):
     def test_pika_approved_web_render_recover_and_actual_review_evidence(self):
         from ai_studio.core.comfy.runner import video_dialogue as packet
         from tests.integration import test_director_011_delivery as fixture
-        from ai_studio.web.jobs.manager import JobManager
+        from ai_studio.web.jobs.legacy import LegacyJobManager
         from ai_studio.web.jobs.next_actions import next_actions
         from ai_studio.web.reads.model import project_snapshot
         from ai_studio.web.actions.evidence import production_evidence
@@ -343,14 +344,15 @@ class WorkbenchDirectorRouteTest(unittest.TestCase):
         # The actual strict worker now consumes the bound client's capabilities,
         # instead of bypassing the Workbench guard via direct object_info.
         service = fixture.FakeComfy(graph, fx.png.getvalue(), clip)
-        manager = JobManager()
+        from ai_studio.web.jobs.manager import status as job_status
+        manager = LegacyJobManager()
 
         def run(kind, **fields):
             latest = project_snapshot(fx.root)
             ack = manager.start(fx.root, {"type":kind, "revision":latest["revision"],
                 "state_revision":latest["state_revision"], **fields})
             for _ in range(500):
-                job = next(row for row in manager.status(fx.root) if row["job_id"] == ack["job_id"])
+                job = next(row for row in job_status(fx.root) if row["job_id"] == ack["job_id"])
                 if job["state"] != "running":
                     return job
                 time.sleep(0.02)

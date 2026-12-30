@@ -110,10 +110,16 @@ class VisualGateRegression(unittest.TestCase):
     def test_final_action_requires_current_comic_visual_go(self):
         from ai_studio.web.jobs.next_actions import _director_steps
         pid="a"*64
-        formal={"plan_id":pid,"approval_status":"approved","shots":[{"shot_id":1}]}
-        snapshot={"kind":"comic","candidates":[{"shot_id":1,"type":"production","stage":"video",
+        formal={"status":"ready","plan_id":pid,"approval_status":"approved","shots":[{"shot_id":1}]}
+        snapshot={"kind":"comic","shots":[{"shot_id":1}],"production":formal,
+                  "project":{"production":{"director":{"phase":"video","frames_id":pid}}},
+                  "flow":{"visual":{"director_stills":{"verified":True,"frames_id":pid,
+                          "still_plan_id":pid,"selected_count":1,"shot_ids":[1]}}},
+                  "candidates":[{"shot_id":1,"type":"production","stage":"video",
                    "plan_id":pid,"status":"needs_human_qc","path":"clip.mp4"}],
-                  "shot_progress":{"proof_status":"verified","plan_id":pid,"go_shots":0}}
+                  "shot_progress":{"stage":"video","proof_status":"verified","plan_id":pid,"total":1,
+                    "go_shots":0,"selected_shots":0,"candidate_shots":1,"inflight_shots":0,
+                    "needs_repair_shots":0,"failed_shots":0,"review_required_shots":1,"pending_shots":0}}
         self.assertEqual(_director_steps(snapshot,"video",formal),[])
-        snapshot["shot_progress"]["go_shots"]=1
+        snapshot["shot_progress"].update(go_shots=1,review_required_shots=0)
         self.assertEqual(_director_steps(snapshot,"video",formal)[0]["action"],"director_select_final")

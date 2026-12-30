@@ -1,4 +1,7 @@
-"""Narrow Workbench command dispatch. This module never submits jobs or runs commands."""
+"""Retired direct workbench mutation adapter, retained for compatibility tests.
+
+The live read-only app never imports this module. Native CLI owns production.
+"""
 from __future__ import annotations
 
 from pathlib import Path

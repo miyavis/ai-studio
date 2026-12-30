@@ -17,8 +17,8 @@ from starlette.responses import FileResponse, StreamingResponse, JSONResponse, R
 from starlette.staticfiles import StaticFiles
 
 from ai_studio.web.reads import model as read_model
-from ai_studio.web.actions import service as actions
-from ai_studio.web.jobs.manager import JobManager, monitor
+from ai_studio.web.actions.project import ActionConflict
+from ai_studio.web.jobs.manager import status as job_status, monitor
 from ai_studio.web.jobs.next_actions import next_actions
 from ai_studio.web.http_security import allowed_request, SECURITY_HEADERS
 from ai_studio.web.media_http import serve_media
@@ -35,10 +35,8 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
     if root.resolve() != root or (root.exists() and not root.is_dir()):
         raise ValueError("项目根目录必须是真实目录，不允许符号链接")
     token = secrets.token_urlsafe(32)
-    jobs = JobManager()
     app = FastAPI(title="AI Studio Workbench", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.projects_root = root
-    app.state.jobs = jobs
     event_slots = threading.BoundedSemaphore(8)
     cache_lock = threading.Lock()
     cached_monitor = {"at": -1000.0, "data": None}
@@ -78,7 +76,7 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
         try:
             return fn(*args)
         except (ValueError, OSError, RuntimeError, TypeError, KeyError) as exc:
-            conflict = isinstance(exc, getattr(actions, "ActionConflict", ())) or "conflict" in str(exc).lower()
+            conflict = isinstance(exc, ActionConflict) or "conflict" in str(exc).lower()
             raise HTTPException(409 if conflict else 400, safe_error(exc)) from exc
 
     @app.get("/")
@@ -203,7 +201,7 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
 
     @app.get("/api/jobs")
     def list_jobs(project: str):
-        return {"jobs": invoke(jobs.status, project_path(project))}
+        return {"jobs": invoke(job_status, project_path(project))}
 
     @app.get("/api/events")
     async def events(request: Request, project: str):

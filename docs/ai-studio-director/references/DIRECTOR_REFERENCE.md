@@ -54,7 +54,7 @@
 - ASR 可选依赖：`python -m pip install -r requirements/asr.txt`，模型权重须单独预先安装。
 - ACE-Step LoRA 为 `music.lora` 完整配方：name/sha256/strength/base_route/authorize_original_style/accept_adapter_license；只允许本机匹配基座的、明确授权原创风格的原生 decoder PEFT A/B 矩阵。改变配方需重选候选，不默认加载任意社区权重，不自动下载。
 - 漫剧声音素材：`ai_studio.cli.soundtrack` import/import-candidate/approve-asset，实际系列目录 audio/ 中的现有授权主题/片头片尾明确复制进分集。作者编排 production.soundtrack.cues（角色主题、场次 BGM/环境声、镜头 SFX、留白），plan → 人工核对 approve → mix。实际对白窗避让、增益/渐变和响度/峰值检查；统一导演 compose 仅消费显式批准并校验的 mix。不要每镜重复抽音乐或二次混入原对白。
-- 已批准正式导演 export_id 按 `ai_studio.cli.postprocess` plan/render 生成独立 1080p/2K/4K、原帧率或 48/60fps 的衍生成片，保留原文件、原授权 AAC 音轨和准确切点。FFmpeg Lanczos / minterpolate 是传统算法而非神经超分。实验原生 SeedVR2 可按 `ai_studio.cli.video_sr preflight/prepare/import` 单一批准镜内有限帧窗生成技术候选，手工运行真实图且核验 history；不自动 GPU 提交/批量拼接/批准。逐镜人工验收，不声称实际 GPU 或高级光流画质已验证。参见 [README 现行命令](PROJECT_COMMANDS.md)。
+- 已批准正式导演 export_id 按 `ai_studio.cli.postprocess` plan/render 生成独立 1080p/2K/4K、原帧率或 48/60fps 的衍生成片，保留原文件、原授权 AAC 音轨和准确切点。FFmpeg Lanczos / minterpolate 是传统算法而非神经超分。实验原生 SeedVR2 可按 `ai_studio.cli.video_sr preflight/prepare/import` 单一批准镜内有限帧窗生成技术候选，手工运行真实图且核验 history；不自动 GPU 提交/批量拼接/批准。逐镜人工验收，不声称实际 GPU 或高级光流画质已验证。参见 [项目命令参考](PROJECT_COMMANDS.md)。
 
 ## 模型提示词与镜头写法
 

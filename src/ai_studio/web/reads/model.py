@@ -505,7 +505,7 @@ def project_snapshot(project: Path) -> dict:
         raise paths.ReadBoundary("Screenplay confirmation changed during snapshot; refresh")
     if paths.document(root, "project.json")[1] != revision:
         raise paths.ReadBoundary("工程在生成工作台快照期间已发生变化，请刷新")
-    return _scrub({
+    snapshot = _scrub({
         "revision": revision, "state_revision": state, "media_revision": media_revision,
         "observation_revision": _combined_revision(state, media_revision),
         "title": _title(data, root.name), "kind": _kind(root, data), "project": display, "shots": shots,
@@ -515,3 +515,6 @@ def project_snapshot(project: Path) -> dict:
         "delivery": delivery, "shot_progress": shot_progress, "native_jobs": native_jobs,
         "counts": counts, "warnings": warnings,
     }, root)
+    from .timeline import timeline_evidence
+    snapshot["timeline_evidence"] = timeline_evidence(snapshot)
+    return snapshot

@@ -8,24 +8,45 @@ from ai_studio.core.production import pipeline
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='MV / 漫剧统一导演入口；预览、审核和合成不提交 ComfyUI 作业')
+    parser = argparse.ArgumentParser(
+        description="MV / 漫剧统一导演入口；预览、审核和合成不提交 ComfyUI 作业",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""常用委托（Agent 按实际用户授权与当前状态推进）：
+  status、init             查看状态、预览初始化
+  authorize、run、run-status  记录真实授权、运行、只读查看
+  decide、resume、revoke    登记实际观察、续作、撤销授权
+
+按需低层（不绕过既有许可、审核、恢复和交付门禁）：
+  规划/首帧：plan review approve render new-take advance reopen
+  恢复/复用：inspect-job recover adopt-stills adopt-videos
+  质检/修复：qc report repair-plan lip-qc video-qc video-visual-review
+              mouth-repair-plan mouth-repair-apply
+  对白候选：take-plan take-prepare take-stage take-review take-import
+  漫剧后期：animatic episode-qc layer-plan layer-apply
+  静帧增强：upscale-plan upscale-render upscale-recover upscale-qc upscale-finish
+  研究/交付：forecast-benchmark finish compose
+
+查看精确参数：python -m ai_studio.cli.production PROJECT COMMAND --help
+Agent 续作先读取 workbench_status PROJECT status --summary；不重复提交。
+""",
+    )
     parser.add_argument('project', help='含 project.json 的工程目录')
-    commands = parser.add_subparsers(dest='command', required=True)
-    status = commands.add_parser('status', help='只读说明当前生产阶段及旧工程迁移方式')
+    commands = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
+    status = commands.add_parser('status', description='只读说明当前生产阶段及旧工程迁移方式')
     status.add_argument('--kind', choices=('mv', 'comic'))
     status.add_argument('--run-id', help='只读指定作品运行记录')
-    authorize = commands.add_parser('authorize', help='记录用户明确授予的作品级授权（禁止代造权利）')
+    authorize = commands.add_parser('authorize', description='记录用户明确授予的作品级授权（禁止代造权利）')
     authorize.add_argument('--spec', required=True, help='完整授权 JSON 对象')
     authorize.add_argument('--project-revision', required=True)
     for cmd in ('run', 'resume', 'run-status'):
-        sub=commands.add_parser(cmd, help='显式授权运行/继续/查看')
+        sub=commands.add_parser(cmd, description='显式授权运行/继续/查看')
         sub.add_argument('run_id')
         if cmd!='run-status':
             sub.add_argument('--choice', help='当前固定动作的结构化 JSON 参数')
             sub.add_argument('--decision-ref', help='记录的实际 Agent 决策引用 JSON')
             sub.add_argument('--steps',type=int,default=20)
             sub.add_argument('--wall-seconds',type=int,default=60)
-    decide=commands.add_parser('decide',help='记录 Agent 已实际观察的确切候选/计划证据')
+    decide=commands.add_parser('decide',description='记录 Agent 已实际观察的确切候选/计划证据')
     decide.add_argument('run_id')
     decide.add_argument('--action',required=True)
     decide.add_argument('--binding',required=True)
@@ -33,24 +54,24 @@ def main(argv=None):
     decide.add_argument('--state-revision',required=True)
     decide.add_argument('--observation',required=True)
     decide.add_argument('--conclusion',choices=('approve','reject','retry'),default='approve')
-    revoke=commands.add_parser('revoke',help='撤销当前作品运行授权')
+    revoke=commands.add_parser('revoke',description='撤销当前作品运行授权')
     revoke.add_argument('run_id')
     revoke.add_argument('--reason',required=True)
-    init = commands.add_parser('init', help='预览、或按当前工程版本应用统一导演初始化')
+    init = commands.add_parser('init', description='预览、或按当前工程版本应用统一导演初始化')
     init.add_argument('--kind', choices=('mv', 'comic'), required=True)
     init.add_argument('--project-revision', help='仅传完整当前工程 SHA 才写入；否则预览')
     for mode in ('advance', 'compose'):
-        sub = commands.add_parser(mode, help='选定全部正式首帧并进入视频阶段' if mode == 'advance'
+        sub = commands.add_parser(mode, description='选定全部正式首帧并进入视频阶段' if mode == 'advance'
                                else '合成明确选择的已审视频与定稿音轨，不覆盖成片')
         sub.add_argument('plan_id')
         sub.add_argument('--selection', required=True, help='JSON 映射：镜号到已检查过的候选尝试 ID')
         if mode == 'compose':
             sub.add_argument('--destination', required=True, help='工程 output 下新 MP4 路径')
             sub.add_argument('--draft', action='store_true', help='草片仅存 output/drafts，不登记正式交付')
-    reopen = commands.add_parser('reopen', help='显式返回首帧阶段，保留历史候选与审批')
+    reopen = commands.add_parser('reopen', description='显式返回首帧阶段，保留历史候选与审批')
     reopen.add_argument('--project-revision', required=True)
     for mode in ('take-plan', 'take-prepare', 'take-stage', 'take-review', 'take-import'):
-        sub = commands.add_parser(mode, help='严格 Pika 口型：准备/核验已批准首帧与源音频，不自动提交作业')
+        sub = commands.add_parser(mode, description='严格 Pika 口型：准备/核验已批准首帧与源音频，不自动提交作业')
         sub.add_argument('shot_id', type=int)
         if mode != 'take-plan':
             sub.add_argument('--take-plan-id', required=True)
@@ -59,17 +80,17 @@ def main(argv=None):
             sub.add_argument('--video-sha256', required=True)
         if mode == 'take-import':
             sub.add_argument('plan_id', help='当前已批准的导演视频计划 ID')
-    adopt = commands.add_parser('adopt-stills', help='明确采用未变化镜头的原首帧候选，仅登记独立来源证据')
+    adopt = commands.add_parser('adopt-stills', description='明确采用未变化镜头的原首帧候选，仅登记独立来源证据')
     adopt.add_argument('plan_id')
     adopt.add_argument('--selection', required=True, help='镜号到原计划 plan_id 和 attempt_id 的 JSON 对象')
-    adopt_video = commands.add_parser('adopt-videos', help='Explicitly reuse approved original Pika candidates')
+    adopt_video = commands.add_parser('adopt-videos', description='Explicitly reuse approved original Pika candidates')
     adopt_video.add_argument('plan_id')
     adopt_video.add_argument('--selection', required=True, help='Exact approved video_carry_forward JSON mapping')
-    commands.add_parser('plan', help='只读检查素材、绑定、定时、计划 ID；不会提交渲染')
+    commands.add_parser('plan', description='只读检查素材、绑定、定时、计划 ID；不会提交渲染')
     for cmd in ('review', 'approve'):
-        commands.add_parser(cmd, help='冻结审核页' if cmd == 'review' else '人工批准已查看的版本').add_argument('plan_id')
+        commands.add_parser(cmd, description='冻结审核页' if cmd == 'review' else '人工批准已查看的版本').add_argument('plan_id')
     for mode in ('render', 'new-take', 'recover','inspect-job'):
-        render = commands.add_parser(mode, help={'render':'首次渲染或复用成功候选；不重复提交',
+        render = commands.add_parser(mode, description={'render':'首次渲染或复用成功候选；不重复提交',
                  'new-take':'明确启动一个新候选', 'recover':'只查询原作业并恢复候选','inspect-job':'GET-only 原作业状态，不取回产物'}[mode])
         render.add_argument('shot_id', type=int)
         if mode in ('recover','inspect-job'):
@@ -86,25 +107,25 @@ def main(argv=None):
             sub.add_argument('--attempt', help='检查指定候选（须同时指定 --shot）')
         else:
             sub.add_argument('--finished-seconds', type=float, help='已确认的实际成片秒数；未传则不推算每分钟成本')
-    repair = commands.add_parser('repair-plan', help='根据已审批候选与人工确认的缺陷生成只读修复方案')
+    repair = commands.add_parser('repair-plan', description='根据已审批候选与人工确认的缺陷生成只读修复方案')
     repair.add_argument('shot_id', type=int)
     repair.add_argument('attempt_id')
     repair.add_argument('defect', choices=('face', 'hand', 'prop', 'pose', 'depth', 'canny', 'identity', 'wardrobe', 'motion', 'timing'))
     repair.add_argument('--workflow', help='已登记的目标工作流 ID')
     repair.add_argument('--repair-assets', help='已人工审批的修复素材 JSON 对象（不读取文件）')
     repair.add_argument('--max-attempts', type=int, default=3, help='本次修复建议的尝试上限')
-    lip = commands.add_parser('lip-qc', help='用已批准的对白时间轴和指定视频候选做只读口型代理质检')
+    lip = commands.add_parser('lip-qc', description='用已批准的对白时间轴和指定视频候选做只读口型代理质检')
     lip.add_argument('shot_id',type=int)
     lip.add_argument('attempt_id')
     evidence = lip.add_mutually_exclusive_group()
     evidence.add_argument('--roi',help='已确认且含候选 video_sha256 的固定口部区域 JSON 对象')
     evidence.add_argument('--observations',help='已确认且候选哈希绑定的观测 JSON 对象')
-    video = commands.add_parser('video-qc', help='定向视频时序与相邻同组候选只读质检')
+    video = commands.add_parser('video-qc', description='定向视频时序与相邻同组候选只读质检')
     video.add_argument('shot_id',type=int)
     video.add_argument('attempt_id')
     video.add_argument('--expected-cut',action='store_true',help='人为确认前后镜是有意切换，仅调整衔接解读')
     for mode in ('mouth-repair-plan','mouth-repair-apply'):
-        mouth = commands.add_parser(mode,help='规划现有素材口部合成' if mode.endswith('plan') else '执行明确批准的无损口部合成（不生成音频）')
+        mouth = commands.add_parser(mode,description='规划现有素材口部合成' if mode.endswith('plan') else '执行明确批准的无损口部合成（不生成音频）')
         mouth.add_argument('shot_id',type=int)
         mouth.add_argument('attempt_id')
         if mode.endswith('apply'):
@@ -116,9 +137,9 @@ def main(argv=None):
         mouth.add_argument('--lip-review-id', help='此候选 lip-qc 的证据 ID，镜头声明 production.dialogue 时必填')
         mouth.add_argument('--lip-review-evidence', help='lip-qc 返回的 lip_review_evidence 原始 JSON 对象，修复前复验')
         mouth.add_argument('--confirm-lip-defect', action='store_true', help='已人工核对原批准音画并确认需修复；不是模型评分')
-    commands.add_parser('forecast-benchmark',help='只读 Qwen 研究预览对照图，不提交生成').add_argument('shot_id',type=int)
+    commands.add_parser('forecast-benchmark',description='只读 Qwen 研究预览对照图，不提交生成').add_argument('shot_id',type=int)
     for mode in ('upscale-plan','upscale-render','upscale-recover','upscale-qc','upscale-finish'):
-        sub=commands.add_parser(mode, help='原生 Kandinsky 2× 静帧派生；独立审核且无自动重新提交')
+        sub=commands.add_parser(mode, description='原生 Kandinsky 2× 静帧派生；独立审核且无自动重新提交')
         sub.add_argument('shot_id',type=int)
         sub.add_argument('attempt_id',help='原候选 attempt ID')
         if mode!='upscale-plan':sub.add_argument('upscale_id')
@@ -128,7 +149,7 @@ def main(argv=None):
             sub.add_argument('destination')
             sub.add_argument('--width',type=int);sub.add_argument('--height',type=int)
             sub.add_argument('--look',default='neutral');sub.add_argument('--accept-review',action='store_true')
-    finish = commands.add_parser('finish', help='对已审核的候选做本地收尾（默认静音），不覆盖文件')
+    finish = commands.add_parser('finish', description='对已审核的候选做本地收尾（默认静音），不覆盖文件')
     finish.add_argument('shot_id', type=int)
     finish.add_argument('attempt_id', help='render 返回的候选尝试 ID')
     finish.add_argument('destination', help='工程内新文件，例如 output/final/shot01.png')
@@ -138,14 +159,14 @@ def main(argv=None):
     finish.add_argument('--accept-review', action='store_true', help='确认已人工检查主观效果，不跳过技术失败')
     finish.add_argument('--preserve-audio', action='store_true', help='只复制原有、已获授权的输入音轨')
     for cmd in ("animatic", "episode-qc"):
-        sub = commands.add_parser(cmd, help="漫剧选片动态分镜预览" if cmd == "animatic" else "漫剧选片整集审片")
+        sub = commands.add_parser(cmd, description="漫剧选片动态分镜预览" if cmd == "animatic" else "漫剧选片整集审片")
         sub.add_argument("plan_id")
         sub.add_argument("--selection", required=True, help="镜号到已检查候选 attempt_id 的 JSON 对象")
         if cmd == "episode-qc":
             sub.add_argument("--mouth", help="镜号到视频摘要绑定的 roi 或 observations 的 JSON 对象")
             sub.add_argument("--partial", action="store_true", help="只审所选已生成镜头，不跨缺镜比较切点，也不批准整集")
     for cmd in ("layer-plan", "layer-apply"):
-        sub = commands.add_parser(cmd, help="漫剧固定机位分层合成，输出独立静音候选")
+        sub = commands.add_parser(cmd, description="漫剧固定机位分层合成，输出独立静音候选")
         sub.add_argument("shot_id", type=int)
         sub.add_argument("attempt_id")
         sub.add_argument("--overlay", required=True, help="已批准的同帧长静音图层 JSON")
@@ -154,7 +175,7 @@ def main(argv=None):
         sub.add_argument("--end-frame", required=True, type=int)
         if cmd == "layer-apply":
             sub.add_argument("layer_id")
-    visual = commands.add_parser("video-visual-review", help="实际观看并独立复审后登记准确候选的视觉GO")
+    visual = commands.add_parser("video-visual-review", description="实际观看并独立复审后登记准确候选的视觉GO")
     visual.add_argument("shot_id", type=int)
     visual.add_argument("attempt_id")
     visual.add_argument("--sha256", required=True, help="已实际观看的视频摘要")

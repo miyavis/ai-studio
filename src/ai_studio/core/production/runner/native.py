@@ -190,7 +190,6 @@ class Native:
         from ai_studio.core.production import pipeline
         kind=spec["kind"]
         pid=plan["plan_id"]
-        from ai_studio.core.production.shot_recovery import same_effect_pending
         options={}
         visual_options={}
         visual_proofs={}
@@ -198,11 +197,14 @@ class Native:
         for shot in plan["shots"]:
             sid=shot["shot_id"]
             attempts=read_receipts(pid,sid)
-            pending=same_effect_pending(root,sid,pid,shot["route"]["route_id"],attempts)
+            # Observation must block any unresolved historical effect (even on a
+            # different route). Unlike dispatch, it never acknowledges an old job.
+            # Read each plan's receipts once; the finally block re-reads them fresh.
+            pending=[r for r in attempts if r["status"] in ("submitted","unconfirmed")]
             for prior in history_names:
                 if prior==pid: continue
                 for old in read_receipts(prior,sid):
-                    if old["status"] in ("submitted","unconfirmed") and old not in pending:
+                    if old["status"] in ("submitted","unconfirmed"):
                         return _block("historical shot job unresolved across plan/route",receipt=old)
             if pending:
                 receipt=pending[0]

@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from ai_studio.web.reads.model import _scrub
+from ai_studio.web.reads.timeline import timeline_evidence
 
 
 def _action(stage, kind, module=None, *args, **fields):
@@ -163,7 +164,7 @@ def _music_steps(snapshot, phase):
                     note=timeline.get("reason") or "需要有效的歌曲时间轴。")]
 
 
-def _director_steps(snapshot, phase, production):
+def _director_steps(snapshot, phase, production, evidence=None):
     pid = production.get("plan_id")
     if not phase or not pid or production.get("approval_status") != "approved":
         return []
@@ -179,27 +180,22 @@ def _director_steps(snapshot, phase, production):
     if phase == "stills":
         return [_action("visual", "director_select_stills", plan_id=pid,
                         note="逐镜选定并核验静帧后，明确切换到视频阶段。")]
-    if any(item.get("verified") and item.get("plan_id") == pid
-           and (snapshot.get("kind") not in {"comic", "animation"} or item.get("current_soundtrack") is True)
-           for item in (snapshot.get("delivery") or {}).get("formal_exports", [])):
+    evidence = evidence if evidence is not None else timeline_evidence({**snapshot, "production": production})
+    if evidence["delivery"]["currentFormal"] is not None:
         return []
     if (snapshot.get("project") or {}).get("compose", True) is not True:
         return []
-    if snapshot.get("kind") in {"comic", "animation"}:
-        progress = snapshot.get("shot_progress") or {}
-        if (progress.get("proof_status") != "verified" or progress.get("plan_id") != pid
-                or progress.get("go_shots") != len(expected)):
-            return []
+    if (snapshot.get("kind") in {"comic", "animation"}
+            and evidence["video_completion"] not in {"comic_go", "formal"}):
+        return []
     return [_action("visual", "director_select_final", plan_id=pid,
                     note="逐镜核对视频候选，之后以已批准音轨合成独立交付文件。")]
 
 
-def _additional_steps(snapshot):
+def _additional_steps(snapshot, evidence):
     timeline = (snapshot.get("soundtrack") or {}).get("timeline") or {}
-    progress = snapshot.get("shot_progress") or {}
-    if (snapshot.get("kind") in {"comic", "animation"} and progress.get("stage") == "video" and
-            (progress.get("proof_status") != "verified" or not progress.get("total")
-             or progress.get("go_shots") != progress.get("total"))):
+    if (snapshot.get("kind") in {"comic", "animation"} and evidence["phase"] == "video"
+            and evidence["video_completion"] not in {"comic_go", "formal"}):
         timeline = {}
     steps = []
     if timeline.get("status") == "needs_approval":
@@ -224,7 +220,8 @@ def next_actions(snapshot, root):
     music = _music_steps(snapshot, phase)
     if music:
         return music + list(pending_shots.values())
-    editorial = _director_steps(snapshot, phase, production) + _additional_steps(snapshot)
+    evidence = snapshot.get("timeline_evidence") or timeline_evidence(snapshot)
+    editorial = _director_steps(snapshot, phase, production, evidence) + _additional_steps(snapshot, evidence)
     owned = flow.get("next_actions") or []
     if owned:
         # Older flow summaries may suggest render even with outstanding

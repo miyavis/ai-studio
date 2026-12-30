@@ -326,7 +326,7 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertIn("早于", stale_timing["blocked_reasons"][0])
         timing.write_text("[2]", encoding="utf-8")
         from ai_studio.web.reads.model import load_project
-        from ai_studio.web.actions.service import execute_action
+        from ai_studio.web.actions.legacy import execute_action
         revision = load_project(self.project)[1]
         result = execute_action(self.project, {"type": "storyboard_review", "revision": revision})
         frozen = project_snapshot(self.project)["storyboard"]

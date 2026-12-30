@@ -1,5 +1,7 @@
 """Repository-level contract for the public module-based command entry points."""
 import importlib
+import io
+from contextlib import redirect_stdout
 from pathlib import Path
 import subprocess
 import sys
@@ -34,3 +36,36 @@ class CliLayoutTests(unittest.TestCase):
                 self.assertNotIn("Traceback", result.stderr)
                 if pipeline:
                     self.assertIn(f"python -m ai_studio.cli.{name}", result.stdout)
+
+    def test_production_help_groups_common_and_advanced_without_losing_commands(self):
+        from ai_studio.cli.production import main
+
+        # All supported command names remain discoverable, and each keeps its
+        # own detailed help. No media work may start just to display help.
+        expected = (
+            "status", "authorize", "run", "resume", "run-status", "decide", "revoke", "init",
+            "advance", "compose", "reopen", "take-plan", "take-prepare", "take-stage",
+            "take-review", "take-import", "adopt-stills", "adopt-videos", "plan", "review",
+            "approve", "render", "new-take", "recover", "inspect-job", "qc", "report",
+            "repair-plan", "lip-qc", "video-qc", "mouth-repair-plan", "mouth-repair-apply",
+            "forecast-benchmark", "upscale-plan", "upscale-render", "upscale-recover",
+            "upscale-qc", "upscale-finish", "finish", "animatic", "episode-qc",
+            "layer-plan", "layer-apply", "video-visual-review",
+        )
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit) as run:
+            main(["--help"])
+        self.assertEqual(run.exception.code, 0)
+        help_text = out.getvalue()
+        self.assertIn("常用委托", help_text)
+        self.assertIn("按需低层", help_text)
+        self.assertIn("COMMAND", help_text)
+        self.assertLessEqual(len(help_text.splitlines()), 30)
+        for command in expected:
+            with self.subTest(command=command):
+                self.assertIn(command, help_text)
+                detail = io.StringIO()
+                with redirect_stdout(detail), self.assertRaises(SystemExit) as run:
+                    main(["not-a-real-project", command, "--help"])
+                self.assertEqual(run.exception.code, 0)
+                self.assertIn(command, detail.getvalue())

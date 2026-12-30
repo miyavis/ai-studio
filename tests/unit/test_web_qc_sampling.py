@@ -111,12 +111,14 @@ class WebSamplingTests(unittest.TestCase):
         self.assertEqual(progress["review_required_shots"], 1)
         selected = {"shot_id": 1, "attempt_id": self.take, "source_plan_id": self.source,
                     "artifact_sha256": self.row["sha256"]}
-        exports = [{"verified": True, "plan_id": self.pid, "selection": [selected]}]
+        exports = [{"verified": True, "current_plan": True, "plan_id": self.pid, "selection": [selected],
+                    "sha256": "f" * 64, "path": "output/formal.mp4"}]
         progress = self.progress(newer, exports=exports)
         self.assertEqual(progress["go_shots"], 1)
         self.assertEqual(progress["selected_shots"], 1)
-        snapshot = {"production": self.formal, "shot_progress": progress, "candidates": [self.row, newer],
+        snapshot = {"kind": "mv", "shots": [self.shot], "production": self.formal, "shot_progress": progress,
+                    "candidates": [self.row, newer],
                     "project": {"production": {"director": {"phase": "video"}}},
-                    "delivery": {"formal_exports": exports}}
+                    "delivery": {"status": "verified", "formal_exports": exports}}
         self.assertFalse({"qc_candidate", "director_select_final"}.intersection(
             item["action"] for item in next_actions(snapshot, self.root)))

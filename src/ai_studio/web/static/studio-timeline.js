@@ -23,32 +23,23 @@ const shortReason = (value, fallback) => {
 };
 const reason = (source, fallback) => shortReason(list(source?.blocked_reasons)[0] ?? source?.reason, fallback);
 
-// Only backend-verified current records complete a stage. Historical records stay visible.
+// The backend interprets the exact current plan, selection and receipt evidence.
+const evidence = s => s?.timeline_evidence?.version === 1 ? s.timeline_evidence : null;
 export function deliveryProof(s) {
-  const delivery=s?.delivery??{};
-  const formal=list(delivery.formal_exports).filter(row=>row?.verified===true && hasHash(row.sha256) && text(row.path));
-  const independent=list(delivery.independent).filter(row=>row?.verified===true && hasHash(row.sha256) && text(row.path));
-  const currentPlan=row=>delivery.status==="verified" && row.current_plan===true && hasHash(s?.production?.plan_id) && row.plan_id===s.production.plan_id && s.production?.status!=="blocked" && s.production?.approval_status==="approved";
-  const comic=["comic","animation"].includes(s?.kind);
-  const currentAudio=row=>currentPlan(row) && (!comic || row.current_soundtrack===true);
-  const currentVisualFormal=formal.find(currentPlan)??null;
-  const currentVisualFinal=independent.find(row=>currentPlan(row) && row.visual_qc_go===true)??null;
-  const currentFormal=formal.find(currentAudio)??null;
-  const currentFinal=independent.find(row=>currentAudio(row) && row.visual_qc_go===true)??null;
-  return {formal,independent,currentFormal,currentFinal,currentVisualFormal,currentVisualFinal,recorded:delivery.status==="recorded"||formal.length>0||independent.length>0,blocked:delivery.status==="blocked"};
+  const d=evidence(s)?.delivery ?? {}, formal=list(s?.delivery?.formal_exports), independent=list(s?.delivery?.independent);
+  const row=(rows,index)=>Number.isInteger(index)?rows[index]??null:null;
+  return {
+    formal:list(d.formal).map(i=>row(formal,i)).filter(Boolean),
+    independent:list(d.independent).map(i=>row(independent,i)).filter(Boolean),
+    currentFormal:row(formal,d.currentFormal), currentFinal:row(independent,d.currentFinal),
+    currentVisualFormal:row(formal,d.currentVisualFormal), currentVisualFinal:row(independent,d.currentVisualFinal),
+    recorded:d.recorded===true, blocked:d.blocked===true
+  };
 }
 
-const progressCount = value => Number.isInteger(value)&&value>=0?value:
-  Array.isArray(value)&&value.every(id=>Number.isInteger(id)&&id>0)?new Set(value).size:null;
 export function shotProgress(s,stage=s?.project?.production?.director?.phase) {
-  const p=s?.shot_progress;
-  if (s?.production?.status==="blocked" || !p || p.stage!==stage || p.proof_status!=="verified" || !hasHash(p.plan_id) || p.plan_id!==s.production?.plan_id) return null;
-  const total=progressCount(p.total);
-  if (!total || total!==list(s.shots).length) return null;
-  const fields={go:"go_shots",selected:"selected_shots",candidate:"candidate_shots",repair:"needs_repair_shots",post:"postproduction_required_shots",failed:"failed_shots",running:"inflight_shots",review:"review_required_shots",pending:"pending_shots"};
-  const counts=Object.fromEntries(Object.entries(fields).map(([key,field])=>[key,progressCount(p[field])]));
-  if (Object.values(counts).some(value=>value!==null&&value>total)) return null;
-  return {total,...counts};
+  const p=evidence(s);
+  return p && p.phase===stage?p.progress??null:null;
 }
 const progressText = p => [
   p.go==null?null:`质检通过 ${p.go}/${p.total}`,
@@ -120,16 +111,10 @@ function assetStage(s,jobs,comic) {
   return node("media",label,"pending","尚未列出素材任务。",true,"暂无任务");
 }
 
-// Draft prompts cannot replace a recorded still selection.
+// A raw frames ID or draft prompt never replaces the backend's selected-still proof.
 function verifiedStills(s) {
-  const director=s.project?.production?.director;
-  const proof=s.flow?.visual?.director_stills;
-  const ids=list(s.shots).map(row=>row.shot_id), chosen=list(proof?.shot_ids), chosenSet=new Set(chosen);
-  if(director?.phase!=="video" || !hasHash(director.frames_id) || proof?.verified!==true ||
-     proof.frames_id!==director.frames_id || !hasHash(proof.still_plan_id) || !ids.length ||
-     proof.selected_count!==ids.length || chosen.length!==ids.length || chosenSet.size!==ids.length ||
-     new Set(ids).size!==ids.length || !ids.every(id=>Number.isInteger(id)&&id>0&&chosenSet.has(id))) return null;
-  return {count:ids.length,ids:new Set(ids)};
+  const stills=evidence(s)?.stills;
+  return stills?{count:stills.count,ids:new Set(stills.ids)}:null;
 }
 
 function boardsStage(s,comic) {
@@ -200,19 +185,19 @@ function visualStages(s,jobs,comic) {
     const n = new Set(matches(kind).map(row=>row.shot_id).filter(Number.isInteger)).size;
     const progress=shotProgress(s,id);
     if (p.status === "blocked") return node(id,label,"blocked",reason(p,"正式计划前置尚未满足。"));
-    if (id==="video" && (deliveryProof(s).currentVisualFormal || deliveryProof(s).currentVisualFinal)) {
+    const delivery=id==="video"?deliveryProof(s):null;
+    if (delivery && (delivery.currentVisualFormal || delivery.currentVisualFinal)) {
       if (!progress) return node(id,label,"unknown","已有成片，当前计划的逐镜选片与质检证据尚未核验。");
       if (progress.running>0) return node(id,label,"unknown",progressText(progress)+" · 原作业尚待确认或恢复，未推断 GPU 正在运行。",true);
+      const completion=evidence(s)?.video_completion;
+      if (completion==="independent_mv")
+        return node(id,label,"complete",`当前正式选片 ${progress.selected}/${progress.total} · 独立后期交付 GO · 原候选：${progressText(progress)}`);
+      if (completion==="formal")
+        return node(id,label,"complete",`质检记录通过 ${progress.go}/${progress.total} 镜 · 已正式选片并合成。`);
       if (progress.repair>0 || progress.review>0 || progress.failed>0) return node(id,label,"needs_review",progressText(progress),true);
-      if (s.shot_progress.selection_status === "multiple_exports" || progress.selected!==progress.total ||
-          progress.go!==progress.total || [progress.repair,progress.review,progress.failed,progress.running,progress.pending].some(n=>n!==0))
-        return node(id,label,"unknown","已有成片，部分镜头缺少匹配的选片或质检记录。");
-      return node(id,label,"complete",`质检记录通过 ${progress.go}/${progress.total} 镜 · 已正式选片并合成。`);
+      return node(id,label,"unknown","已有成片，部分镜头缺少匹配的选片或质检记录。");
     }
-    if (comic && id==="video" && selected && p.approval_status==="approved" &&
-        progress && progress.go===progress.total && progress.candidate===progress.total &&
-        [progress.running,progress.repair,progress.failed,progress.review,progress.pending].every(n=>n===0) &&
-        !list(p.unresolved_attempts).length && s.shot_progress.selection_status!=="multiple_exports")
+    if (id==="video" && evidence(s)?.video_completion==="comic_go")
       return node(id,label,"complete",progressText(progress)+" · 全部镜头质检通过，最终选片在合成时记录。",false,"质检通过");
     if (progress?.running>0) return node(id,label,"unknown",progressText(progress)+" · 原作业尚待确认或恢复，未推断 GPU 正在运行。",true);
     if (progress && (progress.review>0 || progress.repair>0 || progress.failed>0 || progress.candidate>0)) return node(id,label,"needs_review",progressText(progress)||`${progress.candidate} 镜有当前候选。`,true);

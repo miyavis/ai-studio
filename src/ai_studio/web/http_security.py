@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
 import secrets
-from urllib.parse import urlsplit
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from starlette.responses import JSONResponse
 
 MAX_BODY = 128 * 1024
@@ -67,31 +65,3 @@ def allowed_request(request: Request, token: str):
             except ValueError:
                 return reject(400, "无效请求长度")
     return None
-
-
-def _unique_pairs(pairs):
-    output = {}
-    for k, v in pairs:
-        if k in output:
-            raise ValueError("JSON 字段重复")
-        output[k] = v
-    return output
-
-
-def _invalid_constant(_):
-    raise ValueError("JSON 不能包含非有限值")
-
-
-async def read_action(request: Request) -> dict:
-    data = bytearray()
-    async for chunk in request.stream():
-        if len(data) + len(chunk) > MAX_BODY:
-            raise HTTPException(413, "请求内容过大")
-        data.extend(chunk)
-    try:
-        body = json.loads(data, object_pairs_hook=_unique_pairs, parse_constant=_invalid_constant)
-    except (ValueError, UnicodeError, RecursionError) as exc:
-        raise HTTPException(400, "无效的 JSON 请求") from exc
-    if not isinstance(body, dict) or not isinstance(body.get("type"), str):
-        raise HTTPException(400, "需要结构化的操作类型")
-    return body

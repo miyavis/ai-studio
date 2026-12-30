@@ -2,13 +2,34 @@ import assert from "node:assert/strict";
 import {cp,mkdtemp,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {pathToFileURL} from "node:url";
+import {pathToFileURL,fileURLToPath} from "node:url";
+import {spawnSync} from "node:child_process";
 
 const temp=await mkdtemp(join(tmpdir(),"studio-timeline-"));
 try {
   await cp(new URL("../../src/ai_studio/web/static", import.meta.url),temp,{recursive:true});
   await writeFile(join(temp,"package.json"),'{"type":"module"}');
-  const {deriveTimeline,deliveryProof,shotProgress}=await import(pathToFileURL(join(temp,"studio-timeline.js")));
+  const ui=await import(pathToFileURL(join(temp,"studio-timeline.js")));
+  assert.equal(ui.shotProgress({}),null,"missing phase and backend projection must not crash");
+  // Exercise every existing stale/invalid evidence case through the real Python
+  // projection, then the JS display. Cache identical observations to avoid
+  // repeatedly launching Python for the same immutable test input.
+  const cache=new Map();
+  const projected=s=>{
+    const body=JSON.stringify(s);
+    if(!cache.has(body)){
+      const code="import json,sys; from ai_studio.web.reads.timeline import timeline_evidence; sys.stdout.write(json.dumps(timeline_evidence(json.load(sys.stdin))))";
+      const python=spawnSync(process.env.AI_STUDIO_TEST_PYTHON??"python",["-c",code],{
+        input:body,encoding:"utf-8",env:{...process.env,PYTHONPATH:fileURLToPath(new URL("../../src",import.meta.url)),PYTHONUTF8:"1"}
+      });
+      assert.equal(python.status,0,python.stderr);
+      cache.set(body,JSON.parse(python.stdout));
+    }
+    return {...s,timeline_evidence:cache.get(body)};
+  };
+  const deriveTimeline=(s,jobs,kind)=>ui.deriveTimeline(projected(s),jobs,kind);
+  const deliveryProof=s=>ui.deliveryProof(projected(s));
+  const shotProgress=(s,stage)=>ui.shotProgress(projected(s),stage);
   const hash="a".repeat(64);
   const comic={kind:"comic",project:{screenplay:{status:"review_required",duration_seconds:150,shots:[{number:1}]},
     production:{director:{phase:"stills"}}},shots:[{shot_id:1,narration:"Hello"}],
@@ -145,6 +166,7 @@ try {
   assert.equal(status(finished,"delivery").state,"complete");
   assert.equal(status(finished,"post").state,"complete");
   assert.equal(shotProgress(finished).go,36);
+  assert.notEqual(ui.deriveTimeline(finished).stages.find(row=>row.id==="video").state,"complete","missing backend projection must not manufacture a GO");
   const rescored=structuredClone(finished);
   rescored.kind="comic";
   rescored.delivery.formal_exports[0].current_soundtrack=true;
@@ -163,6 +185,40 @@ try {
   delete rescored.delivery.formal_exports[0].current_soundtrack;
   delete rescored.delivery.independent[0].current_soundtrack;
   assert.notEqual(status(rescored,"delivery").state,"complete");
+  // A finished MV can have required post-processing on the original takes.
+  // Backend independently verifies the exact same current formal export and final GO.
+  const postReviewed=structuredClone(finished);
+  postReviewed.shot_progress.selection_status="verified";
+  Object.assign(postReviewed.shot_progress,{go_shots:19,postproduction_required_shots:16,review_required_shots:1});
+  postReviewed.shot_progress.shots=shotIds.map((shot_id,i)=>({shot_id,selected:true,current:true,
+    qc_status:i===0?"needs_review":i<20?"pass":"postproduction_required"}));
+  assert.equal(status(postReviewed,"video").state,"complete");
+  assert.match(status(postReviewed,"video").note,/独立.*GO/);
+  assert.match(status(postReviewed,"video").note,/19\/36.*待后期 16.*待审 1/);
+  assert.equal(shotProgress(postReviewed).go,19,"keep the original candidate review counts");
+  for (const adjust of [
+    s=>{s.kind="comic";},
+    s=>{s.kind="unknown";},
+    s=>{s.delivery.independent[0].verified=false;},
+    s=>{s.delivery.independent[0].visual_qc_go=false;},
+    s=>{s.delivery.independent[0].export_id="b".repeat(64);},
+    s=>{s.delivery.independent[0].current_plan=false;},
+    s=>{s.delivery.independent[0].plan_id="b".repeat(64);},
+    s=>{s.delivery.formal_exports[0].verified=false;},
+    s=>{s.delivery.formal_exports[0].current_plan=false;},
+    s=>{s.delivery.formal_exports[0].plan_id="b".repeat(64);},
+    s=>{s.shot_progress.selection_status="multiple_exports";},
+    s=>{s.shot_progress.selected_shots=35;},
+    s=>{s.shot_progress.shots[0].selected=false;},
+    s=>{s.shot_progress.shots[0].qc_status="mismatch";},
+    s=>{s.shot_progress.inflight_shots=1;},
+    s=>{s.shot_progress.failed_shots=1;},
+    s=>{s.shot_progress.pending_shots=1;},
+    s=>{s.shot_progress.needs_repair_shots=1;},
+  ]) {
+    const invalid=structuredClone(postReviewed);adjust(invalid);
+    assert.notEqual(status(invalid,"video").state,"complete");
+  }
   const missingQc=structuredClone(finished);
   missingQc.shot_progress.go_shots=35;missingQc.shot_progress.review_required_shots=1;
   assert.notEqual(status(missingQc,"video").state,"complete");
@@ -231,7 +287,7 @@ try {
   }
   globalThis.document={createElement:tag=>new FakeNode(tag),createTextNode:text=>new FakeNode("#text",text)};
   const {renderDeliveryStage,renderPostprocessStage,renderMonitor}=await import(pathToFileURL(join(temp,"studio-monitor.js")));
-  const ctx={viewer:true,state:{snapshot:finished,projectId:"mv/demo",candidateGroups:new Map(),jobs:[],monitor:null},render(){},refreshNow(){}};
+  const ctx={viewer:true,state:{snapshot:projected(finished),projectId:"mv/demo",candidateGroups:new Map(),jobs:[],monitor:null},render(){},refreshNow(){}};
   const finalView=renderPostprocessStage(ctx);
   assert.match(finalView.textContent,/最终交付 · 独立验收通过/);
   assert.match(finalView.textContent,/正式合成基准/);
@@ -239,14 +295,15 @@ try {
   const walk=(node,tag)=>[...(node.tagName===tag?[node]:[]),...node.children.flatMap(child=>walk(child,tag))];
   assert.equal(walk(finalView,"video").length,1);
   assert.match(walk(finalView,"video")[0].attrs.src,/sha256=/);
-  const blockedCtx={...ctx,state:{...ctx.state,snapshot:blockedCurrent,candidateGroups:new Map()}};
+  const blockedCtx={...ctx,state:{...ctx.state,snapshot:projected(blockedCurrent),candidateGroups:new Map()}};
   assert.match(renderDeliveryStage(blockedCtx).textContent,/当前生产计划存在阻断/);
   assert.match(renderDeliveryStage(blockedCtx).textContent,/已核验历史/);
   const unverified=structuredClone(finished);unverified.delivery.formal_exports[0].verified=false;unverified.delivery.independent[0].verified=false;
-  const unverifiedView=renderPostprocessStage({...ctx,state:{...ctx.state,snapshot:unverified,candidateGroups:new Map()}});
+  const unverifiedView=renderPostprocessStage({...ctx,state:{...ctx.state,snapshot:projected(unverified),candidateGroups:new Map()}});
   assert.match(unverifiedView.textContent,/历史记录 · 尚未核验/);
   assert.equal(walk(unverifiedView,"video").length,0);
   finished.native_jobs=[{shot_id:1,plan_id:hash,attempt_id:"a".repeat(32),state:"submitted",current_plan:true,recoverable:true}];
+  ctx.state.snapshot=projected(finished);
   const monitor=renderMonitor(ctx);
   assert.match(monitor.textContent,/ComfyUI 全局队列/);
   assert.match(monitor.textContent,/本站发起的项目任务/);

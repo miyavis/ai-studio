@@ -157,7 +157,7 @@ class _JobFixture:
         self.addCleanup(store.cleanup)
         self.root = Path(store.name)
         self.write({"kind": "comic", "shots": [{"shot_id": 1, "keyframe_t2i_prompt": "garden"}]})
-        self.manager = jobs.JobManager()
+        self.manager = job_legacy.LegacyJobManager()
 
     def write(self, data):
         (self.root / "project.json").write_text(json.dumps(data), encoding="utf-8")
@@ -169,7 +169,7 @@ class _JobFixture:
     def wait_done(self, job_id, seconds=4):
         until = time.monotonic() + seconds
         while time.monotonic() < until:
-            current = next(item for item in self.manager.status(self.root) if item["job_id"] == job_id)
+            current = next(item for item in jobs.status(self.root) if item["job_id"] == job_id)
             if current["state"] != "running":
                 # Ensure the worker has released its project lease before reuse/cleanup.
                 with storage.claim(self.root, job_records.PROJECT_CLAIM, create=False) as free:
@@ -192,9 +192,9 @@ class JobTests(_JobFixture, unittest.TestCase):
             ack = self.manager.start(self.root, action)
             self.assertEqual(ack["state"], "running")
             self.assertTrue(entered.wait(2))
-            self.assertEqual(self.manager.status(self.root)[0]["state"], "running")
-            with self.assertRaises(jobs.JobConflict):
-                jobs.JobManager().start(self.root, action)
+            self.assertEqual(jobs.status(self.root)[0]["state"], "running")
+            with self.assertRaises(job_legacy.JobConflict):
+                job_legacy.LegacyJobManager().start(self.root, action)
             finish.set()
             result = self.wait_done(ack["job_id"])
         self.assertEqual(result["state"], "succeeded")
@@ -210,13 +210,13 @@ class JobTests(_JobFixture, unittest.TestCase):
         for payload in tests:
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 self.manager.start(self.root, payload)
-        self.assertEqual(self.manager.status(self.root), [])
+        self.assertEqual(jobs.status(self.root), [])
 
     def test_lost_workbench_receipt_is_uncertain_after_restart_without_rerun(self):
         action = self.request("production_render", shot_id=1, plan_id="b"*64)
         job_records.write_start(self.root, "f"*32, action)
         with patch.object(job_actions, "execute") as render:
-            result = jobs.JobManager().status(self.root)[0]
+            result = jobs.status(self.root)[0]
             self.assertEqual(result["state"], "uncertain")
             self.assertEqual(result["error"]["code"], "dispatch_uncertain")
             render.assert_not_called()
@@ -230,7 +230,7 @@ class JobTests(_JobFixture, unittest.TestCase):
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
             try:
                 self.assertEqual(process.stdout.readline().strip(), "1")
-                with self.assertRaises(jobs.JobConflict):
+                with self.assertRaises(job_legacy.JobConflict):
                     self.manager.start(self.root, action)
             finally:
                 process.communicate("\n", timeout=5)
@@ -249,7 +249,7 @@ class JobTests(_JobFixture, unittest.TestCase):
             self.write(project)
             with self.assertRaises(ValueError):
                 self.manager.start(self.root, self.request("quality_render_images", mode="comic"))
-        self.assertEqual(self.manager.status(self.root), [])
+        self.assertEqual(jobs.status(self.root), [])
 
     def test_legacy_launch_loss_blocks_explicit_resend_on_fresher_revision(self):
         data = {"kind": "comic", "quality": {"enabled": True},
@@ -261,7 +261,7 @@ class JobTests(_JobFixture, unittest.TestCase):
         self.write(data | {"title": "new revision"})
         with self.assertRaisesRegex(ValueError, "不会重投"):
             self.manager.start(self.root, self.request("quality_render_images", mode="comic"))
-        self.assertEqual(self.manager.status(self.root)[0]["state"], "uncertain")
+        self.assertEqual(jobs.status(self.root)[0]["state"], "uncertain")
 
     def test_backend_failure_is_not_success_and_exceptions_are_private(self):
         with patch.object(job_actions, "execute", return_value={"status": "failed", "error": "/private/trace"}):
@@ -402,7 +402,7 @@ class NativeJobTests(_JobFixture, unittest.TestCase):
                 job_monitor._QUEUE_CACHE, {"last": -1000.0, "base": None}):
             ack = self.manager.start(self.root, self.request("production_render", shot_id=1, plan_id=pid))
             self.assertTrue(entered.wait(2))
-            current = self.manager.status(self.root)[0]
+            current = jobs.status(self.root)[0]
             release.set()
             terminal = self.wait_done(ack["job_id"])
         self.assertEqual(terminal["state"], "succeeded")
@@ -452,7 +452,7 @@ class LegacyRealEntryTests(_JobFixture, unittest.TestCase):
         with patch("ai_studio.core.comfy.client.queue_prompt", side_effect=AssertionError("legacy POST")):
             with self.assertRaisesRegex(ValueError, "导演台"):
                 self.manager.start(self.root, action)
-        self.assertEqual(self.manager.status(self.root), [])
+        self.assertEqual(jobs.status(self.root), [])
         self.assertFalse((self.root / "keyframes").exists())
 
 

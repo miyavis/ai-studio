@@ -8,7 +8,7 @@ license: Apache-2.0
 
 ## 安装包边界与运行位置
 
-本技能是 Agent 的制作说明，不包含 AI Studio 程序、ComfyUI、模型、FFmpeg、项目或运行凭据。首次使用先定位用户授权的实际 AI Studio 仓库根目录（应含 `pyproject.toml`、`src/ai_studio/`、`workflows/`、`config.json`）；当前工作目录若只是技能安装目录，不可当作生产工程。请先读 [安装和依赖说明](README.md)，在实际仓库与真实 Python 上运行 `python -m ai_studio.cli.production --help`、`python -m ai_studio.cli.comfy_doctor --help` 验证兼容；若软件未安装/不可访问，仅完成创意规划并报告缺项，不假装能够渲染，不未经授权自动安装或下载。已存在作品只访问用户指定工程；以下参考文件是包内文档，不代表其中示例已审批或工作流已加载。
+本技能是 Agent 的制作说明，不包含 AI Studio 程序、ComfyUI、模型、FFmpeg、项目或运行凭据。首次使用先定位用户授权的实际 AI Studio 仓库根目录（应含 `pyproject.toml`、`src/ai_studio/`、`workflows/`、`config.json`）；当前工作目录若只是技能安装目录，不可当作生产工程。请先读 [安装和依赖说明](README.md)，在实际仓库与真实 Python 上运行 `python -m ai_studio.cli.production --help`、`python -m ai_studio.cli.comfy_doctor --help` 验证兼容；`production --help` 优先列常用委托，专项或低层命令以 `production <工程> <COMMAND> --help` 查看准确参数。具体音乐、声音与交付命令按需读 [项目命令参考](references/PROJECT_COMMANDS.md)；若软件未安装/不可访问，仅完成创意规划并报告缺项，不假装能够渲染，不未经授权自动安装或下载。已存在作品只访问用户指定工程；以下参考文件是包内文档，不代表其中示例已审批或工作流已加载。
 
 用户可以只给一句需求，例如“制作一首原创抒情摇滚 MV，讲述两人从相爱到分别，表达遗憾与祝福”。Agent 从意图到交付负责创作、素材、生成、审片和恢复；不让用户手工写 JSON、逐页点击或逐镜审批。
 
