@@ -12,6 +12,7 @@ class WorkbenchReadOnlyBoundary(unittest.TestCase):
         # to dispatch a new job or import the historic action dispatcher.
         code = r'''
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -82,6 +83,8 @@ with tempfile.TemporaryDirectory() as tmp:
     after = {str(p.relative_to(project)):p.read_bytes()
              for p in project.rglob('*') if p.is_file() and p.name != 'claim.lock'}
     assert before == after, 'observation changed historical receipt files'
+    assert importlib.util.find_spec('ai_studio.web.actions.legacy') is None, 'retired action adapter still importable'
+    assert importlib.util.find_spec('ai_studio.web.jobs.legacy') is None, 'retired job adapter still importable'
     assert 'ai_studio.web.actions.service' not in sys.modules
     assert 'ai_studio.web.actions.legacy' not in sys.modules
     assert 'ai_studio.web.jobs.legacy' not in sys.modules

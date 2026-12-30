@@ -1,9 +1,7 @@
-"""Safe explicit post-export planning and offline video derivative jobs."""
+"""Historical derivative receipt validation and read-only status."""
 from __future__ import annotations
 
 from ai_studio.core.asset_tasks.ledger import storage
-from .director import destination_path
-from .project import assert_revision
 
 
 def validate(action):
@@ -17,34 +15,6 @@ def validate(action):
         raise ValueError("补帧方式需符合指定帧率")
     from ai_studio.web.reads.paths import relative
     relative(action["destination"])
-
-
-def _kwargs(root, action):
-    validate(action)
-    return {"profile": action["profile"], "fps": action["fps"], "method": action["method"],
-            "destination": destination_path(root, action["destination"])}
-
-
-def plan_action(root, action):
-    from ai_studio.core.postprocess import plan
-
-    assert_revision(root, action["revision"])
-    result = plan(root, action["export_id"], **_kwargs(root, action))
-    assert_revision(root, action["revision"])
-    return result
-
-
-def render_job(root, action):
-    from ai_studio.core.postprocess import render
-    from ai_studio.web.jobs.actions import _verify_boundary
-
-    def guard():
-        _verify_boundary(root, action)
-
-    guard()
-    result = render(root, action["export_id"], plan_id=action["plan_id"],
-                    _project_claim_held=True, guard_external=guard, **_kwargs(root, action))
-    return result
 
 
 def postprocess_view(root, problems):

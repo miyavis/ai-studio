@@ -1,4 +1,4 @@
-"""Verified legacy still candidate selection and request-bound retries."""
+"""Read-only verification of legacy still candidates and references."""
 from __future__ import annotations
 
 import json
@@ -9,11 +9,9 @@ from ai_studio.core.asset_tasks.ledger import storage
 from ai_studio.core.cache.render import stable_seed, workflow_signature
 from ai_studio.core.comfy.client import BASE_DIR
 from ai_studio.core.review import quality
-from ai_studio.core.review.storyboard import _ordered_shots
 
 from .boundary import checked_optional
 from .edits import _anchor_bootstrap, shot_at
-from .project import ActionConflict, assert_revision
 
 
 _CANDIDATE = re.compile(r'a[0-9]+-v[0-2]-[0-9]+-[a-f0-9]{10}-[a-f0-9]+\Z')
@@ -145,95 +143,3 @@ def _check_seed(store, row, base_seed):
                              stable_seed('quality-variant', base_seed, stage, sid, attempt, slot))
         storage.fail(slot < request['count'] and seed == expected_seed and row.get('reason') == request['reason'],
                      '候选不符合当前尝试的种子、插槽或原因')
-
-def _request_attempt(action):
-    attempt = action['request_attempt']
-    storage.fail(type(attempt) is int and 0 <= attempt < 2**63 - 1, 'request_attempt 无效')
-    return attempt
-
-
-def approve_existing_reference(root, project, action):
-    require_legacy_quality(project)
-    expected_path = storage.relative(project.get('character_ref_image') or 'character_ref.png')
-    actual_path = storage.relative(action['path'])
-    storage.fail(actual_path == expected_path, '只能批准当前声明的工程定妆图或默认 character_ref.png')
-    pin = {'path': actual_path, 'sha256': storage.ident(action['sha256'], 64, '定妆图 SHA-256')}
-    path = checked_optional(root, actual_path)
-    store = quality.CandidateStore(root)
-    _strict_stage(store, 'anchor', 0)
-
-    def guard(record):
-        assert_revision(root, action['revision'])
-        if not project.get('character_ref_image'):
-            storage.fail(store.current('anchor', 0) is None and store.request('anchor', 0)['attempt'] == 0,
-                         '自动生成的定妆图必须通过候选选择和晋升，不能作为手动参考图批准')
-        if record['sha256'] != pin['sha256'] or record['path'] != str(path.resolve()):
-            raise ActionConflict('定妆图文件已变化，请重新查看后批准')
-        storage.image(root, pin)
-
-    store.approve_reference(path, guard=guard, reset_selections=True)
-    return {'status': 'approved', 'reference': pin}
-
-
-def quality_action(root, project, action):
-    require_legacy_quality(project)
-    stage, sid = action['stage'], action['shot_id']
-    storage.fail(stage in quality.STAGES, '候选阶段无效')
-    shot = shot_at(project, sid, anchor=(stage == 'anchor'))
-    store = quality.CandidateStore(root)
-    expected_attempt = _request_attempt(action)
-    _strict_stage(store, stage, sid)
-    if stage == 'anchor':
-        storage.fail(not project.get('character_ref_image'), '外部定妆图不能通过候选操作覆盖')
-        boot = _anchor_bootstrap(project)
-        storage.fail(boot is not None, '当前工程没有可用自动定妆镜头')
-        shot = shot_at(project, boot)
-
-    def current_revision():
-        assert_revision(root, action['revision'])
-
-    def check_attempt(request):
-        if request['attempt'] != expected_attempt:
-            raise ActionConflict('候选请求版本已变化，请刷新后重试')
-
-    if action['type'] == 'quality_retry':
-        def guard():
-            current_revision()
-            check_attempt(store.request(stage, sid))
-
-        request = store.retry(stage, sid, action['reason'], action['count'], action.get('seed'), guard=guard)
-        return {'status': 'retry_registered', 'stage': stage, 'shot_id': sid, 'request': request,
-                'request_attempt': request['attempt']}
-
-    check_reference_paths(root, project, _ordered_shots(project))
-    cid = action['candidate_id']
-    _strict_stage(store, stage, sid, cid)
-    context = storage.ident(action['context'], 24, '候选 context')
-    sha256 = storage.ident(action['sha256'], 64, '候选 SHA-256')
-    ca = action['candidate_attempt']
-    storage.fail(type(ca) is int and 0 <= ca <= expected_attempt, 'candidate_attempt 无效')
-    history = action.get('from_history', False)
-    storage.fail(type(history) is bool, 'from_history 必须是布尔值')
-
-    def guard(row, active, request):
-        current_revision()
-        check_attempt(request)
-        if (active.get('context'), row['context'], row['attempt'], row['sha256']) != (context, context, ca, sha256):
-            raise ActionConflict('候选证据已变化，请刷新并查看图像后重新选择')
-        try:
-            if stage == 'video':
-                from .video import verify_video
-                _check_seed(store, row, verify_video(store, project, shot, row, _verify_still, _selected))
-            else:
-                _verify_still(store, project, shot, row)
-        except (ValueError, OSError, RuntimeError) as exc:
-            raise ActionConflict(str(exc)) from exc
-        current_revision()
-
-    try:
-        row = store.select(stage, sid, cid, from_history=history, guard=guard)
-    except quality.QualityConflict as exc:
-        raise ActionConflict(str(exc)) from exc
-    return {'status': 'selected', 'candidate_id': row['id'], 'context': row['context'],
-            'sha256': row['sha256'], 'candidate_attempt': row['attempt'],
-            'request_attempt': expected_attempt, 'stage': stage, 'shot_id': sid}

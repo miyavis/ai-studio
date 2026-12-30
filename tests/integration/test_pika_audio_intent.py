@@ -7,7 +7,6 @@ from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.fixtures import legacy_mv as run_mv
 
 from ai_studio.core.comfy import client as comfy
 from ai_studio.core.comfy.runner import video_graph
@@ -147,30 +146,6 @@ class PikaAudioIntentTests(unittest.TestCase):
         self.assertNotIn("<Audio 1>", p)
         self.assertNotIn("audio reuse", p)
 
-
-    def test_mv_entry_passes_same_existing_track_to_both_render_paths_and_mux(self):
-        for review in (False, True):
-            with self.subTest(review=review), tempfile.TemporaryDirectory() as tmp, ExitStack() as m:
-                root = Path(tmp)
-                song = root / "existing.flac"
-                song.write_bytes(b"opaque fixture")
-                project = {"review": {"enabled": review}, "h3_backend": "pika_h3_ref2va",
-                           "music": {"duration": 4, "lyrics": "[Instrumental]"},
-                           "shots": [{"shot_id": 1, "duration": 4, "h3_motion_prompt": "Leaves drift."}]}
-                (root / "project.json").write_text(json.dumps(project), encoding="utf-8")
-                m.enter_context(patch.object(run_mv.sys, "argv", ["ai_studio.cli.run_mv", str(root)]))
-                m.enter_context(patch("builtins.input", return_value=""))
-                m.enter_context(patch("ai_studio.core.review.mv.check_review"))
-                for name, result in (("step1_generate_song", True), ("step1c_qc_song", None),
-                                     ("step1b_prepare", (song, [4.0])), ("render_keyframes", {1: "success"})):
-                    m.enter_context(patch.object(run_mv, name, return_value=result))
-                render = m.enter_context(patch.object(run_mv, "render_h3_videos", return_value={1: "success"}))
-                mux = m.enter_context(patch.object(run_mv, "step4_compose"))
-                with redirect_stdout(io.StringIO()):
-                    run_mv._legacy_main()
-                self.assertEqual(render.call_args.kwargs["reference_audio_path"], song)
-                self.assertEqual(render.call_args.kwargs["reference_audio_relation"], {1: "partially_copy"})
-                self.assertEqual(mux.call_args.args[4], song)
 
     def test_mv_offgrid_or_capped_or_truncated_audio_is_only_partially_reused(self):
         for duration in (4.0, 25., 124/24 - .01):

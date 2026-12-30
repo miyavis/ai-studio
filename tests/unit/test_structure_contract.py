@@ -44,7 +44,7 @@ class StructureContractTests(unittest.TestCase):
     def test_windows_launchers_are_grouped(self):
         self.assertEqual(list(ROOT.glob("*.bat")), [])
         scripts = ROOT / "scripts"
-        names = {"启动MV生产", "启动制作控制台", "启动漫剧生产", "检测ComfyUI"}
+        names = {'启动制作控制台', '检测ComfyUI'}
         self.assertEqual({p.stem for p in scripts.glob("*.bat")}, names)
         for name in names:
             self.assertTrue((scripts / (name + ".ps1")).is_file())

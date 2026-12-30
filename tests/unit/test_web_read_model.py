@@ -325,12 +325,13 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertFalse(stale_timing["can_review"])
         self.assertIn("早于", stale_timing["blocked_reasons"][0])
         timing.write_text("[2]", encoding="utf-8")
-        from ai_studio.web.reads.model import load_project
-        from ai_studio.web.actions.legacy import execute_action
-        revision = load_project(self.project)[1]
-        result = execute_action(self.project, {"type": "storyboard_review", "revision": revision})
+        from ai_studio.core.review import quality
+        from ai_studio.web.actions.storyboard import prepare_workbench_storyboard
+        result = prepare_workbench_storyboard(self.project, self.data)
+        with self.assertRaises(quality.QualityPending):
+            quality.ensure_storyboard_review(self.data, self.project, [2])
         frozen = project_snapshot(self.project)["storyboard"]
-        self.assertEqual(frozen["review_id"], result["review_id"])
+        self.assertEqual(frozen["review_id"], result.review_id)
         self.assertEqual(frozen["formal_status"], "awaiting_approval")
         self.assertFalse(frozen["can_review"])
         self.assertFalse((self.project / "output/review/quality/storyboard.json").exists())

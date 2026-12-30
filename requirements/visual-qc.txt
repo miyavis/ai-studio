@@ -1,0 +1,3 @@
+# Optional CPU-only visual translation probes. Install separately from ComfyUI/Torch.
+numpy>=2,<3
+opencv-python-headless>=4.10,<5

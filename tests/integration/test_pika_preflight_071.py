@@ -138,7 +138,8 @@ class PikaPreflightTests(unittest.TestCase):
                      for i in (1, 2)]
             for i in (1, 2):
                 (root / f"{i:03d}.png").write_bytes(b"test fixture (not uploaded)")
-            with patch.object(comfy, "_get_json", return_value=info) as fetch, \
+            with patch.object(comfy, "endpoint", return_value="http://127.0.0.1:8188"), \
+                 patch.object(comfy, "_get_json", return_value=info) as fetch, \
                  patch.object(comfy, "upload_image") as upload, \
                  patch.object(comfy, "queue_prompts") as queue:
                 result = wr.render_h3_videos(wf, shots, root, root, video_mode="pika_ref2va")

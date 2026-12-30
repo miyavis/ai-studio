@@ -101,29 +101,6 @@ def _asset(root, view, start):
     return found[0] if len(found) == 1 else None
 
 
-def dispatch_after_error(root, start):
-    """If native dispatch evidence exists, never convert a post-POST error into a clean block."""
-    kind = start["type"]
-    try:
-        if kind in {"music_render", "music_recover"}:
-            from .music import accepted
-            binding = accepted(root, start)
-            return {**binding, "status": "submitted"} if binding else {"status": "uncertain"}
-        if kind in {"production_render", "production_new_take"}:
-            result = _production(root, {}, start)
-        elif kind == "asset_render":
-            result = _asset(root, {}, start)
-        else:
-            return None
-    except _ERRS:
-        return {"status": "uncertain"}
-    if result is None:
-        return None
-    native, accepted = result
-    status = {"status": "unconfirmed", "attempt_id": native["attempt_id"]}
-    if accepted is not None:
-        status.update(status="submitted", job_id=accepted["job_id"])
-    return status | {key: native[key] for key in ("plan_id", "shot_id", "render_plan_id") if key in native}
 
 
 def add_queue_progress(root, starts, views):

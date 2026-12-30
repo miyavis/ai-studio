@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ENTRY_POINTS = ("production", "review_mv", "review_shots", "run_comic", "run_mv", "storyboard")
+ENTRY_POINTS = ("production", "review_mv", "review_shots", "storyboard")
 
 
 class CliLayoutTests(unittest.TestCase):
@@ -24,18 +24,12 @@ class CliLayoutTests(unittest.TestCase):
     def test_module_commands_can_be_invoked_from_repo_root(self):
         for name in ENTRY_POINTS:
             with self.subTest(name=name):
-                # The production commands use a custom parser: pass an invalid
-                # option rather than letting them start actual generation.
-                pipeline = name in ("run_comic", "run_mv")
-                option = "--invalid-cli-option" if pipeline else "--help"
                 result = subprocess.run(
-                    [sys.executable, "-m", f"ai_studio.cli.{name}", option],
+                    [sys.executable, "-m", f"ai_studio.cli.{name}", "--help"],
                     cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
                 )
-                self.assertEqual(result.returncode, 1 if pipeline else 0, result.stderr + result.stdout)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                 self.assertNotIn("Traceback", result.stderr)
-                if pipeline:
-                    self.assertIn(f"python -m ai_studio.cli.{name}", result.stdout)
 
     def test_production_help_groups_common_and_advanced_without_losing_commands(self):
         from ai_studio.cli.production import main
@@ -69,3 +63,11 @@ class CliLayoutTests(unittest.TestCase):
                     main(["not-a-real-project", command, "--help"])
                 self.assertEqual(run.exception.code, 0)
                 self.assertIn(command, detail.getvalue())
+
+class RetiredEntrypointsTests(unittest.TestCase):
+    def test_old_execution_entrypoints_and_archived_code_are_absent(self):
+        import importlib.util
+        for name in ("run_mv", "run_comic"):
+            self.assertIsNone(importlib.util.find_spec(f"ai_studio.cli.{name}"))
+        for name in ("legacy_mv.py", "legacy_comic.py"):
+            self.assertFalse((ROOT / "tests" / "fixtures" / name).exists())

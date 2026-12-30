@@ -13,7 +13,6 @@ from ai_studio.core.asset_tasks.ledger import storage
 from ai_studio.core.music import storage as music_storage
 from ai_studio.core.music import lora
 from ai_studio.core.postprocess.evidence import fingerprint
-from ai_studio.web.actions import project
 from ai_studio.web.reads import paths
 
 
@@ -58,30 +57,7 @@ class VerifiedFileTests(unittest.TestCase):
         self.assertEqual(size, 4)
         self.assertEqual(digest, hashlib.sha256(raw).hexdigest())
 
-    def test_workbench_atomic_write_returns_updated(self):
-        raw = b'{"title":"old"}'
-        path = self.root / "project.json"
-        path.write_bytes(raw)
-        result = project.write_project(self.root, {"title":"old"}, {"title":"new"},
-                                       raw, hashlib.sha256(raw).hexdigest())
-        self.assertTrue(result["changed"])
-        self.assertEqual(result["status"], "updated")
-        self.assertEqual(paths.document(self.root, "project.json")[0]["title"], "new")
 
-    def test_post_write_uncertain_is_conflict_not_generic_bad_request(self):
-        raw = b'{"title":"old"}'
-        path = self.root / "project.json"
-        path.write_bytes(raw)
-        actual = project.project_bytes
-        def read(root):
-            if b'"new"' in path.read_bytes():
-                raise paths.ReadBoundary("simulated post-replace observation failure")
-            return actual(root)
-        with patch.object(project, "project_bytes", side_effect=read):
-            with self.assertRaisesRegex(project.ActionConflict, "刷新"):
-                project.write_project(self.root, {"title":"old"}, {"title":"new"},
-                                      raw, hashlib.sha256(raw).hexdigest())
-        self.assertEqual(json.loads(path.read_bytes())["title"], "new")
 
     def test_content_change_during_read_is_rejected(self):
         p = self.root / "data.json"

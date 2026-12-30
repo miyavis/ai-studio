@@ -1,6 +1,6 @@
 # AI Studio 本地只读工作台
 
-> 工作台仅供查看。MV 和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。
+> 工作台仅供查看。MV 和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。已退役旧工作台写入及派发适配器；历史回执只读查询保留，任何续作都使用正式生产 CLI，不从工作台重放旧作业。
 
 在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
 
@@ -21,7 +21,7 @@
 
     python -m ai_studio.cli.workbench --projects-root "<STUDIO_DIR>/projects" --port 8765
 
-旧 CLI 不需要 Web 依赖。停止服务器可关闭终端；不等同取消已向 ComfyUI 提交的作业，重新打开后检查现有提交收据再恢复。
+正式生产 CLI 不需要 Web 依赖。停止服务器可关闭终端；不等同取消已向 ComfyUI 提交的作业，重新打开后检查现有提交收据再恢复。
 
 ## 使用流程
 

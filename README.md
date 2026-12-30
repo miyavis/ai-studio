@@ -1,6 +1,6 @@
 # AI 漫剧 / 音乐 MV 导演生产工作室
 
-> 工作台仅供查看。MV 和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。
+> 工作台仅供查看。MV 和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。旧工作台写入及派发执行兼容已退役；历史工程及回执仅供读取，续作通过正式 CLI 核对并迁移原有证据，不重投未确认作业。
 
 本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责查看实际记录；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
 
@@ -16,6 +16,8 @@ MV 和漫剧共用[表演和跨镜状态](docs/ai-studio-director/references/PRO
 2. **Python 3.10+（推荐 3.12）**：可使用独立 Python，或启动器自动查找。优先级为 studio_python → COMFY_PYTHON → aki_python → 当前监听的 Python → 明确安装目录 → PATH → 有界安装目录探测。
 3. **FFmpeg**：在 PATH 中，或安装 `imageio-ffmpeg`（脚本会自动使用其内置二进制）；`ffprobe` 可选，缺失时回退用 FFmpeg 解析媒体时长。
 4. **可选本地 ASR**：按实际音乐分析路线明确配置 `requirements/asr.txt` 与本机 faster-whisper 权重，或导入授权时间字幕；不自动下载、联网安装或切换模型。旧 `mediakit-cli` 掐头去尾及 `edge-tts` 云端兜底属于历史脚本行为，不是当前正式导演默认；缺节点、权重或声音权利时报告缺项，不擅自安装或走云端。
+
+5. **可选视觉质检**：`requirements/visual-qc.txt`（CPU 无界面版 OpenCV 与 NumPy）用于镜头位移分析。仅装入独立 AI Studio 测试环境或专用 `--target` 目录，按需通过进程级 `PYTHONPATH` 启用；不要安装到 ComfyUI/Torch 环境。不安装时继续使用原有 FFmpeg 采样和独立审片。
 
 ## 环境检测
 
@@ -41,19 +43,19 @@ python -m ai_studio.cli.production <工程> status                # 正式导演
 4. `plan/review/approve/render/advance/compose` 及 `take-*` 是现有正式低层接口或明确的原作业核验手段；仅在实际 `--help`、计划与批准素材、音频 SHA/窗口、候选选择和授权满足时使用，不能绕过统一运行器的决策/身份门禁。目标为新文件。Pika H3 按实际批准图和明确声画条件生成，画内对白需绑定批准同源音频与发音窗口；MV 完整选定歌曲用于合成，镜头音频参考仅在确切批准的对应路线上有效，不默认注入全部歌曲切片。pi-H3 I2V/FL2VA 需显式选择，FL2VA 绑定批准真实尾帧；口型、画质仍须实机验收。
    - 漫剧正式成片需要当前候选实际双审、剪辑窗末态与冻结计划一致，并完成所需后期；未通过只能显式 `compose --draft` 产出无声草片，不记正式成片。MV 不强制新增双审。正式导出的字幕随精确选片绑定摘要；中断恢复只接纳原决策、选片、成片和字幕均可核验的证据，不重复渲染。
 
-5. 原 `scripts/启动MV生产.bat`、`scripts/启动漫剧生产.bat`、`ai_studio.cli.run_mv`、`ai_studio.cli.run_comic` 仅用于兼容入口、状态或低层排障参考，不当作新的全自动作品入口。动画本地 Qwen3-TTS 或授权录音核听绑定见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)，可选只读工作台见 [WORKBENCH](docs/ai-studio-director/references/WORKBENCH.md)。
+5. 已退役历史 MV/漫剧批处理及重复启动入口；新作和续作统一使用 `ai_studio.cli.production`，历史项目状态使用 `ai_studio.cli.workbench_status`。动画本地 Qwen3-TTS 或授权录音核听绑定见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)，可选只读工作台见 [WORKBENCH](docs/ai-studio-director/references/WORKBENCH.md)。
 
 `projects/`、模型权重、生成媒体和私人配置不纳入版本管理。保留所有历史候选；只在明确选择新候选时启动新作业，未确认作业先查原服务，不盲目重发。
 
-## 按需功能与兼容说明
+## 按需功能与历史工程说明
 
 ### 原生静帧派生与研究路线（0.9.0）
 
-正式单镜 `render` 重复调用复用候选或报告已提交状态，明确 `new-take` 才重抽；`recover` 只查已记录的原作业 ID。新静帧超分通过 `upscale-plan → upscale-render → upscale-qc → upscale-finish` 派生候选，显式 Kandinsky 2× 原生图（INT8 ConvRot + FLUX VAE，先安装并核对官方权重），不改变已批准的源帧、三模型默认或旧 MV/漫剧入口。ForecastCache 仅提供 `forecast-benchmark` Qwen 研究对照计划，不接入正式路由，不保证提速。详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
+正式单镜 `render` 重复调用复用候选或报告已提交状态，明确 `new-take` 才重抽；`recover` 只查已记录的原作业 ID。新静帧超分通过 `upscale-plan → upscale-render → upscale-qc → upscale-finish` 派生候选，显式 Kandinsky 2× 原生图（INT8 ConvRot + FLUX VAE，先安装并核对官方权重），不改变已批准的源帧或三模型默认。ForecastCache 仅提供 `forecast-benchmark` Qwen 研究对照计划，不接入正式路由，不保证提速。详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
 ### 生图模型策略
 
-新建正式视觉项目默认采用 **Z-Image-Turbo + Fun 2602**，优先使用已安装的 Lite 8 步权重（12GB 显存）；文生图、已批准 pose/depth/canny 控制和原生遮罩修复都使用 Z-Image。新项目从 [主力模板](examples/production-zimage/project.json) 起步，素材任务示例的独立任务亦采用该文生图。多参考图/身份锁定尚无等效 Z-Image 路由，Qwen Image 2.1 + Fun 明确作为研究备用，需独立注册和批准；不得因为主力失败自动回退或牺牲已批准的参考图。**Krea 2 Turbo FP8 美术路线已接入**：新工程的示例镜头 5 明确选 `krea-art`；MV/动画独立素材任务可以选择 `asset-art`，用于概念、封面、氛围和风格探索。Krea 不替换主力，不自动回退，不支持未验证的多参考图或结构控制；商业使用须满足社区许可条件。旧项目数据及已固定 SHA 的历史凭据保留，正式生产统一使用当前导演入口；旧工作流不静默替代新路线。Z-Image 和 Fun 2602 官方标注 Apache-2.0；Qwen 2.1 研究许可不自动允许商用，实际使用的全部权重、素材和模型另核验。**实机（RTX 5070 12GB，432×768）**：三模型文生图均成功，Z-Image 12.0s、Krea 8.0s、Qwen 38.6s；Fun 控制和遮罩修复均能输出，但高强度深度/姿态出现人脸缺陷，需逐镜视觉验收。精准遮罩修复黑区像素完全不变。参见 [模型接入说明及实测记录](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
+新建正式视觉项目默认采用 **Z-Image-Turbo + Fun 2602**，优先使用已安装的 Lite 8 步权重（12GB 显存）；文生图、已批准 pose/depth/canny 控制和原生遮罩修复都使用 Z-Image。新项目从 [主力模板](examples/production-zimage/project.json) 起步，素材任务示例的独立任务亦采用该文生图。多参考图/身份锁定尚无等效 Z-Image 路由，Qwen Image 2.1 + Fun 明确作为研究备用，需独立注册和批准；不得因为主力失败自动回退或牺牲已批准的参考图。 Qwen 身份参考研究优先每位角色单张原始参考，C 多视图仅作疑难候选；影视侧角与严格正交标准、真实 A/B/C 试点结论见正式[导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md#图片提示词与首帧示例)。**Krea 2 Turbo FP8 美术路线已接入**：新工程的示例镜头 5 明确选 `krea-art`；MV/动画独立素材任务可以选择 `asset-art`，用于概念、封面、氛围和风格探索。Krea 不替换主力，不自动回退，不支持未验证的多参考图或结构控制；商业使用须满足社区许可条件。旧项目数据及已固定 SHA 的历史凭据保留，正式生产统一使用当前导演入口；旧工作流不静默替代新路线。Z-Image 和 Fun 2602 官方标注 Apache-2.0；Qwen 2.1 研究许可不自动允许商用，实际使用的全部权重、素材和模型另核验。**实机（RTX 5070 12GB，432×768）**：三模型文生图均成功，Z-Image 12.0s、Krea 8.0s、Qwen 38.6s；Fun 控制和遮罩修复均能输出，但高强度深度/姿态出现人脸缺陷，需逐镜视觉验收。精准遮罩修复黑区像素完全不变。参见 [模型接入说明及实测记录](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
 ### 镜头导演、构图预演与跨镜质检
 

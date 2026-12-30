@@ -1,8 +1,7 @@
-"""Strict workbench action schema and delegation to the existing production gates."""
+"""Historical workbench receipt schema and public result projection."""
 from __future__ import annotations
 
 import math
-from pathlib import Path
 import re
 
 from ai_studio.core.asset_tasks.ledger import storage
@@ -43,11 +42,6 @@ _MESSAGES = {
     "dispatch_uncertain": "任务执行中断或回执缺失；请核对原任务账本和 ComfyUI 历史，不要重投。",
     "submitted": "只确认原作业已提交；请用原尝试 ID 恢复或查询，不要重投。",
 }
-
-
-class StaleJob(ValueError):
-    def __init__(self):
-        super().__init__(_MESSAGES["stale_revision"])
 
 
 def validate_action(action):
@@ -141,130 +135,3 @@ def error_for(code):
 def public_error(error):
     code = error.get("code") if isinstance(error, dict) else None
     return error_for(code) if isinstance(code, str) and code in _MESSAGES else None
-
-
-def classify(result):
-    if not isinstance(result, dict):
-        return "uncertain", None, error_for("dispatch_uncertain")
-    clean = public_result(result)
-    state = _RESULTS.get(clean.get("status"), "uncertain")
-    code = {"blocked": "blocked", "failed": "failed", "needs_review": "review_required",
-            "submitted": "submitted", "uncertain": "dispatch_uncertain"}.get(state)
-    return state, clean, error_for(code) if code else None
-
-
-def _validate_new_take(root, action, *, in_claim=False):
-    from ai_studio.core.production import pipeline
-    rows = pipeline._receipts(root, action["plan_id"], action["shot_id"])
-    if in_claim:
-        # Native render_shot already has its per-shot lock and created its new
-        # started.json. Ignore exactly that new, before-dispatch receipt only.
-        if not rows or rows[-1]["status"] != "interrupted_before_dispatch":
-            raise StaleJob()
-        rows.pop()
-    if (not rows or rows[-1]["attempt_id"] != action["attempt_id"]
-            or rows[-1]["status"] not in {"rendered", "failed"}):
-        raise StaleJob()
-
-
-class _BoundVisualClient:
-    """Recheck the frontend's authored revision under the native dispatch claim."""
-    def __init__(self, root, action):
-        self.root, self.action, self._api = root, action, None
-
-    def _guard(self, *, latest=False):
-        _verify_boundary(self.root, self.action)
-        if latest and self.action["type"] == "production_new_take":
-            _validate_new_take(self.root, self.action, in_claim=True)
-
-    def _local(self):
-        if self._api is None:
-            from ai_studio.core.production.routing import LocalVisualClient
-            self._api = LocalVisualClient()
-        return self._api
-
-    def capabilities(self):
-        self._guard(latest=True)
-        return self._local().capabilities()
-
-    def upload_image(self, path):
-        self._guard(latest=True)
-        return self._local().upload_image(path)
-
-    def submit(self, graph):
-        # The native durable adapter has just recorded its dispatch intent, so
-        # that receipt is now "unconfirmed"; check the prior attempt in earlier
-        # capabilities/upload hooks, and again guard raw bytes here.
-        self._guard()
-        return self._local().submit(graph)
-
-    def wait(self, job):
-        return self._local().wait(job)
-
-    def read_output(self, entry):
-        self._guard()
-        data = self._local().read_output(entry)
-        self._guard()
-        return data
-
-
-def _verify_boundary(root, action):
-    from ai_studio.web.actions.boundary import preflight_mutation
-    from .records import require_revision
-    require_revision(root, action)
-    preflight_mutation(root, action["type"])
-    require_revision(root, action)
-
-
-def _recovery_client(base, root, action):
-    class RevisionBoundHistory(base):
-        def __init__(self):
-            self.prefix = None
-            self._connected = False
-
-        def lookup(self, job):
-            _verify_boundary(root, action)
-            if not self._connected:
-                super().__init__()
-                self._connected = True
-            history = super().lookup(job)
-            _verify_boundary(root, action)
-            return history
-
-        def read_output(self, entry):
-            _verify_boundary(root, action)
-            data = super().read_output(entry)
-            _verify_boundary(root, action)
-            return data
-
-    return RevisionBoundHistory()
-
-
-def execute(root: Path, action: dict):
-    """Dispatch one allowlisted action, never accept a free-form command."""
-    from .records import require_revision
-    require_revision(root, action)
-    kind = action["type"]
-    if kind in {"production_render", "production_new_take"}:
-        from ai_studio.core.production.pipeline import render_shot
-        if kind == "production_new_take":
-            _validate_new_take(root, action)
-        return render_shot(root, action["shot_id"], action["plan_id"],
-                           new_take=(kind == "production_new_take"), client=_BoundVisualClient(root, action))
-    if kind == "production_recover":
-        from ai_studio.core.production.durable import HistoryClient
-        from ai_studio.core.production.shot_recovery import recover_shot
-        return recover_shot(root, action["shot_id"], action["attempt_id"], action["plan_id"],
-                            client=_recovery_client(HistoryClient, root, action))
-    if kind == "asset_render_plan":
-        from ai_studio.core.asset_tasks.render import plan_asset_render
-        return plan_asset_render(root, action["task_id"])
-    if kind == "asset_render":
-        from ai_studio.core.asset_tasks.render import render_asset
-        return render_asset(root, action["task_id"], action["render_plan_id"], client=_BoundVisualClient(root, action))
-    if kind == "asset_recover":
-        from ai_studio.core.asset_tasks.recovery import LocalHistoryClient
-        from ai_studio.core.asset_tasks.render import recover_asset
-        return recover_asset(root, action["task_id"], action["attempt_id"], action["render_plan_id"],
-                             client=_recovery_client(LocalHistoryClient, root, action))
-    raise ValueError("不支持的原生任务")

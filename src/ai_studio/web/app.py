@@ -17,7 +17,6 @@ from starlette.responses import FileResponse, StreamingResponse, JSONResponse, R
 from starlette.staticfiles import StaticFiles
 
 from ai_studio.web.reads import model as read_model
-from ai_studio.web.actions.project import ActionConflict
 from ai_studio.web.jobs.manager import status as job_status, monitor
 from ai_studio.web.jobs.next_actions import next_actions
 from ai_studio.web.http_security import allowed_request, SECURITY_HEADERS
@@ -76,7 +75,7 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
         try:
             return fn(*args)
         except (ValueError, OSError, RuntimeError, TypeError, KeyError) as exc:
-            conflict = isinstance(exc, ActionConflict) or "conflict" in str(exc).lower()
+            conflict = "conflict" in str(exc).lower()
             raise HTTPException(409 if conflict else 400, safe_error(exc)) from exc
 
     @app.get("/")

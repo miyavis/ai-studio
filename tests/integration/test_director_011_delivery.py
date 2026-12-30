@@ -90,13 +90,13 @@ class FakeComfy:
 
 
 class DirectorToolsTests(unittest.TestCase):
-    def test_old_public_launchers_are_read_only(self):
+    def test_public_status_and_review_migration_are_read_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "project.json"
             path.write_text(dump({"shots": []}))
             original = path.read_bytes()
-            for cmd in (["ai_studio.cli.run_mv", str(root)], ["ai_studio.cli.run_comic", str(root)],
+            for cmd in (["ai_studio.cli.production", str(root), "status", "--kind", "mv"], ["ai_studio.cli.production", str(root), "status", "--kind", "comic"],
                         ["ai_studio.cli.review_shots", str(root), "render-images", "--mode", "mv"]):
                 with self.subTest(cmd=cmd):
                     completed = subprocess.run([sys.executable, "-m", *cmd], capture_output=True, timeout=20)

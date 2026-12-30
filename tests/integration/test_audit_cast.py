@@ -14,7 +14,6 @@ from ai_studio.core.prompts import h3 as h3_prompt, lint as prompt_lint
 from ai_studio.core.project import schema as project_validation
 from ai_studio.core.comfy import runner as wr
 from ai_studio.core.review.quality import CandidateStore, QualityPending
-from tests.fixtures import legacy_comic as run_comic
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
 
@@ -210,35 +209,6 @@ class ShotCastPreflightTests(unittest.TestCase):
             p["shots"][0]["speaker"] = "Bob"
             with self.assertRaisesRegex(ValueError, "画外音不能驱动口型"):
                 project_validation.validate_project(p, video_mode="pika_ref2va")
-
-    def test_comic_cli_passes_visible_cast_preflight_and_rejects_empty_lip_sync(self):
-        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
-            root = Path(tmp)
-            project_file = root / "project.json"
-            project_file.write_text(json.dumps(self.project()), encoding="utf-8")
-            stack.enter_context(patch.object(sys, "argv", ["ai_studio.cli.run_comic", str(root)]))
-            stack.enter_context(patch("builtins.input", return_value=""))
-            mocks = {}
-            for name, result in (
-                ("step1_generate_bgm", True), ("step1b_generate_voices", [4.0]),
-                ("render_keyframes", {1: "success"}), ("render_h3_videos", {1: "success"}),
-                ("_write_comic_subtitles", None), ("step4_compose", None),
-            ):
-                mocks[name] = stack.enter_context(patch.object(run_comic, name, return_value=result))
-            with redirect_stdout(io.StringIO()):
-                run_comic._legacy_main()
-            mocks["render_h3_videos"].assert_called_once()
-            mocks["step4_compose"].assert_not_called()
-            for mock in mocks.values():
-                mock.reset_mock()
-            project_file.write_text(json.dumps(self.project(cast=[])), encoding="utf-8")
-            with redirect_stdout(io.StringIO()) as log, self.assertRaises(SystemExit) as exc:
-                run_comic._legacy_main()
-            self.assertEqual(exc.exception.code, 1)
-            self.assertIn("cast=[]", log.getvalue())
-            for mock in mocks.values():
-                mock.assert_not_called()
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -58,10 +58,6 @@ class WorkbenchHttpTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
-    def action(self, action, **fields):
-        body = {"type": action, "revision": self.snapshot()["revision"], **fields}
-        from ai_studio.web.actions.legacy import execute_action
-        return execute_action(self.comic, body)
 
     def test_outline_and_conditional_observation(self):
         params = {"project": "mv/测试"}
@@ -190,9 +186,10 @@ class WorkbenchHttpTest(unittest.TestCase):
         aid=candidate["attempt_id"]
         pending=self.snapshot()
         # Explicit review, then approve: neither action implicitly promotes.
-        review=self.action("asset_review",task_id=hero,attempt_id=aid)
+        from ai_studio.core.asset_tasks.commands import candidate_action
+        review=candidate_action(self.comic,hero,aid,"review")
         ap=review["approval_id"]
-        approval=self.action("asset_approve",task_id=hero,attempt_id=aid,approval_id=ap)
+        approval=candidate_action(self.comic,hero,aid,"approve",ap)
         self.assertNotIn("visual_assets",self.fx.recover())
         reviewed=self.snapshot()
         self.assertNotEqual(reviewed["state_revision"],pending["state_revision"])
@@ -201,7 +198,7 @@ class WorkbenchHttpTest(unittest.TestCase):
                               capture_output=True, text=True, timeout=10, check=True)
         self.assertEqual(json.loads(wait.stdout)["status"], "changed")
         # Explicit promotion uses the original asset ledger and registry gate.
-        self.action("asset_promote",task_id=hero,attempt_id=aid,approval_id=ap,apply=True)
+        candidate_action(self.comic,hero,aid,"promote",ap,apply=True)
         self.assertTrue(self.fx.recover()["visual_assets"]["characters"]["hero"]["references"][0]["approved"])
         from ai_studio.core.asset_tasks.render import plan_asset_render
         self.assertEqual(plan_asset_render(self.comic,ids["book"])["status"],"ready")

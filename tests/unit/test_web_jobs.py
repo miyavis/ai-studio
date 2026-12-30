@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 from ai_studio.cli import workbench_status
 from ai_studio.core.asset_tasks.ledger import storage
-from ai_studio.web.jobs import actions as job_actions, legacy as job_legacy, monitor as job_monitor, progress as job_progress, records as job_records, transport as job_transport, manager as jobs
+from ai_studio.web.jobs import actions as job_actions, monitor as job_monitor, progress as job_progress, records as job_records, manager as jobs
 from ai_studio.web.reads import model as read_model
 from tests.integration import test_asset_commands as asset_fixture
 from tests.integration import test_production_integration as visual_fixture
@@ -96,11 +96,13 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(jobs.monitor()["status"], "unavailable")
             connection.assert_not_called()
 
+
     def test_native_transport_ignores_environment_proxies_and_does_not_follow_redirect(self):
         with self.fake(lambda path: (302, {"Location": "/not-authorized"}, {})) as (requests, base):
             with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": ""},
                             clear=False):
-                with job_transport.native_loopback_transport():
+                from ai_studio.core.comfy.transport import scoped_loopback_transport
+                with scoped_loopback_transport(base):
                     with self.assertRaises(job_monitor.client.ComfyRequestError) as error:
                         job_monitor.client._get_json(base + "/object_info", 0.5, "test", retries=0)
             self.assertEqual(error.exception.status, 302)
@@ -151,238 +153,71 @@ class MonitorTests(unittest.TestCase):
             self.assertIsNone(data["devices"][2]["memory_used_mib"])
 
 
-class _JobFixture:
+class HistoricalReceiptTests(unittest.TestCase):
     def setUp(self):
-        store = tempfile.TemporaryDirectory()
-        self.addCleanup(store.cleanup)
-        self.root = Path(store.name)
-        self.write({"kind": "comic", "shots": [{"shot_id": 1, "keyframe_t2i_prompt": "garden"}]})
-        self.manager = job_legacy.LegacyJobManager()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        (self.root / "project.json").write_text('{"kind":"comic","shots":[]}', encoding="utf-8")
 
-    def write(self, data):
-        (self.root / "project.json").write_text(json.dumps(data), encoding="utf-8")
+    def receipt(self, *, action=None, state=None, result=None, error=None):
+        action = action or {"type":"quality_render_images","mode":"comic",
+                            "revision":"a"*64,"state_revision":"b"*64}
+        row = {"job_id":"f"*32,"type":action["type"],"action":action,
+               "started_at":"2026-01-01T00:00:00+00:00"}
+        directory = self.root / job_records.job_prefix(row["job_id"])
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory/"started.json").write_bytes(storage.encoded(row))
+        if state is not None:
+            (directory/"result.json").write_bytes(storage.encoded({
+                "start_sha256":storage.sha(storage.encoded(row)), "state":state,
+                "finished_at":"2026-01-01T00:01:00+00:00","result":result,"error":error}))
+        return directory
 
-    def request(self, kind, **fields):
-        return {"type": kind, "revision": read_model.load_project(self.root)[1],
-                "state_revision": read_model.state_revision(self.root), **fields}
+    def test_old_running_receipt_without_lock_is_uncertain_and_never_written(self):
+        directory = self.receipt()
+        before = (directory/"started.json").read_bytes()
+        row, = jobs.status(self.root)
+        self.assertEqual(row["state"], "uncertain")
+        self.assertEqual(row["error"]["code"], "dispatch_uncertain")
+        self.assertEqual(before, (directory/"started.json").read_bytes())
+        self.assertFalse((directory/"result.json").exists())
 
-    def wait_done(self, job_id, seconds=4):
-        until = time.monotonic() + seconds
-        while time.monotonic() < until:
-            current = next(item for item in jobs.status(self.root) if item["job_id"] == job_id)
-            if current["state"] != "running":
-                # Ensure the worker has released its project lease before reuse/cleanup.
-                with storage.claim(self.root, job_records.PROJECT_CLAIM, create=False) as free:
-                    if free:
-                        return current
-            time.sleep(0.01)
-        self.fail("bounded fake workbench job did not complete")
+    def test_old_terminal_receipt_scrubs_private_payload(self):
+        self.receipt(state="failed",result={"status":"failed","path":"/private/path","prompt":"PRIVATE"},
+                     error={"code":"failed","message":"sensitive stack trace"})
+        row, = jobs.status(self.root)
+        self.assertEqual(row["state"],"failed")
+        self.assertEqual(row["result"],{"status":"failed"})
+        text = json.dumps(row)
+        for secret in ("/private/path","PRIVATE","sensitive stack trace"):
+            self.assertNotIn(secret,text)
 
+    def test_old_receipt_invalid_schema_and_tamper_are_rejected(self):
+        directory = self.receipt(action={"type":"shell","revision":"a"*64,"state_revision":"b"*64})
+        with self.assertRaises(ValueError):
+            jobs.status(self.root)
+        directory = self.receipt(state="succeeded",result={"status":"ready"})
+        path = directory/"result.json"
+        data = json.loads(path.read_bytes())
+        data["start_sha256"] = "0"*64
+        path.write_bytes(storage.encoded(data))
+        with self.assertRaises(ValueError):
+            jobs.status(self.root)
 
-class JobTests(_JobFixture, unittest.TestCase):
-    def test_nonblocking_cross_manager_conflict_and_completed_result_redaction(self):
-        action = self.request("asset_render_plan", task_id="a"*64)
-        entered, finish = threading.Event(), threading.Event()
-        self.addCleanup(finish.set)
-        def run(root, value):
-            entered.set()
-            self.assertTrue(finish.wait(4))
-            return {"status": "ready", "render_plan_id": "c"*64, "path": "/private/path", "prompt": "PRIVATE"}
-        with patch.object(job_actions, "execute", side_effect=run):
-            ack = self.manager.start(self.root, action)
-            self.assertEqual(ack["state"], "running")
-            self.assertTrue(entered.wait(2))
-            self.assertEqual(jobs.status(self.root)[0]["state"], "running")
-            with self.assertRaises(job_legacy.JobConflict):
-                job_legacy.LegacyJobManager().start(self.root, action)
-            finish.set()
-            result = self.wait_done(ack["job_id"])
-        self.assertEqual(result["state"], "succeeded")
-        self.assertEqual(result["result"], {"status": "ready", "render_plan_id": "c"*64})
-        self.assertTrue(result["started_at"])
-        self.assertTrue(result["finished_at"])
-
-    def test_stale_frontend_revision_and_unsafe_action_are_rejected(self):
-        action = self.request("production_render", shot_id=1, plan_id="b"*64)
-        tests = [action | {"shot_id": True}, action | {"plan_id": "../cmd"},
-                 action | {"command": "python -c fake"}, action | {"type": "shell"},
-                 action | {"revision": "c"*64}, action | {"state_revision": "d"*64}]
-        for payload in tests:
-            with self.subTest(payload=payload), self.assertRaises(ValueError):
-                self.manager.start(self.root, payload)
-        self.assertEqual(jobs.status(self.root), [])
-
-    def test_lost_workbench_receipt_is_uncertain_after_restart_without_rerun(self):
-        action = self.request("production_render", shot_id=1, plan_id="b"*64)
-        job_records.write_start(self.root, "f"*32, action)
-        with patch.object(job_actions, "execute") as render:
-            result = jobs.status(self.root)[0]
-            self.assertEqual(result["state"], "uncertain")
-            self.assertEqual(result["error"]["code"], "dispatch_uncertain")
-            render.assert_not_called()
-
-    def test_subprocess_claim_blocks_job_in_another_process(self):
-        action = self.request("asset_render_plan", task_id="a"*64)
-        code = ("from pathlib import Path; import sys; from ai_studio.core.asset_tasks.ledger import storage;"
-                "\nwith storage.claim(Path(sys.argv[1]),'output/workbench/jobs',create=True) as lock:"
-                "\n print(int(lock),flush=True); sys.stdin.readline()")
-        with subprocess.Popen([sys.executable, "-c", code, str(self.root)], text=True,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            try:
-                self.assertEqual(process.stdout.readline().strip(), "1")
-                with self.assertRaises(job_legacy.JobConflict):
-                    self.manager.start(self.root, action)
-            finally:
-                process.communicate("\n", timeout=5)
-
-    def test_legacy_gate_rejects_dag_formal_and_unapproved_direct_references(self):
-        base = {"kind": "comic", "quality": {"enabled": True},
-                "shots": [{"shot_id": 1, "keyframe_t2i_prompt": "garden"}]}
-        variants = [
-            base | {"production": {"enabled": True}},
-            base | {"production": {"flow": {"mode": "animation"}}},
-            base | {"production": {"asset_tasks": {"enabled": True}}},
-            base | {"character_ref_image": "/path/outside.png"},
-            base | {"shots": [base["shots"][0] | {"visual_ref_image": "images/needs-review.png"}]},
-        ]
-        for project in variants:
-            self.write(project)
-            with self.assertRaises(ValueError):
-                self.manager.start(self.root, self.request("quality_render_images", mode="comic"))
-        self.assertEqual(jobs.status(self.root), [])
-
-    def test_legacy_launch_loss_blocks_explicit_resend_on_fresher_revision(self):
-        data = {"kind": "comic", "quality": {"enabled": True},
-                "shots": [{"shot_id": 1, "keyframe_t2i_prompt": "garden"}]}
-        self.write(data)
-        old = job_records.write_start(self.root, "f"*32,
-                                     self.request("quality_render_images", mode="comic"))
-        job_legacy.launch_marker(self.root, old)
-        self.write(data | {"title": "new revision"})
-        with self.assertRaisesRegex(ValueError, "不会重投"):
-            self.manager.start(self.root, self.request("quality_render_images", mode="comic"))
-        self.assertEqual(jobs.status(self.root)[0]["state"], "uncertain")
-
-    def test_backend_failure_is_not_success_and_exceptions_are_private(self):
-        with patch.object(job_actions, "execute", return_value={"status": "failed", "error": "/private/trace"}):
-            ack = self.manager.start(self.root, self.request("asset_render_plan", task_id="a"*64))
-            result = self.wait_done(ack["job_id"])
-        self.assertEqual(result["state"], "failed")
-        self.assertEqual(result["error"]["code"], "failed")
-        self.assertNotIn("/private", json.dumps(result))
-
-
-class NativeJobTests(_JobFixture, unittest.TestCase):
-    def setUp(self):
-        super().setUp()
-        self.fx = visual_fixture.ProductionIntegrationTests()
-        self.fx.setUp()
-        self.addCleanup(self.fx.doCleanups)
-        self.root = self.fx.root
-
-    def test_real_approval_chain_fake_gpu_success_and_explicit_new_take(self):
-        from ai_studio.core.production import pipeline, routing
-        plan = pipeline.plan_project(self.root)
-        pid = plan["plan_id"]
-        with patch.object(routing, "LocalVisualClient", return_value=self.fx.service):
-            rejected = self.manager.start(self.root, self.request("production_render", shot_id=1, plan_id=pid))
-            self.assertEqual(self.wait_done(rejected["job_id"])["state"], "blocked")
-            self.assertEqual(self.fx.service.jobs, [])
-            pipeline.review_project(self.root, pid)
-            pipeline.review_project(self.root, pid, approve=True)
-            ack = self.manager.start(self.root, self.request("production_render", shot_id=1, plan_id=pid))
-            first = self.wait_done(ack["job_id"])
-            self.assertEqual(first["state"], "succeeded", first)
-            self.assertEqual(len(self.fx.service.jobs), 1)
-            ack = self.manager.start(self.root, self.request("production_new_take", shot_id=1, plan_id=pid,
-                                                           attempt_id=first["result"]["attempt_id"]))
-            second = self.wait_done(ack["job_id"])
-            self.assertEqual(second["state"], "succeeded", second)
-            self.assertEqual(len(self.fx.service.jobs), 2)
-            ack = self.manager.start(self.root, self.request("production_new_take", shot_id=1, plan_id=pid,
-                                                           attempt_id=first["result"]["attempt_id"]))
-            self.assertEqual(self.wait_done(ack["job_id"])["error"]["code"], "stale_revision")
-            self.assertEqual(len(self.fx.service.jobs), 2)
-
-    def test_native_submitted_recovery_gets_original_and_never_resubmits(self):
-        from ai_studio.core.production import durable, pipeline, routing
-        plan = pipeline.plan_project(self.root)
-        pid = plan["plan_id"]
-        pipeline.review_project(self.root, pid)
-        pipeline.review_project(self.root, pid, approve=True)
-        service = self.fx.service
-        api = Mock(wraps=service)
-        api.wait.side_effect = TimeoutError("known original ID, remote completion not yet proven")
-        with patch.object(routing, "LocalVisualClient", return_value=api), patch.object(
-                job_progress, "verified_queue_progress", return_value={}):
-            initial = self.manager.start(self.root, self.request("production_render", shot_id=1, plan_id=pid))
-            original = self.wait_done(initial["job_id"])
-            self.assertEqual(original["state"], "submitted", original)
-        recover = Mock()
-        recover.lookup.return_value = service.wait("mock-prompt-id")
-        recover.read_output.return_value = service.png
-        class FakeHistory:
-            def lookup(self, job):
-                return recover.lookup(job)
-            def read_output(self, entry):
-                return recover.read_output(entry)
-        with patch.object(durable, "HistoryClient", FakeHistory):
-            ack = self.manager.start(self.root, self.request("production_recover", shot_id=1, plan_id=pid,
-                                                           attempt_id=original["result"]["attempt_id"]))
-            result = self.wait_done(ack["job_id"])
-        self.assertEqual(result["state"], "succeeded", result)
-        self.assertEqual(result["result"]["attempt_id"], original["result"]["attempt_id"])
-        recover.lookup.assert_called_once_with("mock-prompt-id")
-        recover.submit.assert_not_called()
-        self.assertEqual(len(service.jobs), 1)
-
-    def test_untrusted_media_alias_introduced_after_preflight_is_never_uploaded(self):
-        from ai_studio.core.production import pipeline, routing
-        pid = pipeline.plan_project(self.root)["plan_id"]
-        pipeline.review_project(self.root,pid)
-        pipeline.review_project(self.root,pid,approve=True)
-        still = self.root/"frame.png"
-        probe = self.root/"can-hardlink"
-        try:
-            os.link(still, probe)
-            probe.unlink()
-        except OSError as exc:
-            self.skipTest(str(exc))
-        fake = Mock(wraps=self.fx.service)
-        def alias_then_return():
-            os.link(still, probe)
-            return self.fx.service.capabilities()
-        fake.capabilities.side_effect = alias_then_return
-        with patch.object(routing,"LocalVisualClient",return_value=fake):
-            ack = self.manager.start(self.root,self.request("production_render",shot_id=1,plan_id=pid))
-            result = self.wait_done(ack["job_id"])
-        self.assertIn(result["state"],{"blocked","failed"},result)
-        fake.upload_image.assert_not_called()
-        fake.submit.assert_not_called()
-
-    def test_real_web_entry_declines_redirected_backend_even_with_proxy_env(self):
-        from ai_studio.core.production import pipeline
-        pid = pipeline.plan_project(self.root)["plan_id"]
-        pipeline.review_project(self.root, pid)
-        pipeline.review_project(self.root, pid, approve=True)
-        # Use the real local visual adapter, with a fake server responding
-        # before upload/prompt. The alternate path must never be contacted.
-        def redirect(path):
-            return 302, {"Location": "/not-approved"}, {}
-        with MonitorTests().fake(redirect) as (requests, _), patch.object(
-                job_monitor.client, "COMFY_OUTPUT_DIR", self.root), patch.dict(
-                os.environ, {"HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": ""}):
-            ack = self.manager.start(self.root, self.request("production_render", shot_id=1, plan_id=pid))
-            final = self.wait_done(ack["job_id"])
-        self.assertIn(final["state"], {"failed", "blocked"}, final)
-        self.assertEqual(requests, [("GET", "/object_info")])
 
     def test_project_progress_matches_durable_binding_without_exposing_other_jobs(self):
         from ai_studio.core.production import pipeline, routing
+        from datetime import datetime, timezone
+        from concurrent.futures import ThreadPoolExecutor
+        fx = visual_fixture.ProductionIntegrationTests()
+        fx.setUp()
+        self.addCleanup(fx.doCleanups)
+        self.root = fx.root
         pid = pipeline.plan_project(self.root)["plan_id"]
         pipeline.review_project(self.root, pid)
         pipeline.review_project(self.root, pid, approve=True)
-        service = self.fx.service
+        service = fx.service
         entered, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
         fake = Mock(wraps=service)
@@ -400,60 +235,24 @@ class NativeJobTests(_JobFixture, unittest.TestCase):
                 job_monitor, "_selected_endpoint", return_value="http://127.0.0.1:9988"), patch.object(
                 job_monitor, "_local_get", side_effect=read_queue), patch.dict(
                 job_monitor._QUEUE_CACHE, {"last": -1000.0, "base": None}):
-            ack = self.manager.start(self.root, self.request("production_render", shot_id=1, plan_id=pid))
-            self.assertTrue(entered.wait(2))
-            current = jobs.status(self.root)[0]
-            release.set()
-            terminal = self.wait_done(ack["job_id"])
-        self.assertEqual(terminal["state"], "succeeded")
-        self.assertEqual(current["state"], "running")
+            directory = self.receipt(action={"type":"production_render","shot_id":1,"plan_id":pid,
+                                            "revision":"a"*64,"state_revision":"b"*64})
+            row = json.loads((directory/"started.json").read_bytes())
+            row["started_at"] = datetime.now(timezone.utc).isoformat()
+            (directory/"started.json").write_bytes(storage.encoded(row))
+            with ThreadPoolExecutor(1) as pool:
+                future = pool.submit(pipeline.render_shot,self.root,1,pid,client=fake)
+                try:
+                    self.assertTrue(entered.wait(2))
+                    current = jobs.status(self.root)[0]
+                finally:
+                    release.set()
+                terminal = future.result(timeout=10)
+        self.assertEqual(terminal["status"], "rendered")
+        self.assertEqual(current["state"], "uncertain")
         self.assertEqual(current["progress"]["status"], "running")
         self.assertIsNone(current["progress"]["node"])
         self.assertNotIn("other-user", json.dumps(current))
-
-
-class BoundaryTests(_JobFixture, unittest.TestCase):
-    def test_hard_links_in_project_inputs_and_nested_projects_block_before_render(self):
-        self.write({"kind":"comic", "shots":[{"shot_id":1}], "visual_assets":{
-            "scenes":{"scene":{"references":[{"approved":True,"path":"refs/place.png"}]}}}})
-        action = self.request("asset_render_plan", task_id="a"*64)
-        (self.root/"refs").mkdir()
-        first = self.root/"place.png"
-        first.write_bytes(b"fixture")
-        try:
-            os.link(first, self.root/"refs/place.png")
-        except OSError as exc:
-            self.skipTest(str(exc))
-        with patch.object(job_actions, "execute") as run:
-            with self.assertRaises(ValueError):
-                self.manager.start(self.root, action | {"state_revision": read_model.state_revision(self.root)})
-            (self.root/"refs/place.png").unlink()
-            (self.root/"refs/place.png").write_bytes(b"independent fixture")
-            (self.root/"refs/project.json").write_text("{}",encoding="utf-8")
-            with self.assertRaises(ValueError):
-                self.manager.start(self.root, action | {"state_revision": read_model.state_revision(self.root)})
-            run.assert_not_called()
-
-    def test_hard_linked_project_is_not_accepted_as_worker_input(self):
-        request = self.request("asset_render_plan", task_id="a"*64)
-        try:
-            os.link(self.root/"project.json", self.root/"other-project.json")
-        except OSError as exc:
-            self.skipTest(str(exc))
-        with self.assertRaises(ValueError):
-            self.manager.start(self.root, request)
-
-
-class LegacyRealEntryTests(_JobFixture, unittest.TestCase):
-    def test_legacy_worker_cannot_submit_or_mint_candidate(self):
-        self.write({"kind": "comic", "quality": {"enabled": True},
-                    "shots": [{"shot_id": 1, "keyframe_t2i_prompt": "garden"}]})
-        action = self.request("quality_render_images", mode="comic")
-        with patch("ai_studio.core.comfy.client.queue_prompt", side_effect=AssertionError("legacy POST")):
-            with self.assertRaisesRegex(ValueError, "导演台"):
-                self.manager.start(self.root, action)
-        self.assertEqual(jobs.status(self.root), [])
-        self.assertFalse((self.root / "keyframes").exists())
 
 
 class AgentTests(unittest.TestCase):

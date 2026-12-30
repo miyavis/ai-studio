@@ -3,8 +3,6 @@ import importlib
 from pathlib import Path
 import unittest
 
-from ai_studio.cli import run_comic, run_mv
-from tests.fixtures import legacy_comic, legacy_mv
 from ai_studio.core.comfy import client
 from ai_studio.core.project import schema
 
@@ -43,21 +41,6 @@ class PackageLayoutTests(unittest.TestCase):
         for category, names in WORKFLOWS.items():
             for name in names:
                 self.assertTrue((ROOT / "workflows" / category / f"{name}.json").is_file())
-        expected = {
-            "ACESTEP_WF_PATH": "audio", "TTS_QWEN3_WF_PATH": "audio",
-            "TTS_QWEN3_CUSTOM_WF_PATH": "audio", "T2I_WF_PATH": "image",
-            "H3_WF_PATH": "video", "H3_PIKA_WF_PATH": "video",
-        }
-        for launcher in (run_comic, run_mv):
-            self.assertTrue(callable(launcher.main))
-            self.assertFalse(hasattr(launcher, '_legacy_main'))
-        for cli in (legacy_comic, legacy_mv):
-            for attr, category in expected.items():
-                if hasattr(cli, attr):
-                    path = getattr(cli, attr)
-                    self.assertEqual(path.parent, ROOT / "workflows" / category)
-                    self.assertTrue(path.is_file())
-
     def test_test_packages_are_discoverable(self):
         self.assertFalse(list((ROOT / "tests").glob("test_*.py")))
         for package in ("unit", "integration"):

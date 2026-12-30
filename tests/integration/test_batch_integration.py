@@ -10,7 +10,6 @@ from ai_studio.core.comfy.runner import video_graph
 from ai_studio.core.comfy.runner import common
 from ai_studio.core.comfy import client as cc
 from ai_studio.core.comfy.runner import render_h3_videos, render_keyframes
-from tests.fixtures import legacy_comic as run_comic
 
 
 WF_DIR = cc.BASE_DIR / "workflows"
@@ -181,92 +180,6 @@ class BatchedVideoTests(unittest.TestCase):
             save_node = next(n for n in captured["tasks"][0][1].values()
                              if n["class_type"] == "SaveVideo")
             self.assertEqual(save_node["inputs"]["filename_prefix"], "video/001_")
-
-
-class BatchedTtsTests(unittest.TestCase):
-    def test_build_workflow_rewrites_linked_text_and_prefix(self):
-        base = json.loads((WF_DIR / "audio" / "tts_qwen3_api.json").read_text(encoding="utf-8"))
-        wf = run_comic._build_qwen3_workflow(base, 3, "台词", "温柔", 123)
-        self.assertEqual(wf["10"]["inputs"]["text"], "台词")
-        self.assertEqual(wf["11"]["inputs"]["text"], "温柔")
-        self.assertEqual(wf["14"]["inputs"]["seed"], 123)
-        self.assertEqual(wf["12"]["inputs"]["filename_prefix"], "audio/tts_003")
-
-    def test_batched_tts_copies_audio_by_key(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            tts_dir, comfy_out = root / "tts", root / "comfy_out"
-            tts_dir.mkdir()
-            (comfy_out / "audio").mkdir(parents=True)
-            (comfy_out / "audio" / "tts_001_00001.flac").write_bytes(b"flac")
-            captured = {}
-
-            def fake_queue(tasks):
-                captured["tasks"] = list(tasks)
-                return {1: {"prompt_id": "p1", "error": None}}
-
-            history = _history("audio", "tts_001_00001.flac", "audio")
-            with patch.object(run_comic, "COMFY_OUTPUT_DIR", comfy_out), \
-                 patch.object(run_comic, "queue_prompts", side_effect=fake_queue), \
-                 patch.object(run_comic, "wait_for_all", return_value={1: {
-                     "status": "success", "prompt_id": "p1", "error": None,
-                     "history": history["p1"],
-                 }}):
-                base = json.loads((WF_DIR / "audio" / "tts_qwen3_api.json").read_text(encoding="utf-8"))
-                outcome = run_comic._qwen3_tts_batch(
-                    base, [(1, "台词", "温柔", 123)], tts_dir
-                )
-            self.assertEqual(outcome, {1: True})
-            self.assertTrue((tts_dir / "voice_001.flac").exists())
-            self.assertEqual(captured["tasks"][0][0], 1)
-
-
-    def test_builder_writes_the_resolved_speaker(self):
-        base = json.loads((WF_DIR / "audio" / "tts_qwen3_custom_api.json").read_text(encoding="utf-8"))
-        wf = run_comic._build_qwen3_workflow(base, 3, "台词", "温柔", 123, "Uncle_Fu")
-        node = next(n for n in wf.values() if n["class_type"] == "Qwen3CustomVoice")
-        self.assertEqual(node["inputs"]["speaker"], "Uncle_Fu")
-
-    def test_voice_stage_forwards_per_speaker_preset(self):
-        # 模板里 speaker 是写死的 Serena；不透明就把旁白也念成女声
-        with tempfile.TemporaryDirectory() as tmp:
-            tts_dir = Path(tmp) / "tts"
-            tts_dir.mkdir()
-            captured = {}
-
-            def fake_batch(base_wf, tasks, out_dir):
-                (out_dir / "voice_001.flac").write_bytes(b"flac")
-                captured["tasks"] = list(tasks)
-                return {task[0]: True for task in tasks}
-
-            project = {"tts_enabled": True, "voice_seed": 880000}
-            shots = [{"shot_id": 1, "duration": 5.0, "speaker": "旁白", "narration": "夜色沉沉。"}]
-            with patch.object(run_comic, "TTS_QWEN3_WF_PATH", WF_DIR / "audio" / "tts_qwen3_custom_api.json"), \
-                 patch.object(run_comic, "_qwen3_tts_batch", side_effect=fake_batch), \
-                 patch.object(run_comic, "media_dur", return_value=3.0), \
-                 patch.object(run_comic, "stage_banner", return_value=""):
-                run_comic.step1b_generate_voices(project, shots, Path(tmp))
-            self.assertEqual(captured["tasks"][0][4], "Uncle_Fu")
-
-    def test_project_voice_presets_override_the_defaults(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tts_dir = Path(tmp) / "tts"
-            tts_dir.mkdir()
-            captured = {}
-
-            def fake_batch(base_wf, tasks, out_dir):
-                (out_dir / "voice_001.flac").write_bytes(b"flac")
-                captured["tasks"] = list(tasks)
-                return {task[0]: True for task in tasks}
-
-            project = {"tts_enabled": True, "voice_presets": {"旁白": "Dylan"}}
-            shots = [{"shot_id": 1, "duration": 5.0, "speaker": "旁白", "narration": "夜色沉沉。"}]
-            with patch.object(run_comic, "TTS_QWEN3_WF_PATH", WF_DIR / "audio" / "tts_qwen3_custom_api.json"), \
-                 patch.object(run_comic, "_qwen3_tts_batch", side_effect=fake_batch), \
-                 patch.object(run_comic, "media_dur", return_value=3.0), \
-                 patch.object(run_comic, "stage_banner", return_value=""):
-                run_comic.step1b_generate_voices(project, shots, Path(tmp))
-            self.assertEqual(captured["tasks"][0][4], "Dylan")
 
 
 if __name__ == "__main__":
