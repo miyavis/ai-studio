@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import stat
 import subprocess
 from urllib.parse import urlsplit
 
@@ -79,16 +80,16 @@ def _candidate_base(root, sid, asset_namespace=None):
     base = root
     parts = ("output", "production", "candidates", str(sid))
     if asset_namespace is not None:
-        import stat
         _need(isinstance(asset_namespace,tuple) and len(asset_namespace)==2
               and all(isinstance(x,str) and _HASH.fullmatch(x) for x in asset_namespace),
               "invalid asset task candidate namespace")
         parts = ("output", "asset_tasks", *asset_namespace, "renders")
     for part in parts:
         base = base / part
-        _need(not base.is_symlink() and (not base.exists() or base.is_dir()), "unsafe candidate output directory")
-        if asset_namespace is not None and base.exists():
+        try:
             info = base.lstat()
-            _need(not getattr(info,"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0),
-                  "unsafe asset task output directory junction")
+        except FileNotFoundError:
+            continue
+        _need(stat.S_ISDIR(info.st_mode) and not (getattr(info, "st_file_attributes", 0)
+              & stat.FILE_ATTRIBUTE_REPARSE_POINT), "unsafe candidate output directory")
     return base

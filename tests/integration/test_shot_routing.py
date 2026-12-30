@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from PIL import Image
 from ai_studio.core.production import routing
+from tests.link_fixtures import linked_path
 
 
 def png(color="red", size=(8, 8)):
@@ -147,7 +148,7 @@ class ShotRoutingTests(unittest.TestCase):
         self.assertEqual(self.plan()["status"], "blocked")
         self.wf["path"] = "graph.json"
         with tempfile.TemporaryDirectory() as external:
-            (self.root / "output").symlink_to(external, target_is_directory=True)
+            linked_path(self.root / "output", external)
             self.assertEqual(self.run_route()["status"], "blocked")
             self.assertEqual(list(Path(external).iterdir()), [])
             self.assertFalse(self.client.graphs)

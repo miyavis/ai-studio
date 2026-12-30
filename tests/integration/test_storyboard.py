@@ -11,6 +11,7 @@ from unittest.mock import patch
 from ai_studio.core.review.storyboard import (build_timeline, continuity_report, export_storyboard,
                              resolve_shot_references, visual_review_key)
 from ai_studio.cli.storyboard import main
+from tests.link_fixtures import linked_path
 
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/z1sAAAAASUVORK5CYII=")
@@ -75,12 +76,9 @@ class StoryboardTests(unittest.TestCase):
     with tempfile.TemporaryDirectory() as outside:
       source = Path(outside) / "secret.png"
       source.write_bytes(PNG)
-      link = self.root / "refs/escape.png"
-      try:
-        link.symlink_to(source)
-      except OSError:
-        self.skipTest("平台不允许符号链接")
-      self.project["visual_assets"]["characters"]["hero"]["references"] = [{"path": "refs/escape.png", "approved": True}]
+      link = linked_path(self.root / "refs/escape.png", source)
+      self.project["visual_assets"]["characters"]["hero"]["references"] = [
+          {"path": link.relative_to(self.root).as_posix(), "approved": True}]
       with self.assertRaisesRegex(ValueError, "超出工程目录"):
         resolve_shot_references(self.project, {"cast": ["hero"]}, self.root)
 

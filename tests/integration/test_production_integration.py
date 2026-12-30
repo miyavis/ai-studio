@@ -13,6 +13,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from ai_studio.cli import production
+from tests.link_fixtures import linked_path
 
 
 def history_for_graph(job, graph, node):
@@ -242,7 +243,7 @@ class ProductionIntegrationTests(unittest.TestCase):
     def test_output_symlink_refused(self):
         pid = self.cli('plan')['plan_id']
         with tempfile.TemporaryDirectory() as external:
-            (self.root/'output').symlink_to(external, target_is_directory=True)
+            linked_path(self.root/'output', external)
             self.cli('review',pid,ok=False)
             self.assertFalse(list(Path(external).iterdir()))
 

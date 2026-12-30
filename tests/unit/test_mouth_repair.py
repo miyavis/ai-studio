@@ -10,6 +10,7 @@ from PIL import Image
 
 from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin
 from ai_studio.core.production.qc import sha256_file
+from tests.link_fixtures import linked_path
 
 
 @unittest.skipUnless(ffmpeg_bin() and ffprobe_bin(), "requires local FFmpeg and ffprobe")
@@ -129,12 +130,11 @@ class MouthRepairTests(unittest.TestCase):
         self.assertEqual("blocked", self._plan()["status"])
 
     def test_rejects_in_project_symlink(self):
-        alias = self.root / "alias.mkv"
-        try:
-            alias.symlink_to(self.patch)
-        except OSError:
-            self.skipTest("creating symlinks not permitted")
-        self.patch_pin["path"] = alias.name
+        source = self.root / "clips" / "patch.mkv"
+        source.parent.mkdir()
+        source.write_bytes(self.patch.read_bytes())
+        alias = linked_path(self.root / "alias.mkv", source)
+        self.patch_pin["path"] = alias.relative_to(self.root).as_posix()
         self.assertEqual("blocked", self._plan()["status"])
 
 

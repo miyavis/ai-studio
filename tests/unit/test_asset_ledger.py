@@ -12,6 +12,7 @@ import unittest
 from PIL import Image
 
 from ai_studio.core.asset_tasks import ledger
+from tests.link_fixtures import linked_path
 
 
 class AssetLedgerTests(unittest.TestCase):
@@ -197,15 +198,12 @@ with ledger.reserve_attempt(sys.argv[1],task,route_id="3"*64,dependency_pins={})
         self.assertFalse((self.root/review["review_path"]).with_name("approved.json").exists())
 
     def test_in_project_symlink_candidates_are_not_trusted(self):
-        alias=self.root/"alias.png"
-        try:
-            alias.symlink_to(self.root/"fixture.png")
-        except OSError as exc:
-            self.skipTest(f"system does not permit symlink fixtures: {exc}")
+        artifact = self.image("images/fixture.png")
+        alias = linked_path(self.root / "alias.png", self.root / artifact["path"])
         with self.reserve() as att:
             with self.assertRaisesRegex(ValueError,"symlink or reparse"):
                 ledger.finish_attempt(self.root,self.task,att["attempt_id"],
-                                      artifact=dict(self.artifact,path="alias.png"))
+                                      artifact=dict(artifact, path=alias.relative_to(self.root).as_posix()))
 
 
 if __name__=="__main__":

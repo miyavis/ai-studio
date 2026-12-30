@@ -14,6 +14,7 @@ from PIL import Image
 from ai_studio.core.review.quality import CandidateStore, QualityPending, approve_storyboard, ensure_storyboard_review
 from ai_studio.core.review.storyboard import export_storyboard
 from tests.integration import test_asset_commands, test_production_integration
+from tests.link_fixtures import linked_path
 from ai_studio.web.reads.model import (
     discover_projects, load_project, observation_revision, open_media, project_outline, project_snapshot, resolve_media,
     resolve_project, state_revision,
@@ -45,12 +46,6 @@ class WorkbenchReadTests(unittest.TestCase):
         media.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (8, 8), color).save(media)
         return media
-
-    def symlink(self, path, target, *, directory=False):
-        try:
-            path.symlink_to(target, target_is_directory=directory)
-        except (NotImplementedError, OSError):
-            self.skipTest("symlinks unavailable on this test host")
 
     def test_outline_is_authored_text_without_media_or_planning(self):
         self.data.update(creative_brief={"story": ["scene one"], "meeting": {"token": "private", "map": "coast"},
@@ -114,11 +109,11 @@ class WorkbenchReadTests(unittest.TestCase):
                 resolve_project(self.projects, path)
 
     def test_project_directory_and_manifest_symlinks(self):
-        self.symlink(self.projects / "mv" / "link", self.project, directory=True)
+        linked_path(self.projects / "mv" / "link", self.project)
         elsewhere = self.sandbox / "elsewhere"
         self.write(elsewhere, self.data)
         (self.projects / "mv" / "other").mkdir()
-        self.symlink(self.projects / "mv" / "other" / "project.json", elsewhere / "project.json")
+        linked_path(self.projects / "mv" / "other" / "project.json", elsewhere / "project.json", fixed_file=True)
         self.assertEqual([row["id"] for row in discover_projects(self.projects)], ["mv/歌曲"])
         for name in ("mv/link", "mv/other"):
             with self.assertRaises(ValueError):
@@ -166,8 +161,8 @@ class WorkbenchReadTests(unittest.TestCase):
 
     def test_media_rejects_symlink_and_hardlink(self):
         source = self.picture("refs/source.png")
-        self.symlink(self.project / "refs" / "regular-looking.png", source)
-        self.symlink(self.project / "assets", source.parent, directory=True)
+        linked_path(self.project / "refs" / "regular-looking.png", source, fixed_file=True)
+        linked_path(self.project / "assets", source.parent)
         hard = self.project / "refs" / "hard.png"
         try:
             os.link(source, hard)
@@ -483,7 +478,7 @@ class WorkbenchReadTests(unittest.TestCase):
         outside = self.sandbox / "outside"
         outside.mkdir()
         (self.project / "output").mkdir()
-        self.symlink(self.project / "output" / "production", outside, directory=True)
+        linked_path(self.project / "output" / "production", outside)
         with patch("ai_studio.core.asset_tasks.flows.plan_flow", side_effect=AssertionError("unsafe reads")):
             overview = project_snapshot(self.project)
         self.assertEqual(overview["production"]["status"], "blocked")
