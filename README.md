@@ -6,7 +6,7 @@
 
 MV 和漫剧共用[表演和跨镜状态](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#表演和跨镜状态)。关键镜可对齐歌曲标记、安排同一时刻的主动作与听者反应。续作直接核对已有质检凭据里的剪出帧观察，不增加制作阶段。
 
-当前正式版本 **0.13.2**。MV 与漫剧共享带节拍标记的表演和跨镜状态；漫剧正式视觉与交付、跨计划复用、字幕和中断恢复仍须真实证据。历史版本、测试数量及未实测范围见 [CHANGELOG.md](CHANGELOG.md)，不把旧版本实测当成当前成片验收。
+当前正式版本 **0.14.0**。MV 与漫剧共享带节拍标记的表演和跨镜状态；漫剧正式视觉与交付、跨计划复用、字幕和中断恢复仍须真实证据。历史版本、测试数量及未实测范围见 [CHANGELOG.md](CHANGELOG.md)，不把旧版本实测当成当前成片验收。
 
 先读 [制作 SKILL](docs/ai-studio-director/SKILL.md)（[安装说明](docs/ai-studio-director/README.md)）。常用授权及各领域命令只在 [项目命令参考](docs/ai-studio-director/references/PROJECT_COMMANDS.md) 维护；详细审批、模型和恢复门禁参见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)，参数见 [导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md)。
 
