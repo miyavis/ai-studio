@@ -3,7 +3,7 @@ name: ai-studio-sound
 description: "AI Studio 声音指导。总导演分派 MV 歌曲与节拍、小短片器乐或歌曲的乐句切点、漫剧音色与实测对白、画面完成后的配乐混音设计时使用。仅给创作和核听建议。"
 metadata:
   parent: "ai-studio-director"
-  version: "0.15.1"
+  version: "0.15.2"
 ---
 
 # 声音指导

@@ -1,6 +1,6 @@
 # ComfyUI 多环境检测与启动参数实测
 
-> 适用于 AI Studio 0.15.1
+> 适用于 AI Studio 0.15.2
 
 在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
 
