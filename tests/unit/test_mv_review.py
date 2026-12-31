@@ -2,26 +2,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ai_studio.core.review.mv import approve, check_review
+from ai_studio.core.review.mv import approve, digest
 
 
 class ReviewTests(unittest.TestCase):
-  def test_approval_tracks_file_content(self):
+  def test_video_approval_cannot_be_written_before_video_exists(self):
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)
-      shots = [{"shot_id": 1}]
-      image = root / "001.png"
-      image.write_bytes(b"first")
-      with self.assertRaises(RuntimeError):
-        check_review(shots, root, root / "review", "images")
-      approve(shots, root, root / "review", "images", [1])
-      check_review(shots, root, root / "review", "images")
-      image.write_bytes(b"changed")
-      with self.assertRaises(RuntimeError):
-        check_review(shots, root, root / "review", "images")
-
-  def test_missing_video_cannot_pass(self):
-    with tempfile.TemporaryDirectory() as tmp:
-      root = Path(tmp)
-      with self.assertRaises(RuntimeError):
-        check_review([{"shot_id": 2}], root, root / "review", "videos")
+      shot, video, review = {"shot_id": 2}, root / "shot_002.mp4", root / "review"
+      marker = review / "videos" / "002.ok"
+      with self.assertRaises(FileNotFoundError):
+        approve([shot], root, review, "videos", [2])
+      self.assertFalse(marker.exists())
+      video.write_bytes(b"reviewed contents")
+      approve([shot], root, review, "videos", [2])
+      self.assertEqual(marker.read_text(encoding="ascii"), digest(video))

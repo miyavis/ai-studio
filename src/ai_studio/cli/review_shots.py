@@ -29,19 +29,8 @@ def main(argv=None):
     retry.add_argument("--count", type=int, default=1)
     retry.add_argument("--seed", type=int)
     sub.add_parser("approve-reference", help="独立批准已存在的 character_ref_image 或 character_ref.png")
-    render = sub.add_parser("render-images", help="旧生成命令，仅提示使用统一导演入口，不生成")
-    render.add_argument("--mode", choices=("mv", "comic"), required=True)
     args = p.parse_args(argv)
     root = args.project if args.project.is_dir() else args.project.parent
-    if args.action == "render-images":
-        from ai_studio.core.production import director_job
-        import json
-        try:
-            status = director_job.director_status(root, kind=args.mode)
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-            status = {"status": "blocked", "error": str(exc)}
-        print(json.dumps(status, ensure_ascii=False, indent=2))
-        return 2
     project = load_json_tolerant(root / "project.json")
     if not enabled(project):
         p.error('请在 project.json 设置 "quality": {"enabled": true}')

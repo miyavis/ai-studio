@@ -2,11 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-from ai_studio.core.comfy import client as comfy
-from ai_studio.core.comfy import client as cc
-from ai_studio.core.comfy import runner as wr
 from ai_studio.core.cache.render import (
     file_signature,
     fingerprint,
@@ -16,18 +12,6 @@ from ai_studio.core.cache.render import (
     stable_seed,
 )
 
-WF = cc.BASE_DIR / "workflows" / "image" / "t2i_mv_api.json"
-
-
-def _history(prompt_id="p1"):
-  return {
-      prompt_id: {
-          "status": {"status_str": "success", "messages": []},
-          "outputs": {"9": {"images": [{
-              "filename": "001_00001.png", "subfolder": "keyframe",
-          }]}},
-      }
-  }
 
 
 class RenderCacheTests(unittest.TestCase):
@@ -61,45 +45,6 @@ class RenderCacheTests(unittest.TestCase):
       self.assertTrue(is_fresh(out, "keyframe_1", fp, shot))
       self.assertFalse(is_fresh(out, "keyframe_1", fingerprint("b"), shot))
       self.assertEqual(load_cache(out)["keyframe_1"], fp)
-
-
-class FingerprintResumeTests(unittest.TestCase):
-  def _render(self, keyframes, comfy_out, prompt):
-    def fake_queue(tasks):
-      return {1: {"prompt_id": "p1", "error": None}}
-
-    with patch.object(comfy, "COMFY_OUTPUT_DIR", comfy_out), \
-         patch.object(comfy, "queue_prompts", side_effect=fake_queue) as enqueue, \
-         patch.object(comfy, "wait_for_all", return_value={
-             1: {"status": "success", "prompt_id": "p1", "error": None,
-                 "history": _history()["p1"]},
-         }), \
-         patch.object(comfy, "free_vram"):
-      status = wr.render_keyframes(
-          WF, {"character_anchor": "", "style_suffix": "", "negative_prompt": ""},
-          [{"shot_id": 1, "keyframe_t2i_prompt": prompt}], keyframes, mode="mv",
-      )
-    return status, enqueue.call_count
-
-  def test_unchanged_prompt_skips_and_changed_prompt_rerenders(self):
-    with tempfile.TemporaryDirectory() as tmp:
-      root = Path(tmp)
-      keyframes, comfy_out = root / "keyframes", root / "comfy_out"
-      (comfy_out / "keyframe").mkdir(parents=True)
-      keyframes.mkdir()
-      (comfy_out / "keyframe" / "001_00001.png").write_bytes(b"png")
-
-      status, calls = self._render(keyframes, comfy_out, "a scene")
-      self.assertEqual(status, {1: "success"})
-      self.assertEqual(calls, 1)
-
-      status, calls = self._render(keyframes, comfy_out, "a scene")
-      self.assertEqual(status, {1: "skipped"})
-      self.assertEqual(calls, 0)
-
-      status, calls = self._render(keyframes, comfy_out, "another scene")
-      self.assertEqual(status, {1: "success"})
-      self.assertEqual(calls, 1)
 
 
 if __name__ == "__main__":

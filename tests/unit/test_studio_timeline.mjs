@@ -309,7 +309,7 @@ try {
   }
   globalThis.document={createElement:tag=>new FakeNode(tag),createTextNode:text=>new FakeNode("#text",text)};
   const {renderDeliveryStage,renderPostprocessStage,renderMonitor}=await import(pathToFileURL(join(temp,"studio-monitor.js")));
-  const ctx={viewer:true,state:{snapshot:projected(finished),projectId:"mv/demo",candidateGroups:new Map(),jobs:[],monitor:null},render(){},refreshNow(){}};
+  const ctx={state:{snapshot:projected(finished),projectId:"mv/demo",candidateGroups:new Map(),jobs:[],monitor:null},render(){},refreshNow(){}};
   const finalView=renderPostprocessStage(ctx);
   assert.match(finalView.textContent,/最终交付 · 独立验收通过/);
   assert.match(finalView.textContent,/正式合成基准/);

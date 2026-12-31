@@ -1,34 +1,30 @@
 """Inspect Pika director payloads using opaque file fixtures and mocked services."""
 import io
-import json
 import tempfile
 import unittest
-from contextlib import ExitStack, redirect_stdout
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 
 from ai_studio.core.comfy import client as comfy
-from ai_studio.core.comfy.runner import video_graph
-from ai_studio.core.comfy.runner import common
+from ai_studio.core.comfy.runner.video_plan import plan_shot
 from ai_studio.core.cache import voice as voice_cache
 from ai_studio.core.prompts import h3, lint as prompt_lint
-from ai_studio.core.comfy import runner as wr
 from ai_studio.core.project import schema as validation
 
-WF = Path(__file__).resolve().parents[2] / "workflows" / "video"
 
 
 class PikaAudioIntentTests(unittest.TestCase):
     def prompt(self, kind="comic", *, line="测试", speaker="A", lip_sync=True,
                cast=None, song_vocals=True, seconds=124/24):
-        with tempfile.TemporaryDirectory() as tmp, ExitStack() as m:
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             frames, output = root / "frames", root / "output"
             frames.mkdir()
             output.mkdir()
-            song, excerpt, voice = [root / n for n in ("song.wav", "slice.wav", "voice.flac")]
-            for f in (frames / "001.png", song, excerpt, voice):
+            song, voice = root / "song.wav", root / "voice.flac"
+            for f in (frames / "001.png", song, voice):
                 f.write_bytes(b"opaque test fixture")
             shot = {"shot_id": 1, "duration": seconds, "h3_motion_prompt": "The camera holds still.",
                     "keyframe_t2i_prompt": "A seated listener.", "narration": line,
@@ -37,31 +33,20 @@ class PikaAudioIntentTests(unittest.TestCase):
                 shot["cast"] = cast
             project = {"shots": [shot], "onscreen_speaker": "A", "character_anchor": "A in a coat",
                        "music": {"lyrics": line if song_vocals and kind == "mv" else "[Instrumental]"}}
-            recorded = []
-            def submit(tasks):
-                recorded.extend(tasks)
-                return {1: {"prompt_id": "test", "error": None}}
-            for owner, name, opts in ((voice_cache, "matching_voice", {"return_value": voice}),
-                               (video_graph, "_slice_pika_audio_reference", {"return_value": excerpt}),
-                               (video_graph, "pika_task_type", {"return_value": "mock"}),
-                               (comfy, "free_vram", {}), (comfy, "upload_image", {"return_value": "ref.png"}),
-                               (comfy, "upload_audio", {"return_value": "ref.wav"}),
-                               (comfy, "queue_prompts", {"side_effect": submit}),
-                               (comfy, "wait_for_all", {"return_value": {1: {"status": "success", "history": {}}}}),
-                               (common, "_copy_videos", {"return_value": True})):
-                m.enter_context(patch.object(owner, name, **opts))
             mv = kind == "mv"
-            with redirect_stdout(io.StringIO()):
-                wr.render_h3_videos(WF / ("h3_pika_ref2va_mv_api.json" if mv else "h3_pika_ref2va_api.json"),
-                                    [shot], frames, output, project=project, video_mode="pika_ref2va",
-                                    reference_audio_path=song if mv else None,
-                                    reference_audio_relation=(h3.pika_mv_audio_relations([shot], [seconds], comfy.FPS)
-                                                              if mv else "reference"))
-            director = next(n for n in recorded[0][1].values() if n["class_type"] == "MiniMaxH3Director")
-            seg = json.loads(director["inputs"]["timeline_data"])["segments"][0]
-            text = seg["prompt"]
-            # The physical audio input and all six prompt fields must agree.
-            self.assertEqual(bool(seg.get("refAudios")), "<Audio 1>" in text)
+            with patch.object(voice_cache, "matching_voice", return_value=voice):
+                plan = plan_shot(
+                    shot, project=project, dur=seconds, video_mode="pika_ref2va",
+                    keyframes_dir=frames, out_dir=output, quality_store=None,
+                    character_anchor=project["character_anchor"], character_ref_path=None,
+                    identity_image_sig="", wf_sig="test", refine_sig="",
+                    reference_audio_path=song if mv else None,
+                    reference_audio_relation=(h3.pika_mv_audio_relations([shot], [seconds], comfy.FPS)
+                                              if mv else "reference"),
+                    shot_audio_offset=0, quiet=True,
+                )
+            text = plan.prompt
+            self.assertEqual(bool(plan.audio_source), "<Audio 1>" in text)
             self.assertEqual([l.rstrip(":") for l in text.splitlines() if l.endswith(":")],
                              ["subject_definitions", "summary", "retention_analysis", "detailed_description"])
             self.assertIn("overall_soundscape:", text)

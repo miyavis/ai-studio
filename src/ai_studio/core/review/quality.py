@@ -2,7 +2,7 @@
 
 All generated candidates are immutable files under output/review/quality;
 a reviewer makes a selection before the canonical asset is materialized.
-Existing projects use their legacy workflow unless quality.enabled is true.
+Historical selections stay readable without the retired batch workflow.
 """
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ from .quality_contract import (
     digest, enabled, preview_settings, wait_message,
 )
 from .quality_frames import (
-    _frame_context, _frame_jobs, _shot_refs, _uses_global_reference,
-    approved_opening, render_frames, save_history, validate_quality_project,
+    _frame_context, _shot_refs, _uses_global_reference,
+    approved_opening, save_history, validate_quality_project,
 )
 from .quality_review import (
     _approve_storyboard, _ensure_storyboard_review, approve_storyboard,

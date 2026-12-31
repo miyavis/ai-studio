@@ -329,7 +329,7 @@ const observerNote = stage => stage.note
   .replace("请重新核对已选择的正式首帧。","正式首帧绑定尚未核验。")
   .replace("请先完成需要的素材依赖与登记。","素材依赖或登记尚未满足。")
   .replace("请核对定稿音轨与实际时间轴。","定稿音轨或实际时间轴尚未核验。");
-export function renderTimeline(model,view,viewer=false) {
+export function renderTimeline(model,view) {
   const {stages,next,readState} = model;
   const viewed = stages.find(row=>row.id===view);
   const comic = stages[0]?.id==="script";
@@ -346,13 +346,13 @@ export function renderTimeline(model,view,viewer=false) {
       e("div",{},e("strong",{},model.filmTitle ?? (comic?"漫剧制作时间线":"MV 制作时间线"))),
       e("div",{className:"timeline-utilities"},
         model.filmTitle ? e("button",{type:"button","data-view":"film-toggle"},model.filmSubtitles?"正式制作记录":"返回小短片") : null,
-        e("button",{type:"button","data-view":"candidates","aria-current":view==="candidates"?"page":undefined},viewer?"候选对比":"集中审核"),
+        e("button",{type:"button","data-view":"candidates","aria-current":view==="candidates"?"page":undefined},"候选对比"),
         e("button",{type:"button","data-view":"monitor","aria-current":view==="monitor"?"page":undefined},"生产监控"))),
     e("ol",{className:"production-rail"},stages.map((stage,index)=>
       e("li",{"data-stage-state":awaiting ? readState : stage.state},
         e("button",{type:"button","data-view":stage.id,"data-stage":stage.id,"aria-current":stage.id===view?"page":undefined,
           "aria-label":stage.label+"，"+(awaiting ? hint : (readState ? hint+" · " : "")+stage.statusText),
-          title:awaiting ? hint : viewer?observerNote(stage):stage.note},
+          title:awaiting ? hint : observerNote(stage)},
           e("span",{className:"stage-icon","aria-hidden":"true"},DISPLAY[stage.id]?.[0] ?? "·"),
           e("strong",{},stage.label),e("small",{className:"stage-subtitle"},subtitles[stage.id] ?? DISPLAY[stage.id]?.[1] ?? ""),
           awaiting ? null : e("small",{className:"stage-state"},stage.state==="complete" ? "✓ " : "",stage.statusText))))),
@@ -360,9 +360,9 @@ export function renderTimeline(model,view,viewer=false) {
       e("strong",{role:"status"},hint),e("small",{},progress),
       readState==="loading" || readState==="recent" ? e("small",{id:"timeline-elapsed","aria-hidden":"true"}) : null) :
     viewed && viewed.id!==next?.id ? e("div",{className:"timeline-viewed"},e("strong",{},"当前查看："+viewed.label+" · "+viewed.statusText),
-      e("small",{},viewer?observerNote(viewed):viewed.note)) : null,
+      e("small",{},observerNote(viewed))) : null,
     next ? e("div",{className:"timeline-next",role:"status"},
-      e("div",{},e("strong",{},viewer?`${model.hasPreview?"正式制作进度":"当前生产状态"}：${next.label} · ${next.statusText}`:`建议下一步：${next.label}`),e("p",{},viewer?observerNote(next):next.note)),
+      e("div",{},e("strong",{},`${model.hasPreview?"正式制作进度":"当前生产状态"}：${next.label} · ${next.statusText}`),e("p",{},observerNote(next))),
       next.id!==view ? e("button",{type:"button","data-view":next.id},"查看") : e("span",{className:"muted"},"正在查看")) : null,
   ].filter(Boolean);
 }

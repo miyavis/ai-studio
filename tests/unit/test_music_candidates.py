@@ -15,7 +15,7 @@ from unittest.mock import patch
 import wave
 
 from ai_studio.core import music
-from ai_studio.core.music import graphs
+from ai_studio.core.music import comfy_api, graphs
 from ai_studio.core.music.config import ROUTES, intent
 
 
@@ -122,6 +122,34 @@ class MusicRouteTests(unittest.TestCase):
                 self.assertEqual(0, graph["8"]["inputs"]["seed"])
                 if ROUTES[route].duration_semantics == "upper_bound":
                     self.assertEqual(["5", 1], graph["7"]["inputs"]["seconds"])
+
+    def test_history_rejects_unrelated_or_malformed_entries_before_hashing(self):
+        prefix = "studio_music_expected"
+        inputs = {"filename_prefix": prefix, "format": "flac"}
+        graph = {graphs.OUTPUT: {"class_type": graphs.OUTPUT_CLASS, "inputs": inputs}}
+        receipt = {"prompt_id": "job", "output_prefix": prefix, "graph_sha256": music.ledger.sha_object(graph)}
+        status = {"completed": True}
+        for name, history in (
+            ("prompt", {"prompt": [0, "job"], "status": status}),
+            ("job", {"prompt": [0, "other", graph], "status": status}),
+            ("graph", {"prompt": [0, "job", []], "status": status}),
+            ("sink", {"prompt": [0, "job", {graphs.OUTPUT: []}], "status": status}),
+            ("class", {"prompt": [0, "job", {graphs.OUTPUT: {"class_type": "PreviewAudio", "inputs": inputs}}],
+                       "status": status}),
+            ("inputs", {"prompt": [0, "job", {graphs.OUTPUT: {"class_type": graphs.OUTPUT_CLASS, "inputs": []}}],
+                        "status": status}),
+            ("prefix", {"prompt": [0, "job", {graphs.OUTPUT: {"class_type": graphs.OUTPUT_CLASS,
+                                                             "inputs": inputs | {"filename_prefix": "other"}}}],
+                        "status": status}),
+            ("format", {"prompt": [0, "job", {graphs.OUTPUT: {"class_type": graphs.OUTPUT_CLASS,
+                                                             "inputs": inputs | {"format": "mp3"}}}],
+                        "status": status}),
+            ("status", {"prompt": [0, "job", graph], "status": []}),
+        ):
+            with self.subTest(name=name), patch.object(comfy_api, "graph_matches", return_value=True) as match:
+                with self.assertRaises(music.MusicError):
+                    comfy_api.history_status(history, receipt)
+                match.assert_not_called()
 
     def test_refuses_uninstalled_weight_and_incompatible_dynamic(self):
         p = intent(_project(), "ace-music-flash", "song")
@@ -266,9 +294,35 @@ class MusicLedgerTests(unittest.TestCase):
         self.assertEqual("unconfirmed", waiting["state"])
         with self.assertRaisesRegex(music.MusicError, "不可重复提交"):
             music.render(self.root, "ace-step-turbo", **kwargs)
-        recovered = music.recover(self.root, waiting["candidate_id"], api=fake)
+        for index in range(63):
+            unrelated = deepcopy(fake.result["test-1"])
+            job = f"unrelated-{index}"
+            unrelated["prompt"][1] = job
+            unrelated["prompt"][2][graphs.OUTPUT]["inputs"]["filename_prefix"] = f"other-{index}"
+            fake.result[job] = unrelated
+        with patch.object(comfy_api, "graph_matches", wraps=comfy_api.graph_matches) as match:
+            recovered = music.recover(self.root, waiting["candidate_id"], api=fake)
         self.assertEqual("ready", recovered["state"])
         self.assertEqual("test-1", recovered["prompt_id"])
+        self.assertEqual(1, len(fake.posts))
+        # Verify the matching history during discovery and again before importing it.
+        self.assertEqual(2, match.call_count)
+        self.assertTrue(all(call.args[0] is fake.result["test-1"]["prompt"][2] for call in match.call_args_list))
+
+    def test_lost_ack_recovery_refuses_two_matching_jobs(self):
+        fake = self._fake(legacy=True)
+        fake.disconnected = True
+        with self.assertRaisesRegex(music.MusicError, "lost acknowledgement"):
+            music.render(self.root, "ace-step-turbo", confirm_original=True, accept_license=True, api=fake)
+        waiting, = music.status(self.root)["candidates"]
+        duplicate = deepcopy(fake.result["test-1"])
+        duplicate["prompt"][1] = "duplicate"
+        fake.result["duplicate"] = duplicate
+        with patch.object(comfy_api, "graph_matches", wraps=comfy_api.graph_matches) as match:
+            with self.assertRaisesRegex(music.MusicError, "无法唯一确认"):
+                music.recover(self.root, waiting["candidate_id"], api=fake)
+        self.assertEqual(2, match.call_count)
+        self.assertEqual("unconfirmed", music.status(self.root)["candidates"][0]["state"])
         self.assertEqual(1, len(fake.posts))
 
     def test_wrong_graph_and_wrong_output_cannot_publish(self):

@@ -10,7 +10,7 @@ HASH = re.compile(r"[0-9a-f]{64}")
 TAKE = re.compile(r"[0-9a-f]{32}")
 ERRORS = (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, IndexError, OverflowError)
 LOCAL_DELIVERY_DIRS = paths.LOCAL_DELIVERY_DIRS
-RECORD_FILES = ("creative-manifest.json", "independent-final-acceptance.json")
+RECORD_FILES = paths.DELIVERY_RECORD_FILES
 MAX_SHOTS = 256
 MAX_EXPORTS = 16
 MAX_VERIFY_BYTES = 512 << 20
@@ -85,11 +85,13 @@ def _independent(root, folder, exports, formal, budget, preview_members):
     from ai_studio.core.postprocess.evidence import EXPORTS
     from ai_studio.core.production.pipeline import _bytes, _sha
 
-    base, _ = paths.checked(root, folder, directory=True)
-    paths.reject_nested(root, folder, directory=True)
-    files = paths.children(base, limit=64 if folder == "output/delivery" else 32)
-    names = {f.name for f in files}
-    if not names.intersection(RECORD_FILES):
+    try:
+        base, _ = paths.checked(root, folder, directory=True)
+        paths.reject_nested(root, folder, directory=True)
+        files = paths.delivery_members(base, folder)
+    except FileNotFoundError:
+        return None
+    if not {f.name for f in files}.intersection(RECORD_FILES):
         return None
     manifest, md = _record(root, f"{folder}/{RECORD_FILES[0]}", budget)
     report, rd = _record(root, f"{folder}/{RECORD_FILES[1]}", budget)
@@ -320,7 +322,7 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
     preview_members = ({row["path"]:row["sha256"] for row in
                         [preview["video"], *(shot["video"] for shot in preview["shots"])]}
                        if preview_status == "verified" else {})
-    independent, issue, limited = [], False, False
+    independent, issue, limit_reason = [], False, None
     for folder in LOCAL_DELIVERY_DIRS:
         try:
             item = _independent(root, folder, rows, formal, budget, preview_members)
@@ -331,17 +333,10 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
                     if timeline_id is not None and item["timeline_id"] != timeline_id:
                         item["current_plan"] = False
                 independent.append(item)
-        except FileNotFoundError:
-            # Missing directory is ordinary; missing member of an existing pair is not.
-            try:
-                base, _ = paths.checked(root, folder, directory=True)
-                issue |= bool({f.name for f in paths.children(base, limit=64 if folder == "output/delivery" else 32)}.intersection(RECORD_FILES))
-            except FileNotFoundError:
-                pass
-            except ERRORS:
-                issue = True
+        except paths.DeliveryEntriesLimit as exc:
+            issue, limit_reason = True, str(exc)
         except DeliveryLimit:
-            issue, limited = True, True
+            issue, limit_reason = True, "独立交付证据超出单文件或总读取预算"
         except ERRORS:
             issue = True
     verified = any(row["verified"] for row in rows)
@@ -349,7 +344,7 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
             "formal_exports": rows, "independent": independent,
             "exports_truncated": len(postprocess.get("exports", [])) > MAX_EXPORTS,
             "independent_status": "verified" if independent else "blocked" if issue else "none",
-            "reason": "独立交付证据超出单文件或总读取预算" if limited else "独立交付证据不完整或发生变化" if issue else None}
+            "reason": (limit_reason or "独立交付证据不完整或发生变化") if issue else None}
 
 
 def permit_independent_media(root, rel, expected_sha256):

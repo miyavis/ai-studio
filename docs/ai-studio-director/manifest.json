@@ -6,7 +6,7 @@
   "snapshot_note": "Repository-contained canonical Agent Skill and technical guides. ROADMAP reference is a portable excerpt of complete repository docs/ROADMAP.md. This directory is documentation, not an installable software distribution.",
   "source_sha256": {
     "docs/ROADMAP.md": "a8fc197c0ce30043c0a6d2116efece7d3e1787b6a739d31776dd5b620454e49e",
-    "README.md": "ca4aeef4446d413eb80577e8445d07cf749fb8a2acf1221db6be93ac50f80d63",
+    "README.md": "aa32ff1da6aa1b98942a16e702aa3017a118af91a5d7d519e9f38cfac54552b4",
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "NOTICE": "7e0abbd34e16368e7bec0da99f405498d161689baab84b3e3b799b8af7c10624",
     "pyproject.toml": "cee77c6290216d748d95cccfdfdee854f4b64b51e589cf6f2ec52d62c7d28a32",

@@ -19,7 +19,7 @@ const snapshot={kind:"mv",project:{production:{director:{phase:"stills"}}},shots
     covers:[entry("preview-cover.png","image")],audio:entry("preview-audio.flac","audio"),
     shots:[{shot_id:1,start_frame:0,end_frame:48,still:entry("preview-still.png","image"),video:entry("preview-clip.mp4","video")}]}},
   candidates:[],music:{status:"ready"}};
-const ctx={viewer:true,state:{snapshot,projectId:"mv/demo",candidateGroups:new Map()},render(){}};
+const ctx={state:{snapshot,projectId:"mv/demo",candidateGroups:new Map()},render(){}};
 const ready={state:"ready",sha256:h,relpath:"song.flac"};
 assert.equal(readyMusicCount({candidates:[ready,{...ready,stale:true},{state:"submitted"},{state:"abandoned"}]}),1);
 for(const kind of ["mv","comic"]){

@@ -265,6 +265,12 @@ def media_kind(rel):
 
 
 LOCAL_DELIVERY_DIRS = ("output/最终交付", "output/delivery")
+DELIVERY_RECORD_FILES = ("creative-manifest.json", "independent-final-acceptance.json")
+_DELIVERY_RAW_LIMIT = 1024
+
+
+class DeliveryEntriesLimit(ReadBoundary):
+    """The total scan or the number of possible delivery members exceeded its limit."""
 
 
 def is_local_delivery_path(rel):
@@ -281,6 +287,27 @@ def is_short_preview_media(rel):
             and parts[2].casefold().startswith("preview-") and media_kind(rel) is not None)
 
 
+def delivery_members(folder, base):
+    """List possible evidence without letting unrelated files consume evidence slots."""
+    limit = 64 if base == "output/delivery" else 32
+    selected = []
+    with os.scandir(folder) as entries:
+        for count, entry in enumerate(entries, 1):
+            if count > _DELIVERY_RAW_LIMIT:
+                raise DeliveryEntriesLimit("独立交付目录超过扫描上限")
+            # Only names are inspected here, with no traversal or file opening.
+            # All MP4s are candidates, including unregistered preview-prefixed names.
+            name = entry.name
+            if (name.casefold() not in (*DELIVERY_RECORD_FILES, "short-preview.json")
+                    and Path(name).suffix.casefold() not in {".mp4", ".srt", ".lrc", ".txt"}
+                    and not is_short_preview_media(f"{base}/{name}")):
+                continue
+            if len(selected) == limit:
+                raise DeliveryEntriesLimit("独立交付目录超过可核验条目上限")
+            selected.append(folder / name)
+    return sorted(selected, key=lambda item: item.name)
+
+
 def local_delivery_observation(root):
     """Only metadata of bounded direct members; never authorize or read their bytes."""
     observations = []
@@ -289,14 +316,7 @@ def local_delivery_observation(root):
             folder, info = checked(root, base, directory=True)
             reject_nested(root, base, directory=True)
             observations.append((base, _version(info)))
-            entries = _entries(folder, limit=64 if base == "output/delivery" else 32)
-            for entry in entries:
-                # Folder contents are never browsable merely because they exist.
-                # Observe direct recognized evidence and possible deliverable media.
-                if (entry.name not in {"creative-manifest.json", "independent-final-acceptance.json", "short-preview.json"}
-                        and Path(entry.name).suffix.lower() not in {".mp4", ".srt", ".lrc", ".txt", ".jpg", ".jpeg", ".png"}
-                        and not is_short_preview_media(base + "/" + entry.name)):
-                    continue
+            for entry in delivery_members(folder, base):
                 rel = relative(base + "/" + entry.name)
                 try:
                     _, member = checked(root, rel)

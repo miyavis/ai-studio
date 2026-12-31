@@ -142,16 +142,22 @@ def checkpoints(root, cid, start, *, submitted=None):
 
 def history_status(history, receipt):
     prompt = history.get("prompt") if isinstance(history, dict) else None
+    identity_error = "历史记录无法证明原音乐作业的图与 ID"
     need(isinstance(prompt, list) and len(prompt) >= 3 and prompt[1] == receipt["prompt_id"]
-         and graph_matches(prompt[2], receipt["graph_sha256"]),
-         "历史记录无法证明原音乐作业的图与 ID")
+         and isinstance(prompt[2], dict), identity_error)
     graph = prompt[2]
+    # Recent history can contain unrelated jobs. Reject them before hashing the
+    # entire graph (including the bounded FLOAT-coercion fallback).
     sink = graph.get(OUTPUT)
-    need(isinstance(sink, dict) and sink.get("class_type") in (OUTPUT_CLASS, LEGACY_OUTPUT_CLASS)
-         and sink.get("inputs", {}).get("filename_prefix") == receipt["output_prefix"]
-         and (sink["class_type"] == LEGACY_OUTPUT_CLASS or sink["inputs"].get("format") == "flac"), "历史记录缺少已绑定音乐输出")
+    sink_class = sink.get("class_type") if isinstance(sink, dict) else None
+    inputs = sink.get("inputs") if isinstance(sink, dict) else None
+    need(sink_class in (OUTPUT_CLASS, LEGACY_OUTPUT_CLASS) and isinstance(inputs, dict)
+         and inputs.get("filename_prefix") == receipt["output_prefix"]
+         and (sink_class == LEGACY_OUTPUT_CLASS or inputs.get("format") == "flac"),
+         "历史记录缺少已绑定音乐输出")
     status = history.get("status")
     need(isinstance(status, dict), "音乐历史记录缺少完成状态")
+    need(graph_matches(graph, receipt["graph_sha256"]), identity_error)
     return status
 
 

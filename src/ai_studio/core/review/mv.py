@@ -1,6 +1,5 @@
-"""Content-addressed review gates for MV images and rendered clips."""
+"""Content-addressed MV approvals and rendered clip previews."""
 import hashlib
-import json
 import subprocess
 from pathlib import Path
 
@@ -19,26 +18,6 @@ def review_items(shots, directory, kind):
   directory = Path(directory)
   pattern = {"images": "{:03d}.png", "tails": "{:03d}_end.png", "videos": "shot_{:03d}.mp4"}[kind]
   return {str(s["shot_id"]): directory / pattern.format(s["shot_id"]) for s in shots}
-
-
-def check_review(shots, directory, review_dir, kind):
-  """Reject missing files and approvals whose content has changed."""
-  review_dir = Path(review_dir) / kind
-  review_dir.mkdir(parents=True, exist_ok=True)
-  items = review_items(shots, directory, kind)
-  missing, pending = [], []
-  for sid, path in items.items():
-    if not path.is_file() or path.stat().st_size == 0:
-      missing.append(sid)
-      continue
-    approval = review_dir / f"{int(sid):03d}.ok"
-    if not approval.is_file() or approval.read_text(encoding="ascii").strip() != digest(path):
-      pending.append(sid)
-  if missing or pending:
-    raise RuntimeError(
-        f"MV {kind} 质检未完成，缺失镜头 {missing}，待检查镜头 {pending}。"
-        "请用 python -m ai_studio.cli.review_mv 查看并批准当前版本后重新启动。"
-    )
 
 
 def approve(shots, directory, review_dir, kind, ids):

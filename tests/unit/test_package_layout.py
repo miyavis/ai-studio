@@ -9,7 +9,7 @@ from ai_studio.core.project import schema
 ROOT = Path(__file__).resolve().parents[2]
 GROUPS = {
     "comfy": ("client", "template", "h3_backend", "h3_grid", "runner"),
-    "project": ("schema", "pipeline"),
+    "project": ("director_init", "director_voice"),
     "production": ("assets", "pipeline", "qc", "finish", "routing"),
     "prompts": ("h3", "lint"),
     "review": ("quality", "storyboard", "mv"),

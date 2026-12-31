@@ -1,6 +1,6 @@
 import {button, element as e, empty, endpoint, eq, list, status, val, reuseMedia} from "./studio-dom.js";
-import {editorModel, renderMedia, renderShots, renderScreenplay} from "./studio-views.js";
-import {assetCandidateActions, renderCandidates} from "./studio-review.js";
+import {renderMedia, renderShots, renderScreenplay} from "./studio-views.js";
+import {renderCandidates} from "./studio-review.js";
 import {renderMonitor, renderVisualStage, renderDeliveryStage, renderPostprocessStage} from "./studio-monitor.js";
 import {renderMusic, renderConcept, renderDialogueStage} from "./studio-music.js";
 import {deriveTimeline, readyMusicCount, renderTimeline} from "./studio-timeline.js";
@@ -9,13 +9,11 @@ import {orderedAssets,assetName} from "./studio-order.js";
 import {filmTimeline, filmStage, filmPreview} from "./studio-short-film.js";
 
 const byId = id => document.getElementById(id);
-// Explicit development/operator UI only; this is not a server permission boundary.
-const viewer = true;
 const browsing = loadBrowsing();
 const state = {
   projects:[], projectId:null, snapshot:null, view:"media", mediaFilter:"all", mediaLimit:36,
-  editorKind:"shot", editorId:null, drafts:new Map(), candidateGroup:null, candidateGroups:new Map(), candidatePair:new Map(),
-  jobs:null, monitor:null, source:null, live:false, writePending:false, projectMessage:null,
+  editorKind:"shot", editorId:null, candidateGroup:null, candidateGroups:new Map(), candidatePair:new Map(),
+  jobs:null, monitor:null, source:null, live:false, projectMessage:null,
   collapsedProjectGroups:new Set(browsing.collapsed), snapshotStale:false, jobsStale:false, monitorStale:false,
 };
 const renders = {script:renderScreenplay, concept:renderConcept, media:renderMedia, music:renderMusic, shots:renderShots,
@@ -79,12 +77,6 @@ function notify(text, tone = "good", owner = null) {
   notice.textContent = text ?? "";
   notice.dataset.tone = tone;
   notice.hidden = !text;
-  const inner = byId("dialog-notice");
-  if (inner) {
-    inner.textContent = text ?? "";
-    inner.dataset.tone = tone;
-    inner.hidden = !text;
-  }
 }
 
 // Browser-only preferences: per-project and per-stage, including the user's
@@ -324,7 +316,7 @@ function renderSummary() {
       e("h1", {}, "选择一个项目查看进度"),
       e("p", {}, "从左侧项目库进入 MV、小短片或漫剧，查看进度、素材、镜头和成片。")),
       e("div", {className:"welcome-steps"},
-        [["01","选择项目"], ["02","预览素材与镜头"], ["03",viewer ? "查看制作进度" : "审核与制作"]].map(([n,label]) =>
+        [["01","选择项目"], ["02","预览素材与镜头"], ["03","查看制作进度"]].map(([n,label]) =>
           e("div", {}, e("span", {"aria-hidden":"true"}, n), e("strong", {}, label)))));
     return;
   }
@@ -383,7 +375,7 @@ function renderNavigation() {
   const scrollLeft=previousProject===state.projectId ? rail?.scrollLeft : prefs()?.rail??0;
   timelineKey = identity;
   const focus=captureFocus(nav);
-  nav.replaceChildren(...renderTimeline(model,state.view,viewer));
+  nav.replaceChildren(...renderTimeline(model,state.view));
   restoreFocus(nav,focus);
   if (stagePicker) {
     const options=[...model.stages,{id:"candidates",label:"候选对比"},{id:"monitor",label:"生产监控"}];
@@ -564,12 +556,6 @@ async function readSnapshot(project = state.projectId, {force = false, showError
       const changed = revisionChanged || !previous || previous.outline || previous.media_revision !== result.media_revision ||
         (result.state_revision ? previous.state_revision !== result.state_revision : !eq(previous, result));
       if (!changed && !request.showError && !wasStale && !previous?.recent) return;
-      if (state.view === "shots" && revisionChanged && previous && !previous.outline) {
-        const draft = draftIfCurrent();
-        if (dirtyKeys(draft).length && draft.revision !== result.revision) {
-          notify("项目版本已更新。你的草稿已保留，核对后可重新保存。", "warn");
-        }
-      }
       const visibleChanged = !previous || previous.outline || (previous.recent && !eq({...previous,recent:undefined},result)) ||
         visibleChange(previous,result,revisionChanged,changed);
       if (visibleChanged) render(true);
@@ -649,7 +635,7 @@ async function readMonitoringOnce(request) {
   state.jobsStale=jobsStale;
   state.monitorStale=monitorStale;
   if (changed) {
-    if (state.view === "monitor" && !dialog.open && !state.writePending) render(true);
+    if (state.view === "monitor" && !dialog.open) render(true);
     else {renderSummary();renderNavigation();}
   }
 }
@@ -759,59 +745,16 @@ async function refreshNow() {
   await Promise.all([readProjects(true),readSnapshot(project, {force:true, showError:true}), readMonitoring(project)]);
 }
 
-function draftKey(model) {return JSON.stringify([state.projectId, model.key]);}
-function dirtyKeys(draft) {
-  return draft ? Object.keys(draft.values).filter(key => draft.values[key] !== draft.origin[key]) : [];
-}
-function draftIfCurrent() {
-  const model = editorModel(state);
-  return model && state.drafts.get(draftKey(model));
-}
-function getDraft(model) {
-  const key = draftKey(model);
-  let current = state.drafts.get(key);
-  if (!current || (current.revision !== state.snapshot?.revision && !dirtyKeys(current).length)) {
-    current = {origin:{...model.values}, values:{...model.values}, revision:state.snapshot.revision};
-    state.drafts.set(key, current);
-  }
-  return current;
-}
-function dropDraft(model) {state.drafts.delete(draftKey(model));}
-function rebaseDraft(model) {
-  const draft = getDraft(model);
-  const touched = Object.fromEntries(dirtyKeys(draft).map(key => [key, draft.values[key]]));
-  draft.origin = {...model.values};
-  draft.values = {...model.values, ...touched};
-  draft.revision = state.snapshot.revision;
-  notify("已以当前项目版本为基准保留草稿。尚未保存。");
-}
-
 function closeDialog() {if (dialog.open) dialog.close();}
 function openDialog(title, children) {
   closeDialog();
   dialog.replaceChildren(
     e("header", {className:"section-head"}, e("h2", {id:"dialog-heading"}, title),
       button("关闭", closeDialog, {"aria-label":"关闭对话框"})),
-    e("div", {id:"dialog-notice", className:"notice", role:"status", hidden:true}),
     e("div", {className:"dialog-body"}, children));
   dialog.showModal();
 }
-function ask(title, description, label, callback) {
-  const confirm = button(label, async () => {
-    confirm.disabled = true;
-    const result = await callback();
-    if (result) closeDialog();
-    else confirm.disabled = false;
-  }, {primary:true});
-  openDialog(title, [e("p", {}, description), e("div", {className:"actions"}, confirm)]);
-}
-
-async function run() {
-  notify("工作台仅供查看，请在对话中告诉 Agent 需要的操作。", "warn");
-  return null;
-}
-
-const ctx = {viewer, state, api, render, notify, run, refreshNow, openDialog, closeDialog, ask, getDraft, dropDraft, rebaseDraft, assetCandidateActions, showShot};
+const ctx = {state, render, refreshNow, openDialog, showShot};
 
 function showShot(id) {
   state.editorKind="shot";

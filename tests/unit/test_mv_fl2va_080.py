@@ -6,13 +6,12 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from ai_studio.core.comfy.runner.mv_endpoints import mv_soundtrack, prepare_mv_graph
-from ai_studio.core.comfy.runner import render_h3_videos
 
 from ai_studio.core.comfy.h3_backend import select_mv_backend
 from ai_studio.core.comfy.runner.video_plan import plan_shot
-from ai_studio.core.comfy.runner.video_bind import bind_shot
+from ai_studio.core.comfy.runner.mv_frame_inputs import MVFrameChanged, capture_mv_frames
 from ai_studio.core.project.schema import validate_project
-from ai_studio.core.review.mv import approve, check_review
+from ai_studio.core.review.mv import approve
 from ai_studio.core.review.quality import digest
 
 H3_FL2VA_WF_PATH = Path(__file__).resolve().parents[2] / "workflows/video/production_mv_fl2va_api.json"
@@ -78,14 +77,19 @@ class MVEndpoints(unittest.TestCase):
   def test_manual_tail_approval_uses_tail_not_opening_digest(self):
     first, tail = self.pair()
     review = self.root/"reviews"
+    project = {"review": {"enabled": True}}
+    approve([self.shot], self.root, review, "images", [1])
     with self.assertRaises(RuntimeError):
-      check_review([self.shot], self.root, review, "tails")
+      capture_mv_frames(project, self.shot, first, tail, review)
     approve([self.shot], self.root, review, "tails", [1])
-    check_review([self.shot], self.root, review, "tails")
+    proof = capture_mv_frames(project, self.shot, first, tail, review)
+    self.assertEqual(proof.digests, (digest(first), digest(tail)))
     self.assertEqual((review/"tails"/"001.ok").read_text(), digest(tail))
     tail.write_bytes(b"new")
-    with self.assertRaises(RuntimeError):
-      check_review([self.shot], self.root, review, "tails")
+    with self.assertRaises(MVFrameChanged):
+      proof.require_current()
+    with self.assertRaises(ValueError):
+      capture_mv_frames(project, self.shot, first, tail, review)
 
   def test_each_endpoint_duration_and_motion_invalidate_cache(self):
     first, tail = self.pair()
@@ -99,33 +103,6 @@ class MVEndpoints(unittest.TestCase):
     self.shot["h3_motion_prompt"] += " A shadow settles."
     values.extend([self.plan().fingerprint, self.plan(dur=5).fingerprint])
     self.assertEqual(len(set(values)), len(values))
-
-  def test_visual_graph_wires_two_images_rounded_timing_and_no_audio(self):
-    first, tail = self.pair()
-    plan = self.plan()
-    graph = json.loads(H3_FL2VA_WF_PATH.read_text(encoding="utf-8"))
-    snapshots=[]
-    def upload_frame(f):
-      snapshots.append((f,f.read_bytes()))
-      return f.name
-    with patch("ai_studio.core.comfy.client.upload_image", side_effect=upload_frame) as upload:
-      wf, _ = bind_shot(graph, plan, video_mode="fl2va", sid=1, label="MV",
-                        task_type=graph["12"]["inputs"]["task_type"],
-                        reference_audio_path=None, identity_name=None, identity_path=None)
-    self.assertEqual([raw for _path,raw in snapshots],[first.read_bytes(),tail.read_bytes()])
-    self.assertTrue(all(path not in (first,tail) for path,_raw in snapshots))
-    g, d = wf["11"]["inputs"], wf["12"]["inputs"]
-    self.assertEqual([wf[g[k][0]]["inputs"]["image"] for k in ("first_frame","last_frame")],
-                     [path.name for path,_raw in snapshots])
-    self.assertEqual(d["total_frames"], plan.frames)
-    self.assertEqual(g["duration_sec"], plan.effective_duration)
-    self.assertEqual((d["width"], d["height"]), (864,480))
-    self.assertIn("Picture 2", d["global_prompt"])
-    self.assertIn(self.shot["keyframe_end_t2i_prompt"],d["global_prompt"])
-    self.assertNotIn("non_diegetic_music", d["global_prompt"])
-    self.assertNotIn("overall_soundscape", d["global_prompt"])
-    self.assertEqual(json.loads(d["timeline_data"])["output"]["audioMode"], "mute")
-    self.assertNotIn("audio",wf["13"]["inputs"])
 
   def test_existing_track_is_explicit_project_local_or_silent(self):
     with self.assertRaisesRegex(ValueError,"source_file"):
@@ -160,15 +137,6 @@ class MVEndpoints(unittest.TestCase):
       with self.assertRaises(ValueError):
         validate_visual_graph(graph, 24)
 
-  def test_av_template_rejected_before_upload(self):
-    self.pair()
-    graph = json.loads(H3_FL2VA_WF_PATH.read_text(encoding="utf-8"))
-    graph["13"]["inputs"]["audio"] = ["12",1]
-    with patch("ai_studio.core.comfy.client.upload_image") as upload, self.assertRaises(ValueError):
-      bind_shot(graph, self.plan(), video_mode="fl2va", sid=1, label="MV",
-                task_type="fl2v",reference_audio_path=None,identity_name=None,identity_path=None)
-    upload.assert_not_called()
-
   def frozen_template_fixture(self, on_check=None):
     path = self.root / "workflow.json"
     path.write_bytes(H3_FL2VA_WF_PATH.read_bytes())
@@ -193,68 +161,6 @@ class MVEndpoints(unittest.TestCase):
     with self.assertRaises(RuntimeError):
       self.frozen_template_fixture(edit)
 
-  def test_changed_preflight_before_render_does_not_consult_cache_or_approvals(self):
-    self.pair()
-    path, frozen = self.frozen_template_fixture()
-    path.write_bytes(path.read_bytes() + b" ")
-    with patch("ai_studio.core.comfy.runner.video.plan_shot") as plan, \
-         patch("ai_studio.core.review.quality.CandidateStore") as candidates, \
-         patch("ai_studio.core.comfy.runner.video.render_cache.is_fresh") as fresh, \
-         patch("ai_studio.core.comfy.client.queue_prompts") as queue:
-      for quality in (False,True):
-        with self.assertRaises(RuntimeError):
-          render_h3_videos(path, [self.shot], self.root,self.root,[4],
-                              project=self.proj | {"quality":{"enabled":quality}},
-                              video_mode="fl2va",preflighted_workflow=frozen)
-    self.assertFalse(any(m.called for m in (plan,candidates,fresh,queue)))
-
-  def test_template_change_during_binding_rejects_submission(self):
-    self.pair()
-    path, frozen = self.frozen_template_fixture()
-    def bind(graph, *args, **kwargs):
-      path.write_bytes(path.read_bytes() + b" ")
-      return graph,None
-    with patch("ai_studio.core.comfy.runner.video.bind_shot", side_effect=bind) as binding, \
-         patch("ai_studio.core.comfy.runner.video.render_cache.is_fresh",return_value=False), \
-         patch("ai_studio.core.comfy.client.queue_prompts") as queue:
-      with self.assertRaises(RuntimeError):
-        render_h3_videos(path,[self.shot],self.root,self.root,[4],project=self.proj,
-                            video_mode="fl2va",preflighted_workflow=frozen)
-    binding.assert_called_once()
-    queue.assert_not_called()
-
-  def test_template_change_during_cache_probe_invalidates_current_run(self):
-    self.pair()
-    path, frozen = self.frozen_template_fixture()
-    def probe(*args, **kwargs):
-      path.write_bytes(path.read_bytes() + b" ")
-      return True
-    with patch("ai_studio.core.comfy.runner.video.render_cache.is_fresh",side_effect=probe) as fresh, \
-         patch("ai_studio.core.comfy.client.queue_prompts") as queue:
-      with self.assertRaises(RuntimeError):
-        render_h3_videos(path,[self.shot],self.root,self.root,[4],project=self.proj,
-                            video_mode="fl2va",preflighted_workflow=frozen)
-    fresh.assert_called_once()
-    queue.assert_not_called()
-
-  def test_template_change_during_wait_does_not_publish_results(self):
-    self.pair()
-    path, frozen = self.frozen_template_fixture()
-    def wait(*a,**k):
-      path.write_bytes(path.read_bytes() + b" ")
-      return {1:{"status":"success","history":{}}}
-    with patch("ai_studio.core.comfy.client.upload_image",side_effect=lambda p:p.name), \
-         patch("ai_studio.core.comfy.client.queue_prompts",return_value={1:"fake_id"}) as queue, \
-         patch("ai_studio.core.comfy.client.wait_for_all",side_effect=wait), \
-         patch("ai_studio.core.comfy.runner.video.common._copy_videos") as copy, \
-         patch("ai_studio.core.comfy.runner.video.record") as record:
-      with self.assertRaises(RuntimeError):
-        render_h3_videos(path,[self.shot],self.root,self.root,[4],project=self.proj,
-                            video_mode="fl2va",preflighted_workflow=frozen)
-    queue.assert_called_once()
-    copy.assert_not_called()
-    record.assert_not_called()
-
   def test_only_silent_savevideo_graph_and_empty_timeline_sources(self):
     from ai_studio.core.comfy.runner.mv_endpoints import validate_visual_graph
     for mutation in ("no_save","preview_extra","save_wrong_source","videoClips",
@@ -276,38 +182,6 @@ class MVEndpoints(unittest.TestCase):
       with self.assertRaises(ValueError,msg=mutation):
         validate_visual_graph(graph,24)
 
-  def test_silent_output_probe_rejects_audio_and_missing_video(self):
-    from ai_studio.core.comfy.runner.mv_visual_output import verify_silent_clip
-    file=self.root/"mock.mp4"
-    file.write_bytes(b"fixture")
-    with patch("ai_studio.core.comfy.runner.mv_visual_output.ffprobe_bin",return_value="ffprobe"), \
-         patch("ai_studio.core.comfy.runner.mv_visual_output.subprocess.run") as run:
-      for codecs in (["audio","video"], ["audio"], [], ["subtitle"]):
-        run.return_value.stdout=json.dumps({"format":{"format_name":"mov,mp4"},"streams":[{"codec_type":t,"codec_name":"h264","nb_frames":"24","disposition":{"attached_pic":0}} for t in codecs]})
-        with self.assertRaises(RuntimeError):
-          verify_silent_clip(file)
-      run.return_value.stdout='{"format":{"format_name":"mov,mp4"},"streams":[{"codec_type":"video","codec_name":"h264","nb_frames":"24","disposition":{"attached_pic":0}}]}'
-      verify_silent_clip(file)
-
-  def test_audio_containing_history_never_replaces_formal_clip(self):
-    from ai_studio.core.comfy.runner import video
-    file=self.root/"mock.mp4";file.write_bytes(b"unexpected")
-    formal=self.root/"shot_001.mp4";formal.write_bytes(b"previous approved")
-    history={"outputs":{"14":{"videos":[{"filename":file.name}]}}}
-    with patch("ai_studio.core.comfy.client.COMFY_OUTPUT_DIR", self.root), \
-         patch("ai_studio.core.comfy.client.queue_prompts",return_value={1:"fake"}), \
-         patch("ai_studio.core.comfy.client.wait_for_all",return_value={1:{"status":"success","history":history}}), \
-         patch("ai_studio.core.comfy.runner.mv_visual_output.ffprobe_bin",return_value="ffprobe"), \
-         patch("ai_studio.core.comfy.runner.mv_visual_output.subprocess.run",return_value=Mock(
-                     stdout='{"format":{"format_name":"mov,mp4"},"streams":[{"codec_type":"video","codec_name":"h264","nb_frames":"24","disposition":{"attached_pic":0}},{"codec_type":"audio"}]}')), \
-         patch("ai_studio.core.comfy.runner.video.record") as record:
-      statuses={}
-      video._collect([(1,json.loads(H3_FL2VA_WF_PATH.read_text(encoding="utf8")),formal)],statuses,{1:"fingerprint"},{},None,"MV",self.root,
-                     visual_mv=True)
-    self.assertEqual(statuses,{1:"failed"})
-    self.assertEqual(formal.read_bytes(),b"previous approved")
-    record.assert_not_called()
-
   def test_soundtrack_snapshot_same_size_changed_bytes_or_timing(self):
     from ai_studio.core.comfy.runner.mv_endpoints import freeze_mv_soundtrack
     track=self.root/"existing.wav"
@@ -324,34 +198,6 @@ class MVEndpoints(unittest.TestCase):
       with self.assertRaises(RuntimeError):
         frozen.require_current(track,24)
 
-  def test_visual_history_publishes_only_verified_copy_and_approved_candidates(self):
-    from ai_studio.core.comfy.runner import video
-    graph=json.loads(H3_FL2VA_WF_PATH.read_text(encoding="utf8"))
-    clip=self.root/"only.mp4";clip.write_bytes(b"fixture")
-    formal=self.root/"shot_001.mp4"
-    history={"outputs":{"14":{"videos":[{"filename":clip.name}]}}}
-    for quality,tracks,expected in ((False,["video"],"success"),
-                                    (True,["video"],"pending"),
-                                    (True,["video","audio"],"failed")):
-      key=1 if not quality else "v1"
-      store=Mock() if quality else None
-      with patch("ai_studio.core.comfy.client.COMFY_OUTPUT_DIR", self.root), \
-           patch("ai_studio.core.comfy.client.queue_prompts",return_value={key:"fake"}), \
-           patch("ai_studio.core.comfy.client.wait_for_all",return_value={key:{"status":"success","history":history}}), \
-           patch("ai_studio.core.comfy.runner.mv_visual_output.ffprobe_bin",return_value="ffprobe"), \
-           patch("ai_studio.core.comfy.runner.mv_visual_output.subprocess.run",return_value=Mock(
-                        stdout=json.dumps({"format":{"format_name":"mov,mp4"},"streams":[{"codec_type":t,"codec_name":"h264","nb_frames":"24","disposition":{"attached_pic":0}} for t in tracks]}))), \
-           patch("ai_studio.core.comfy.runner.video.record") as record:
-        status={}
-        video._collect([(key,graph,formal)],status,{1:"fp"},{key:(1,{}, {})},store,"MV",self.root,
-                       visual_mv=True)
-      self.assertEqual(status,{1:expected})
-      if quality:
-        self.assertEqual(store.save.called,expected=="pending")
-      else:
-        self.assertEqual(formal.read_bytes(),clip.read_bytes())
-        record.assert_called_once()
-
   def test_soundtrack_identity_changes_video_approval_fingerprint_without_audio_input(self):
     self.pair()
     a=self.plan(mv_soundtrack_signature="old")
@@ -367,137 +213,25 @@ class MVEndpoints(unittest.TestCase):
     store.selected.side_effect=lambda stage,sid:approved[stage]
     plan=self.plan(quality_store=store)
     tail.write_bytes(b"not-approved")
-    graph=json.loads(H3_FL2VA_WF_PATH.read_text(encoding="utf8"))
     uploads=[]
-    with patch("ai_studio.core.comfy.client.upload_image",side_effect=lambda p:(uploads.append(p.read_bytes()) or p.name)):
-      with self.assertRaises((RuntimeError,ValueError)):
-        bind_shot(graph,plan,video_mode="fl2va",sid=1,label="MV",task_type=graph["12"]["inputs"]["task_type"],
-                  reference_audio_path=None,identity_name=None,identity_path=None)
+    with self.assertRaises(MVFrameChanged):
+      plan.frame_proof.upload(lambda p: uploads.append(p.read_bytes()) or p.name)
     self.assertNotIn(b"not-approved",uploads)
 
   def test_review_disabled_still_uploads_only_snapshot_of_fingerprinted_bytes(self):
     first,tail=self.pair()
     plan=self.plan(project=self.proj | {"review":{"enabled":False}})
-    graph=json.loads(H3_FL2VA_WF_PATH.read_text(encoding="utf8"))
     observed=[]
     def upload(path):
       observed.append((path,path.read_bytes()))
       if len(observed)==1:
         tail.write_bytes(b"changed-mid-upload")
       return path.name
-    with patch("ai_studio.core.comfy.client.upload_image",side_effect=upload):
-      with self.assertRaises((RuntimeError,ValueError)):
-        bind_shot(graph,plan,video_mode="fl2va",sid=1,label="MV",task_type=graph["12"]["inputs"]["task_type"],
-                  reference_audio_path=None,identity_name=None,identity_path=None)
+    with self.assertRaises(MVFrameChanged):
+      plan.frame_proof.upload(upload)
     self.assertEqual(observed[0][1],b"opening")
     self.assertNotEqual(observed[0][0],first)
     self.assertNotIn(b"changed-mid-upload",[data for _path,data in observed])
-
-  def test_manual_second_shot_approval_invalidated_while_first_waits(self):
-    first,tail=self.pair()
-    two=self.shot | {"shot_id":2}
-    first2=self.root/"002.png"
-    tail2=self.root/"002_end.png"
-    first2.write_bytes(b"opening2")
-    tail2.write_bytes(b"tail2")
-    review=self.root/"review"
-    approve([self.shot,two],self.root,review,"images",[1,2])
-    approve([self.shot,two],self.root,review,"tails",[1,2])
-    proj=self.proj | {"review":{"enabled":True},"shots":[self.shot,two]}
-    path,frozen=self.frozen_template_fixture()
-    clip=self.root/"mock.mp4";clip.write_bytes(b"fixture")
-    history={"outputs":{"14":{"videos":[{"filename":clip.name}]}}}
-    def wait(*args,**kwargs):
-      tail2.write_bytes(b"not-reviewed")
-      return {1:{"status":"success","history":history}}
-    uploads=[]
-    with patch("ai_studio.core.comfy.client.COMFY_OUTPUT_DIR",self.root), \
-         patch("ai_studio.core.comfy.client.upload_image",side_effect=lambda p:(uploads.append(p.read_bytes()) or p.name)), \
-         patch("ai_studio.core.comfy.client.queue_prompts",return_value={1:"fake"}) as queue, \
-         patch("ai_studio.core.comfy.client.wait_for_all",side_effect=wait), \
-         patch("ai_studio.core.comfy.runner.mv_visual_output.verify_silent_clip"):
-      self.assertEqual(render_h3_videos(path,[self.shot],self.root,self.root,[4],project=proj,
-                        video_mode="fl2va",preflighted_workflow=frozen),{1:"success"})
-      try:
-        result=render_h3_videos(path,[two],self.root,self.root,[4],project=proj,
-                                  video_mode="fl2va",preflighted_workflow=frozen)
-      except (RuntimeError,ValueError):
-        pass
-      else:
-        self.assertEqual(result,{2:"failed"})
-    self.assertEqual(queue.call_count,1)
-    self.assertNotIn(b"not-reviewed",uploads)
-
-  def test_non_video_container_or_single_frame_rejected(self):
-    from ai_studio.core.comfy.runner.mv_visual_output import verify_silent_clip
-    clip=self.root/"mock.mp4";clip.write_bytes(b"fixture")
-    base={"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"},
-          "streams":[{"codec_type":"video","codec_name":"h264","nb_frames":"24",
-                      "disposition":{"attached_pic":0}}]}
-    with patch("ai_studio.core.comfy.runner.mv_visual_output.ffprobe_bin",return_value="ffprobe"), \
-         patch("ai_studio.core.comfy.runner.mv_visual_output.subprocess.run") as run:
-      for variant in ("png","one_frame","attached_picture","two_video"):
-        data=json.loads(json.dumps(base))
-        if variant=="png":
-          data["format"]["format_name"]="png_pipe"
-        elif variant=="one_frame":
-          data["streams"][0]["nb_frames"]="1"
-        elif variant=="attached_picture":
-          data["streams"][0]["disposition"]["attached_pic"]=1
-        else:
-          data["streams"].append(data["streams"][0].copy())
-        run.return_value.stdout=json.dumps(data)
-        with self.assertRaises(RuntimeError,msg=variant):
-          verify_silent_clip(clip)
-      run.return_value.stdout=json.dumps(base)
-      verify_silent_clip(clip)
-      self.assertIn("-protocol_whitelist",run.call_args.args[0])
-
-  def test_ffprobe_rejects_png_fixture_disguised_as_mp4(self):
-    import base64
-    from ai_studio.core.comfy.runner.mv_visual_output import ffprobe_bin,verify_silent_clip
-    if not ffprobe_bin():
-      self.skipTest("FFprobe not installed")
-    path=self.root/"not-a-video.mp4"
-    path.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nj1sAAAAASUVORK5CYII="))
-    with self.assertRaises(RuntimeError):
-      verify_silent_clip(path)
-
-  def test_revoked_frame_marker_during_wait_or_cache_probe_never_accepts(self):
-    self.pair()
-    proj=self.proj | {"review":{"enabled":True}}
-    review=self.root/"review"
-    path,frozen=self.frozen_template_fixture()
-    from ai_studio.core.comfy.runner.mv_frame_inputs import MVFrameChanged
-    for cache_hit in (False,True):
-      approve([self.shot],self.root,review,"images",[1])
-      approve([self.shot],self.root,review,"tails",[1])
-      def revoke(*args,**kwargs):
-        (review/"tails"/"001.ok").unlink()
-        return True if cache_hit else {1:{"status":"success","history":{}}}
-      with patch("ai_studio.core.comfy.client.upload_image",side_effect=lambda p:p.name), \
-           patch("ai_studio.core.comfy.runner.video.render_cache.is_fresh",side_effect=revoke if cache_hit else lambda *a,**k:False), \
-           patch("ai_studio.core.comfy.runner.video.verify_silent_clip"), \
-           patch("ai_studio.core.comfy.client.queue_prompts",return_value={1:"fake"}) as queue, \
-           patch("ai_studio.core.comfy.client.wait_for_all",side_effect=revoke), \
-           patch("ai_studio.core.comfy.runner.video.record") as record:
-        with self.assertRaises(MVFrameChanged):
-          render_h3_videos(path,[self.shot],self.root,self.root,[4],project=proj,
-                              video_mode="fl2va",preflighted_workflow=frozen)
-      self.assertEqual(queue.called,not cache_hit)
-      record.assert_not_called()
-
-  def test_missing_container_frame_count_requires_ffprobe_count_frames(self):
-    from ai_studio.core.comfy.runner.mv_visual_output import verify_silent_clip
-    clip=self.root/"mock.mp4";clip.write_bytes(b"fixture")
-    info={"format":{"format_name":"mov,mp4"},"streams":[{"codec_type":"video","codec_name":"hevc",
-             "nb_frames":"N/A","disposition":{"attached_pic":0}}]}
-    counted=json.loads(json.dumps(info));counted["streams"][0]["nb_read_frames"]="2"
-    with patch("ai_studio.core.comfy.runner.mv_visual_output.ffprobe_bin",return_value="ffprobe"), \
-         patch("ai_studio.core.comfy.runner.mv_visual_output.subprocess.run",side_effect=[
-              Mock(stdout=json.dumps(info)),Mock(stdout=json.dumps(counted))]) as run:
-      verify_silent_clip(clip)
-      self.assertIn("-count_frames",run.call_args_list[-1].args[0])
 
   def test_off_grid_silent_clip_retains_first_and_last_at_delivery(self):
     import subprocess

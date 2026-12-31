@@ -96,8 +96,8 @@ class DirectorToolsTests(unittest.TestCase):
             path = root / "project.json"
             path.write_text(dump({"shots": []}))
             original = path.read_bytes()
-            for cmd in (["ai_studio.cli.production", str(root), "status", "--kind", "mv"], ["ai_studio.cli.production", str(root), "status", "--kind", "comic"],
-                        ["ai_studio.cli.review_shots", str(root), "render-images", "--mode", "mv"]):
+            for kind in ("mv", "comic"):
+                cmd = ["ai_studio.cli.production", str(root), "status", "--kind", kind]
                 with self.subTest(cmd=cmd):
                     completed = subprocess.run([sys.executable, "-m", *cmd], capture_output=True, timeout=20)
                     self.assertEqual(completed.returncode, 2, completed.stderr)

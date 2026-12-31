@@ -1,19 +1,16 @@
 """Regression coverage at the workflow boundary; no renderer or generated media."""
-import json
 import io
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack, redirect_stdout
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from ai_studio.core.comfy import client as comfy
-from ai_studio.core.comfy.runner import video_graph
+from ai_studio.core.comfy.runner.video_plan import plan_shot
 from ai_studio.core.prompts import h3 as h3_prompt, lint as prompt_lint
 from ai_studio.core.project import schema as project_validation
-from ai_studio.core.comfy import runner as wr
-from ai_studio.core.review.quality import CandidateStore, QualityPending
+from ai_studio.core.review.quality import CandidateStore, _frame_context
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
 
@@ -26,10 +23,6 @@ class ShotCastTests(unittest.TestCase):
         self.frames, self.out = root / "keyframes", root / "output"
         self.frames.mkdir()
         self.out.mkdir()
-        self.source = root / "fixture.png"
-        self.source.write_bytes(b"mock image")
-        self.movie = root / "fixture.mp4"
-        self.movie.write_bytes(b"mock video")
         self.global_ref = root / "alice.png"
         self.global_ref.write_bytes(b"global identity")
         self.bob_ref = root / "bob.png"
@@ -46,66 +39,42 @@ class ShotCastTests(unittest.TestCase):
         }
         self.store = CandidateStore(root)
         self.store.approve_reference(self.global_ref)
-        self.graphs = {}
-        def submit(items):
-            items = list(items)
-            self.graphs.update(items)
-            return {key: {"prompt_id": str(key)} for key, wf in items}
-        def wait(items, **kwargs):
-            result = {}
-            for key in items:
-                movie = any(n["class_type"] == "MiniMaxH3Director" for n in self.graphs[key].values())
-                group, file = ("videos", self.movie) if movie else ("images", self.source)
-                result[key] = {"status": "success", "history": {"outputs": {"node": {
-                    group: [{"filename": file.name, "subfolder": ""}]}}}}
-            return result
-        stack = ExitStack()
-        self.addCleanup(stack.close)
-        for owner, name, opts in ((comfy, "queue_prompts", {"side_effect": submit}),
-                           (comfy, "wait_for_all", {"side_effect": wait}),
-                           (comfy, "upload_image", {"side_effect": lambda p: Path(p).name}),
-                           (comfy, "free_vram", {}), (video_graph, "pika_task_type", {"return_value": "r2v"})):
-            stack.enter_context(patch.object(owner, name, **opts))
-        stack.enter_context(patch.object(comfy, "COMFY_OUTPUT_DIR", root))
+        for shot in self.project["shots"]:
+            (self.frames / f'{shot["shot_id"]:03d}.png').write_bytes(b"old opening")
 
-    def test_final_qwen_and_pika_graphs_agree_for_explicit_empty_and_legacy_cast(self):
-        shots = self.project["shots"]
-        for stage in ("preview", "image"):
-            with self.assertRaisesRegex(QualityPending, stage):
-                wr.render_keyframes(WORKFLOWS / "image" / "t2i_comic_api.json", self.project, shots,
-                                    self.frames, mode="comic")
-            for sid in (1, 2, 3):
-                row = self.store.candidates(stage, sid)[0]
-                self.store.select(stage, sid, row["id"])
-                graph = next(w for k, w in self.graphs.items() if k.startswith(f"{stage}-{sid}-"))
-                inputs = next(n["inputs"] for n in graph.values() if n["class_type"] == "TextEncodeQwenImage21")
-                refs = [graph[socket[0]]["inputs"]["image"] for socket in inputs.get("images", {}).values()]
-                self.assertEqual("alice.png" in refs, sid == 3)
-                self.assertEqual("bob.png" in refs, sid == 1)
-                self.assertEqual("Bob" in inputs["prompt"], sid == 1)
-                self.assertEqual("Alice" in inputs["prompt"], sid == 3)
-                self.assertEqual("unoccupied" in inputs["prompt"], sid == 2)
-        wr.render_keyframes(WORKFLOWS / "image" / "t2i_comic_api.json", self.project, shots, self.frames, mode="comic")
-        with self.assertRaisesRegex(QualityPending, "video"):
-            wr.render_h3_videos(WORKFLOWS / "video" / "h3_pika_ref2va_api.json", shots, self.frames,
-                                self.out, project=self.project, video_mode="pika_ref2va")
-        for sid in (1, 2, 3):
-            graph = next(w for k, w in self.graphs.items() if k.startswith(f"video-{sid}-"))
-            data = next(n["inputs"]["timeline_data"] for n in graph.values() if n["class_type"] == "MiniMaxH3Director")
-            seg = json.loads(data)["segments"][0]
-            self.assertEqual("Alice" in seg["prompt"], sid == 3)
-            self.assertEqual("alice.png" in json.dumps(seg["refs"]), sid == 3)
-            self.assertEqual("Bob; blue jacket" in seg["prompt"], sid == 1)
-            self.assertEqual("<Subject 1>" in seg["prompt"], sid != 2)
-            self.assertEqual("unoccupied" in seg["prompt"], sid == 2)
+    def test_preview_and_video_evidence_agree_for_explicit_and_legacy_cast(self):
+        for shot in self.project["shots"]:
+            sid = shot["shot_id"]
+            _sid, _ctx, _seed, _params, refs, prompt, anchor = _frame_context(
+                self.project, shot, self.frames, "comic", "preview", self.store,
+                "test", self.global_ref,
+            )
+            self.assertEqual(self.global_ref in refs, sid == 3)
+            self.assertEqual(self.bob_ref in refs, sid == 1)
+            self.assertEqual("Bob" in (prompt or ""), sid == 1)
+            self.assertEqual("Alice" in anchor, sid == 3)
+            self.assertEqual("unoccupied" in (prompt or ""), sid == 2)
+            plan = plan_shot(
+                shot, project=self.project, dur=4, video_mode="pika_ref2va",
+                keyframes_dir=self.frames, out_dir=self.out, quality_store=None,
+                character_anchor=self.project["character_anchor"], character_ref_path=self.global_ref,
+                identity_image_sig="ref", wf_sig="test", refine_sig="", reference_audio_path=None,
+                reference_audio_relation="reference", shot_audio_offset=0, quiet=True,
+            )
+            self.assertEqual("Alice" in plan.prompt, sid == 3)
+            self.assertEqual(plan.identity_reference, sid == 3)
+            self.assertEqual("Bob; blue jacket" in plan.prompt, sid == 1)
+            self.assertEqual("<Subject 1>" in plan.prompt, sid != 2)
+            self.assertEqual("unoccupied" in plan.prompt, sid == 2)
 
     def test_empty_cast_overrides_global_even_without_character_library(self):
         self.project.pop("visual_assets")
         empty = self.project["shots"][1]
-        with self.assertRaisesRegex(QualityPending, "preview"):
-            wr.render_keyframes(WORKFLOWS / "image" / "t2i_comic_api.json", self.project, [empty], self.frames)
-        graph = next(iter(self.graphs.values()))
-        prompt = next(n["inputs"]["prompt"] for n in graph.values() if n["class_type"] == "TextEncodeQwenImage21")
+        _sid, _ctx, _seed, _params, refs, prompt, anchor = _frame_context(
+            self.project, empty, self.frames, "comic", "preview", self.store,
+            "test", self.global_ref,
+        )
+        self.assertEqual((refs, anchor), ([], ""))
         self.assertNotIn("Alice", prompt)
         self.assertIn("unoccupied", prompt)
         self.assertEqual(h3_prompt.resolve_voice_mode(self.project,
@@ -125,18 +94,6 @@ class ShotCastTests(unittest.TestCase):
         self.assertIn("Bob", casting.subject)
         self.assertIn("visitor", casting.frame_clause())
         self.assertIn("Bob", casting.frame_clause())
-
-    def test_non_quality_workflow_cannot_reintroduce_global_identity(self):
-        self.project["quality"]["enabled"] = False
-        wr.render_keyframes(WORKFLOWS / "image" / "t2i_comic_api.json", self.project, self.project["shots"],
-                            self.frames, mode="comic")
-        prompt = lambda sid: next(n["inputs"]["prompt"] for n in self.graphs[sid].values()
-                                  if n["class_type"] == "TextEncodeQwenImage21")
-        self.assertIn("Bob", prompt(1))
-        self.assertIn("unoccupied", prompt(2))
-        self.assertNotIn("Alice", prompt(1) + prompt(2))
-        self.assertIn("Alice", prompt(3))
-
 
 class ShotCastPreflightTests(unittest.TestCase):
     def project(self, **fields):

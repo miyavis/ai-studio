@@ -41,7 +41,7 @@ class DeliveryProjectionTest(unittest.TestCase):
             self.assertEqual(jobs[0]["state"],"submitted")
             self.assertNotEqual(jobs[0]["state"],"running")
 
-    def fixture(self,root, *, count=1, mode="song", derivatives=0):
+    def fixture(self,root, *, count=1, mode="song", derivatives=0, folder=None):
         from ai_studio.core.production.pipeline import _sha, _bytes
         sha=lambda b: hashlib.sha256(b).hexdigest()
         def put(path,payload):
@@ -71,7 +71,7 @@ class DeliveryProjectionTest(unittest.TestCase):
         song="output/music/approved.flac"; song_sha=put(song,b"original song")
         track={"mode":mode,"relpath":song,"sha256":song_sha}
         es=put(ep,{"production_plan_id":pid,"selection":selections,"destination":master,"sha256":ms,"soundtrack":track})
-        folder="output/最终交付"; final=put(folder+"/renamed.mp4",b"\x00\x00\x00\x18ftypisomfinal bytes")
+        folder=folder or "output/最终交付"; final=put(folder+"/renamed.mp4",b"\x00\x00\x00\x18ftypisomfinal bytes")
         sidecars={"subtitle.srt":put(folder+"/subtitle.srt",b"srt")} if mode=="song" else {}
         frames=24*count
         md={"official_export":ep,"official_export_sha256":es,"official_mp4_sha256":ms,"timeline_id":H,
@@ -149,6 +149,45 @@ class DeliveryProjectionTest(unittest.TestCase):
                     self.assertEqual(blocked["independent"],[])
                     self.assertTrue(blocked["formal_exports"][0]["verified"])
                     f.write_bytes(old)
+
+    def test_unrelated_delivery_entries_do_not_spend_evidence_slots(self):
+        from ai_studio.web.reads import paths
+        for folder in paths.LOCAL_DELIVERY_DIRS:
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                proof, post, _, _, _ = self.fixture(root, folder=folder)
+                local = root / folder
+                for i in range(70):
+                    (local / f"work-{i:02}.bak").touch()
+                with patch("ai_studio.core.postprocess.evidence.export_record", return_value=proof):
+                    result = delivery_view(root, {"plan_id": H}, post)
+                    self.assertEqual(result["independent_status"], "verified", result["reason"])
+                    self.assertEqual(result["independent"][0]["path"], folder + "/renamed.mp4")
+                    evidence = folder + "/independent-final-acceptance.json"
+                    old = dict(paths.local_delivery_observation(root))
+                    self.assertIn(evidence, old)
+                    (root / evidence).write_bytes(b"changed proof")
+                    new = dict(paths.local_delivery_observation(root))
+                    self.assertNotEqual(old[evidence], new[evidence])
+                    changed = delivery_view(root, {"plan_id": H}, post)
+                    self.assertEqual(changed["independent_status"], "blocked")
+
+    def test_delivery_scan_limits_block_instead_of_accepting_partial_evidence(self):
+        from ai_studio.web.reads import paths
+        for count, suffix, reason in ((64, ".srt", "可核验条目"),
+                                      (1024, ".bak", "扫描")):
+            with self.subTest(count=count, suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                proof, post, _, _, folder = self.fixture(root, folder="output/delivery")
+                for i in range(count):
+                    (root / folder / f"work-{i:04}{suffix}").touch()
+                with patch("ai_studio.core.postprocess.evidence.export_record", return_value=proof):
+                    result = delivery_view(root, {"plan_id": H}, post)
+                self.assertEqual(result["independent_status"], "blocked")
+                self.assertEqual(result["independent"], [])
+                self.assertTrue(result["formal_exports"][0]["verified"])
+                self.assertIn(reason, result["reason"])
+                self.assertEqual(dict(paths.local_delivery_observation(root))[folder], "unavailable")
 
     def test_missing_report_never_becomes_approval(self):
         with tempfile.TemporaryDirectory() as tmp:

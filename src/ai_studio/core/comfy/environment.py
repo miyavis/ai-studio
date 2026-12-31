@@ -89,8 +89,8 @@ def _flag(argv, flag):
     return values[0] if values else None
 
 
-def _configured(config, environ, name, legacy=None):
-    return environ.get(name.upper()) or config.get(name) or (config.get(legacy) if legacy else None)
+def _configured(config, environ, name):
+    return environ.get(name.upper()) or config.get(name)
 
 
 def _kind(root, candidates):

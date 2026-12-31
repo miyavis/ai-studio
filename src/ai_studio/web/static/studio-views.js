@@ -11,13 +11,13 @@ const MEDIA_FILTERS = [["all","全部"],["image","图片"],["audio","音频"],["
 const ROLE = {source:"源素材", output:"已有产物", voice:"配音", keyframe:"关键帧",
   quality_candidate:"镜头候选", asset_candidate:"素材候选", production_candidate:"正式候选", storyboard:"分镜证据"};
 const PARAMS = [
-  ["duration","镜头时长（秒）","0.1","120","0.01"],
-  ["seed","正式镜头种子","0",String(Number.MAX_SAFE_INTEGER),"1"],
-  ["width","画面宽度","64","2048","16"],
-  ["height","画面高度","64","2048","16"],
-  ["control_strength","控制强度","0.01","10","0.01"],
-  ["control_start_percent","控制起点","0","1","0.01"],
-  ["control_end_percent","控制终点","0","1","0.01"],
+  ["duration","镜头时长（秒）"],
+  ["seed","正式镜头种子"],
+  ["width","画面宽度"],
+  ["height","画面高度"],
+  ["control_strength","控制强度"],
+  ["control_start_percent","控制起点"],
+  ["control_end_percent","控制终点"],
 ];
 const PROMPTS = [
   ["keyframe_t2i_prompt","首帧提示词"], ["keyframe_end_t2i_prompt","尾帧提示词"], ["h3_motion_prompt","动作／运镜提示词"],
@@ -33,8 +33,8 @@ export function taskRows(snapshot) {
   return orderedAssets(snapshot);
 }
 
-function editableTasks(snapshot) {
-  // Authored requirement must be unique; the write boundary independently verifies this.
+function authoredTasks(snapshot) {
+  // Display only prompts from a uniquely identified authored requirement.
   const tasks = taskRows(snapshot);
   const authored = list(snapshot.project?.production?.asset_tasks?.requirements);
   return tasks.flatMap(task => {
@@ -125,7 +125,7 @@ export function renderScreenplay(ctx) {
   const {snapshot} = ctx.state;
   const script = record(snapshot.project?.screenplay);
   const rows = list(script.shots).filter(item => item && typeof item === "object");
-  if (!rows.length) return e("div", {}, sectionTitle("本集剧本", ctx.viewer ? "当前本集剧本与镜头顺序记录。" : "导演流程第一步：确认剧本与完整镜头顺序。"),
+  if (!rows.length) return e("div", {}, sectionTitle("本集剧本", "当前本集剧本与镜头顺序记录。"),
     empty("尚未登记剧本", "由创作 Agent 在本集工程登记 screenplay，之后可在这里阅读。"));
   const planned = new Map(list(snapshot.shots).filter(shot=>Number.isInteger(shot?.shot_id) && shot.shot_id>0)
     .map(shot => [String(shot.shot_id),shot]));
@@ -134,7 +134,7 @@ export function renderScreenplay(ctx) {
   const scene=scenes.includes(ctx.state.scriptScene) ? ctx.state.scriptScene : "";
   const visible=scene ? rows.filter(row=>matchShot(row)?.scene_id===scene) : rows;
   return e("div", {},
-    sectionTitle("本集剧本", ctx.viewer ? "按台本顺序阅读，点击镜号查看对应画面与提示词。" : "导演流程第一步：核对原台本，再确认人物、资产及其他制作阶段。",
+    sectionTitle("本集剧本", "按台本顺序阅读，点击镜号查看对应画面与提示词。",
       scenes.length ? selectInput([["","全部场景 · "+rows.length+" 镜"],...scenes.map(name=>[name,name])],scene,
         {"aria-label":"按台本场景筛选",className:"script-scenes",on:{change:event=>{
           ctx.state.scriptScene=event.target.value;
@@ -143,7 +143,7 @@ export function renderScreenplay(ctx) {
     e("article", {className:"panel"}, e("h3", {}, val(script.title ?? snapshot.title)),
       e("p", {className:"muted"}, [`${rows.length} 镜`, Number.isFinite(script.duration_seconds) ? `${script.duration_seconds} 秒` : null,
         script.source ? `来源：${script.source}` : null].filter(Boolean).join(" · ")),
-      ctx.viewer ? e("p",{className:"muted"},script.status==="review_required" ? "剧本尚未记录确认；当前仍为台本预案。" : ["confirmed","approved"].includes(script.status) ? "当前工程已记录剧本确认；不代表正式生产已批准。" : "当前剧本确认状态未核验。") : script.status === "review_required" ? e("p", {className:"muted"}, "剧本待确认。请阅读完整台本后向导演 Agent 明确确认，由 Agent 依据当前版本记录确认结果；此页只读，不会自动批准，也不代表既有素材已批准。") : e("p", {className:"muted"}, "此页只读。请与导演 Agent 核对台本版本和正式生产审批。"),
+      e("p",{className:"muted"},script.status==="review_required" ? "剧本尚未记录确认；当前仍为台本预案。" : ["confirmed","approved"].includes(script.status) ? "当前工程已记录剧本确认；不代表正式生产已批准。" : "当前剧本确认状态未核验。"),
       details("原台本版本", script.source_sha256),
       script.notes ? scriptNotes(script.notes) : null,
       planned.size && planned.size !== rows.length ? e("p", {className:"muted"}, `当前工程仅登记 ${planned.size} 镜预案；下方 ${rows.length} 镜为完整原台本。`) : null),
@@ -238,7 +238,6 @@ export function renderMedia(ctx) {
     const title=shot?[shotLabel(shot),shot.title??shot.scene_id,stage].filter(Boolean).join(" · "):
       task?assetDisplayName(task,snapshot):val(candidate?.asset_id??item.name??item.path);
     const zoom=imageZoom(ctx,exactItem,player,title);
-    const actions=!ctx.viewer&&candidate?ctx.assetCandidateActions(ctx,candidate):[];
     const label={registered:"正式登记",current:"当前候选",bound:"计划已绑定",historical:"历史候选"}[scope];
     return e("article",{className:"media-card","data-view-key":"media:"+item.path,"data-asset-scope":scope},
       e("div",{className:"media-frame "+(item.kind==="audio"?"audio":"")},
@@ -249,7 +248,6 @@ export function renderMedia(ctx) {
         scope==="current"&&candidate?status(candidate.status):null):null,
       e("p",{className:"muted"},[ROLE[item.role]??"素材",formatBytes(item.size)].filter(Boolean).join(" · ")),
       zoom,shot && ctx.showShot ? button("查看分镜",()=>ctx.showShot(shot.shot_id)) : null,
-      actions.length?e("div",{className:"actions"},actions):null,
       details("技术路径",item.path),
       scope==="historical"&&candidate?details("历史记录（非当前登记）",candidate.status):null);
   }
@@ -311,93 +309,22 @@ function shotModel(snapshot, shot) {
       values[`quality_seeds.${stage}`] = Number.isInteger(shot.quality_seeds?.[stage]) ? String(shot.quality_seeds[stage]) : "";
     }
   }
-  return {key:`shot:${shot.shot_id}`, id:shot.shot_id, values,
-    label:shotLabel(shot), action:"edit_shot", idField:"shot_id", shot};
+  return {key:`shot:${shot.shot_id}`, id:shot.shot_id, values, shot};
 }
 
 function editorRows(state) {
-  return state.editorKind === "asset" ? editableTasks(state.snapshot) :
+  return state.editorKind === "asset" ? authoredTasks(state.snapshot) :
     orderedShots(state.snapshot.shots).filter(shot => Number.isInteger(shot?.shot_id) && shot.shot_id > 0);
 }
 
-export function editorModel(state, rows = state.snapshot && editorRows(state)) {
+function promptModel(state, rows) {
   if (!state.snapshot) return null;
   if (state.editorKind === "asset") {
     const task = rows.find(row => same(row.task_id, state.editorId)) ?? rows[0];
-    return task ? {key:`asset:${task.task_id}`, id:task.task_id, idField:"task_id", action:"edit_asset_task",
-      label:val(task.asset_id ?? task.task_id), values:{prompt:task.authored}, task} : null;
+    return task ? {key:`asset:${task.task_id}`, id:task.task_id, values:{prompt:task.authored}, task} : null;
   }
   const shot = rows.find(row => same(row.shot_id, state.editorId)) ?? rows[0];
   return shot ? shotModel(state.snapshot, shot) : null;
-}
-
-function fieldsFromDraft(model, draft) {
-  const fields = {};
-  for (const [field, value] of Object.entries(draft.values)) {
-    if (draft.origin[field] === value) continue;
-    if (!own(model.values, field)) throw new Error("此字段的配置已变化，请保留草稿并刷新后重试。");
-    if (field.startsWith("quality_seeds.")) {
-      if (!value) throw new Error("不能用空值移除已配置的种子。");
-      (fields.quality_seeds ??= {})[field.split(".")[1]] = Number(value);
-    } else if (PARAMS.some(row => row[0] === field)) {
-      if (!value) throw new Error("数值不能为空，未修改的空字段不会提交。");
-      fields[field] = Number(value);
-    } else fields[field] = value;
-  }
-  return fields;
-}
-
-function editorForm(ctx, model) {
-  const {state} = ctx;
-  const draft = ctx.getDraft(model);
-  const stale = state.snapshot.revision !== draft.revision;
-  const changed = Object.keys(draft.values).filter(key => draft.values[key] !== draft.origin[key]);
-  const save = e("button", {type:"submit", className:"button primary", disabled:stale || !changed.length}, "保存当前项");
-  const reset = button("放弃这项草稿", () => {ctx.dropDraft(model); ctx.notify("已放弃这项草稿。"); ctx.render();},
-    {disabled:!changed.length});
-  const dirty = e("span", {id:"editor-dirty", className:"muted"}, changed.length ? "有未保存修改" : "没有待保存修改");
-  function bind(input, field) {
-    input.addEventListener("input", () => {
-      draft.values[field] = input.value;
-      const touched = Object.keys(draft.values).some(key => draft.origin[key] !== draft.values[key]);
-      save.disabled = stale || state.snapshot.revision !== draft.revision || !touched;
-      reset.disabled = !touched;
-      dirty.textContent = touched ? "有未保存修改" : "没有待保存修改";
-    });
-    return input;
-  }
-  const textFields = model.action === "edit_asset_task" ? [["prompt","素材提示词"]] : PROMPTS;
-  const component = e("form", {className:"editor", on:{submit:async event => {
-    event.preventDefault();
-    if (state.snapshot.revision !== draft.revision) {
-      ctx.notify("项目已变化，草稿仍保留。请先核对当前版本。", "warn");
-      return;
-    }
-    try {
-      const fields = fieldsFromDraft(model, draft);
-      if (!Object.keys(fields).length) return;
-      await ctx.run("action", {type:model.action, [model.idField]:model.id, fields},
-        {revision:draft.revision, quiet:true, onSuccess:() => {
-          ctx.dropDraft(model);
-          ctx.notify(`已保存 ${model.label}；不会自动批准或开始生成。`);
-        }});
-    } catch (error) { ctx.notify(error.message, "bad"); }
-  }}},
-    stale ? e("div", {className:"conflict", role:"alert"}, e("p", {}, "项目版本发生变化，请核对当前文件；草稿仍保留。"),
-      details("核对当前项目字段", Object.fromEntries(changed.map(key => [key, model.values[key] ?? null]))),
-      button("以当前版本为基准保留我的修改", () => {ctx.rebaseDraft(model); ctx.render();})) : null,
-    textFields.map(([field, label]) => labeled(label,
-      bind(e("textarea", {name:field, spellcheck:"false", value:draft.values[field] ?? ""}), field))),
-    e("div", {className:"inline-fields"}, PARAMS.filter(([field]) => own(model.values, field)).map(([field,label,min,max,step]) =>
-      labeled(label, bind(e("input", {type:"number", name:field, min, max, step, value:draft.values[field] ?? ""}), field)))),
-    e("div", {className:"inline-fields"}, QUALITY_STAGES.filter(([stage]) => own(model.values, `quality_seeds.${stage}`)).map(([stage,label]) => {
-      const field = `quality_seeds.${stage}`;
-      return labeled(`${label}种子`, bind(e("input", {type:"number", min:"1", max:"4294967295", step:"1", name:field,
-        value:draft.values[field] ?? ""}), field));
-    })),
-    e("div", {className:"actions"}, save, reset, dirty),
-    e("small", {}, "只提交当前项里改过的字段。渲染、选中候选和批准是独立步骤。"));
-  return component;
 }
 
 function promptBlock(label, value) {
@@ -519,7 +446,7 @@ function shotDetails(ctx, model) {
 export function renderShots(ctx) {
   const {state} = ctx;
   const records = editorRows(state);
-  const model = editorModel(state, records);
+  const model = promptModel(state, records);
   const asset = state.editorKind === "asset";
   const rows = records.map(row => asset ? [row.task_id, assetName(row,state.snapshot)] :
     [row.shot_id, [shotLabel(row), row.title || row.scene_id].filter(Boolean).join(" · ")]);
@@ -571,8 +498,7 @@ export function renderShots(ctx) {
             button(asset ? "上一项" : "上一镜", () => jump(rows[index-1][0]), {name:"shot-prev", disabled:index === 0}),
             e("small", {}, `${index+1} / ${rows.length}`),
             button(asset ? "下一项" : "下一镜", () => jump(rows[index+1][0]), {name:"shot-next", disabled:index === rows.length-1}))),
-        ctx.viewer ? shotDetails(ctx, model) : editorForm(ctx, model)] :
+        shotDetails(ctx, model)] :
         state.snapshot.outline ? e("p", {className:"muted", role:"status"}, "正在读取完整记录…") :
-        empty(state.editorKind === "asset" ? (ctx.viewer?"暂无可查看的素材提示词":"暂无可在此编辑的素材提示词") : (ctx.viewer?"项目没有已登记镜头":"项目没有可编辑镜头"),
-          ctx.viewer ? "现有记录会随工程更新。" : state.editorKind === "asset" ? "仅允许修改能够唯一定位的作者素材需求。" : "添加镜头后再来这里编辑。"))));
+        empty(asset ? "暂无可查看的素材提示词" : "项目没有已登记镜头", "现有记录会随工程更新。"))));
 }

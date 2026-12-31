@@ -1,13 +1,12 @@
 """Still-frame review inputs, candidate rendering and approved-frame promotion."""
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
 from ai_studio.core.cache.render import stable_seed
 
 from .quality_contract import (
-    STAGES, QualityPending, _valid_seed, configure_preview, context_id, digest,
+    STAGES, QualityPending, _valid_seed, context_id, digest,
     enabled, preview_settings, wait_message,
 )
 
@@ -140,112 +139,6 @@ def _frame_context(project, shot, keyframes_dir, mode, stage, store, wf_sig, anc
     seed = _valid_seed(requested_seeds[stage]) if stage in requested_seeds else stable_seed("quality-image", mode, stage, sid)
     ctx = context_id(ctx, seed)
     return sid, ctx, seed, params, refs, override, effective_anchor
-
-
-def _frame_jobs(wf_path, project, shots, keyframes_dir, mode, stage, anchor_ref=None):
-    from .quality import CandidateStore
-    from ai_studio.core.comfy import client as comfy
-    from ai_studio.core.comfy.runner import image_plan
-    from ai_studio.core.comfy.runner.common import TASK_TIMEOUT_SEC
-    from ai_studio.core.cache.render import workflow_signature
-    root = Path(keyframes_dir).parent
-    store = CandidateStore(root)
-    wf_sig = workflow_signature(wf_path)
-    wf_base = comfy.load_json_tolerant(wf_path)
-    style = str(project.get("style_suffix") or "")
-    tasks, pending, selected_rows = [], [], {}
-    for shot in shots:
-        sid, ctx, seed, params, refs, override, effective_anchor = _frame_context(
-            project, shot, keyframes_dir, mode, stage, store, wf_sig, anchor_ref)
-        row, plans = store.plan(stage, sid, ctx, seed)
-        if row:
-            selected_rows[sid] = row
-            continue
-        pending.append(sid)
-        for spec in plans:
-            # Build the existing quality-preserving workflow without consulting legacy cache.
-            tmp = store.stage_dir(stage, sid) / "working"
-            _, task, _ = image_plan._build_single_keyframe_task(
-                shot, base_wf=wf_base, wf_sig=wf_sig, keyframes_dir=tmp, mode=mode,
-                anchor=effective_anchor, norm_anchor=image_plan._norm_ws(effective_anchor), proj_style=style,
-                proj_neg=params["negative"], ref_uploaded=None, ref_sig="",
-                frame_kind="tail" if stage == "tail" else "first", prompt_override=override,
-                reference_image_paths=refs, seed_override=spec["seed"], bypass_cache=True)
-            wf = task[1]
-            if stage == "preview":
-                configure_preview(wf, project)
-            key = f"{stage}-{sid}-{spec['attempt']}-{spec['slot']}"
-            comfy.set_output_prefix(wf, f"quality/{key}_{time.time_ns()}_")
-            # Persist actual graph values, not just the requested defaults.
-            execution = {}
-            for node in wf.values():
-                if node.get("class_type") in ("TextEncodeQwenImage21", "KSampler", "EmptyLatentImage"):
-                    execution.update({k: v for k, v in node.get("inputs", {}).items()
-                                      if k in ("prompt", "negative_prompt", "seed", "steps", "cfg",
-                                               "sampler_name", "scheduler", "denoise", "width", "height",
-                                               "resolution", "batch_size") and not isinstance(v, list)})
-            tasks.append((key, sid, spec, wf, {**params, "prompt": execution.get("prompt", override),
-                                                "render": execution}))
-    submissions = {}
-    results = {}
-    for batch in comfy.batched(tasks):
-        submissions.update(comfy.queue_prompts([(key, wf) for key, _, _, wf, _ in batch]))
-    if submissions:
-        results = comfy.wait_for_all(submissions, timeout_sec=TASK_TIMEOUT_SEC)
-    failed = []
-    for key, sid, spec, _, params in tasks:
-        res = results.get(key) or {}
-        if res.get("status") != "success" or not save_history(
-                store, stage, sid, spec, res.get("history") or {}, comfy.output_dir(), params):
-            failed.append(sid)
-    if tasks:
-        comfy.free_vram()
-    if failed:
-        raise RuntimeError(f"{stage} 渲染失败：{sorted(set(failed))}；已有候选保留")
-    if pending:
-        raise wait_message(stage, pending)
-    return selected_rows
-
-
-def render_frames(wf_path, project, shots, keyframes_dir, mode, *, tail=False):
-    from .quality import CandidateStore, _resolve_reference
-    from ai_studio.core.asset_tasks.gate import require_legacy_asset_tasks_safe
-    require_legacy_asset_tasks_safe(project)
-    from ai_studio.core.comfy.runner import image_plan
-    root = Path(keyframes_dir).parent
-    store = CandidateStore(root)
-    if tail:
-        rows = _frame_jobs(wf_path, project, shots, keyframes_dir, mode, "tail")
-        for sid, row in rows.items():
-            store.promote(row, keyframes_dir / f"{sid:03d}_end.png")
-        return {sid: "success" for sid in rows}
-    anchor = str(project.get("character_anchor") or "").strip()
-    explicit = project.get("character_ref_image")
-    anchor_ref = _resolve_reference(root, explicit) if explicit else root / "character_ref.png"
-    global_shots = [s for s in shots if _uses_global_reference(project, s)]
-    if global_shots:
-        generated = not explicit and (store.current("anchor", 0) or store.request("anchor", 0)["attempt"]
-                                      or not anchor_ref.exists())
-        if generated:
-            # Always re-plan against current anchor inputs. A previous approval must not
-            # silently lock an obsolete look when the character brief/workflow changes.
-            boot = image_plan._pick_bootstrap_anchor_sid(global_shots, anchor)
-            if boot is None:
-                raise ValueError("缺少可用定妆镜头，请指定 character_ref_image 或 visual_assets")
-            rows = _frame_jobs(wf_path, project, [s for s in global_shots if s["shot_id"] == boot],
-                               keyframes_dir, mode, "anchor")
-            store.promote(rows[0], anchor_ref)
-            store.approve_reference(anchor_ref)
-        elif not store.reference_approved(anchor_ref):
-            raise QualityPending("定妆参考图待审核：使用 python -m ai_studio.cli.review_shots <项目目录> approve-reference")
-    else:
-        anchor_ref = None
-    _frame_jobs(wf_path, project, shots, keyframes_dir, mode, "preview", anchor_ref)
-    rows = _frame_jobs(wf_path, project, shots, keyframes_dir, mode, "image", anchor_ref)
-    for sid, row in rows.items():
-        store.promote(row, keyframes_dir / f"{sid:03d}.png",
-                      root / "output" / "review" / "images" / f"{sid:03d}.ok")
-    return {sid: "success" for sid in rows}
 
 
 def validate_quality_project(project, root):

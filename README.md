@@ -176,50 +176,19 @@ python scripts/test_suite.py full --timings        # 全部测试与模块耗时
 
 详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。在当前授权与计划下保留已通过候选，按原作业 ID 恢复或显式返工失败镜头。下方带旧版本号的章节仅供查阅历史实现。
 
-## 0.4.0：低抽卡制作（可选质量模式）
+## 首帧、视频和历史候选审核
 
-现有工程默认保持原行为。对希望人工控制定妆、候选图和视频质量的工程，在 `project.json` 增加：
+新 MV、小短片和漫剧统一使用 `ai_studio.cli.production`；先读取当前工程状态，再按已批准的计划完成首帧、视频、选片及合成。具体步骤、参数及恢复门禁见 [项目命令参考](docs/ai-studio-director/references/PROJECT_COMMANDS.md) 与 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
-```json
-{
-  "quality": {
-    "enabled": true,
-    "preview_scale": 0.5,
-    "preview_steps": 20,
-    "storyboard_review": true
-  }
-}
-```
-
-以上为增量配置，不替换现有工程的 `shots` / 其他字段。预览仅为成本较低的构图探索（模型实机效果仍需确认）；高清重绘仍须复核，不能保证像素级复制。
-
-### 先做图，不必启动完整生产
+旧质量候选及正式分镜批准记录仍可查阅，`review_shots` 保留相关审核能力，不再提供旧 `render-images` 执行入口。历史项目先核对现有证据，不重新生成或覆盖原素材：
 
 ```powershell
-python -m ai_studio.cli.review_shots <项目目录> render-images --mode mv
-python -m ai_studio.cli.review_shots <项目目录> gallery
 python -m ai_studio.cli.review_shots <项目目录> status
-python -m ai_studio.cli.review_shots <项目目录> select preview 1 <当前候选ID>
-python -m ai_studio.cli.review_shots <项目目录> render-images --mode mv
-python -m ai_studio.cli.review_shots <项目目录> select image 1 <当前候选ID>
+python -m ai_studio.cli.review_shots <项目目录> gallery
+python -m ai_studio.cli.workbench_status <项目目录> status --summary
 ```
 
-漫剧将 `--mode` 改为 `comic`。打开 `output/review/quality/gallery.html` 对照候选，状态输出含真实候选编号。定妆候选阶段用 `select anchor 0 <ID>`；已有外部指定 `character_ref_image` 或工程内 `character_ref.png` 时先用 `approve-reference` 批准，不会覆盖外部参考图。完整流程需要每个当前阶段的产出明确选择后续跑，等待审核退出码为 2，不是生成失败。正式图片选中后再次运行才晋升；尾帧回退模式同样需要选择。视频支持 `video` 阶段选片，`quality_critical:true`、高潮或口型镜优先。
-
-只对需要改善的镜头登记重试，不删除旧图、视频或已选结果：
-
-```powershell
-python -m ai_studio.cli.review_shots <项目目录> retry image 2 --reason composition --count 2
-python -m ai_studio.cli.review_shots <项目目录> retry video 5 --reason motion --seed 14327
-```
-
-同输入的历史候选也可显式重新选择（无需重新耗费算力）：
-
-```powershell
-python -m ai_studio.cli.review_shots <项目目录> select image 2 <历史候选ID> --from-history
-```
-
-输入已变化或文件内容校验失败的历史候选不能晋升。支持阶段 `anchor/preview/image/tail/video`、原因 `identity/composition/motion/lip_sync/artifact/other`。原因仅记录，不自动猜测如何改提示词；必要时先人工改 `project.json`。单镜 1–3 个候选，指定 seed 时仅一个；可在镜头设置 `quality_seeds: {"preview": 123, "image": 123, "video": 456}`。候选记录与内容哈希绑定，旧候选保存在独立目录；重试使依赖的下游审核失效，已有正式素材归档而非直接销毁。质量模式下不使用旧的全阶段 `force_shots` 抽卡方式。
+旧候选账本与当前正式制作的计划、审批、原作业恢复和交付证据不可相互替代。历史配置或候选语义以原版本文档为准；新作和续作用正式 CLI。
 
 ### 角色与场景资产、预演
 

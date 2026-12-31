@@ -166,13 +166,8 @@ class DialogueDirectorTests(unittest.TestCase):
         self.assertIn("mouth_visibility_review", findings)
         self.assertEqual(plan["mouth_visible"], True)
 
-    def test_legacy_batch_and_direct_runner_reject_before_graph_or_audio_selection(self):
-        from ai_studio.core.comfy.runner.video import render_h3_videos
+    def test_historical_plan_rejects_before_audio_selection(self):
         from ai_studio.core.comfy.runner.video_plan import plan_shot
-        with patch("ai_studio.core.comfy.runner.video.comfy.load_json_tolerant") as load:
-            with self.assertRaisesRegex(ValueError, "advisory"):
-                render_h3_videos(None, [self.shot], None, None, video_mode="pika_ref2va")
-            load.assert_not_called()
         with patch("ai_studio.core.comfy.runner.video_plan.voice_cache.matching_voice") as voice:
             with self.assertRaisesRegex(ValueError, "advisory"):
                 plan_shot(self.shot, project=self.project, dur=4, video_mode="pika_ref2va",

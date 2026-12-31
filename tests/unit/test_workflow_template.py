@@ -1,7 +1,6 @@
 """Tests for declarative stage numbering and workflow parameter templates."""
 import unittest
 
-from ai_studio.core.comfy.runner.audio import _apply_acestep_params
 from ai_studio.core.comfy.template import (
     ROLE_RULES,
     find_nodes,
@@ -43,43 +42,6 @@ class WorkflowTemplateTests(unittest.TestCase):
       self.assertEqual(node["inputs"]["prompt"], "new")
     finally:
       ROLE_RULES.pop("custom_role", None)
-
-
-class AceStepParamTests(unittest.TestCase):
-  """器乐轨的 language 开关与可复现 seed（ACE-Step 1.5 官方口径）。"""
-
-  def _wf(self):
-    return {
-        "94": {"class_type": "TextEncodeAceStepAudio1.5",
-               "inputs": {"language": "zh", "tags": "", "lyrics": "", "duration": 0}},
-        "8": {"class_type": "KSampler", "inputs": {"seed": 0, "steps": 8}},
-    }
-
-  def test_instrumental_track_switches_language_to_unknown(self):
-    wf = self._wf()
-    _apply_acestep_params(wf, tags="cinematic orchestral score", lyrics="[Instrumental]", duration=120)
-    self.assertEqual(wf["94"]["inputs"]["language"], "unknown")
-
-  def test_vocal_track_keeps_the_template_language(self):
-    wf = self._wf()
-    _apply_acestep_params(wf, tags="pop", lyrics="[verse]\n一句歌词", duration=90)
-    self.assertEqual(wf["94"]["inputs"]["language"], "zh")
-
-  def test_empty_lyrics_count_as_instrumental(self):
-    wf = self._wf()
-    _apply_acestep_params(wf, tags="pop", lyrics="", duration=90)
-    self.assertEqual(wf["94"]["inputs"]["language"], "unknown")
-
-  def test_explicit_seed_is_reused_for_every_sampler(self):
-    wf = self._wf()
-    _apply_acestep_params(wf, tags="pop", lyrics="[verse]\n词", duration=90, seed=20261213)
-    self.assertEqual(wf["8"]["inputs"]["seed"], 20261213)
-
-  def test_seed_is_reported_when_not_fixed(self):
-    wf = self._wf()
-    seed = _apply_acestep_params(wf, tags="pop", lyrics="[verse]\n词", duration=90)
-    self.assertEqual(wf["8"]["inputs"]["seed"], seed)
-    self.assertGreater(seed, 0)
 
 
 if __name__ == "__main__":

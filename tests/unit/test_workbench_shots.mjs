@@ -24,7 +24,7 @@ const snapshot = {
     captions:[{start_seconds:1,end_seconds:5,text:"first line"}, {start_seconds:5,end_seconds:9,text:"next line"}],
   }},
 };
-const ctx = {state:{snapshot,projectId:"mv/demo",editorKind:"shot"},viewer:true,render() { page = renderShots(ctx); }};
+const ctx = {state:{snapshot,projectId:"mv/demo",editorKind:"shot"},render() { page = renderShots(ctx); }};
 const control = name => page.all("button").find(node => node.attrs.name === name);
 ctx.render();
 assert.match(page.textContent, /Opening/);

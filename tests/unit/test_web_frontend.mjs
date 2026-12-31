@@ -164,7 +164,7 @@ globalThis.fetch = async (url, config) => {
   throw Error(`Unexpected GET ${target}`);
 };
 
-if (!process.argv.includes("--viewer")) globalThis.location={search:"?mode=operator"};
+if (process.argv.includes("--legacy-operator-query")) globalThis.location={search:"?mode=operator"};
 const temp = await mkdtemp(join(tmpdir(), "studio-dom-"));
 try {
   await cp(new URL("../../src/ai_studio/web/static", import.meta.url), temp, {recursive:true});
