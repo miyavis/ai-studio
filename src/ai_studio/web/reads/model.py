@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -48,10 +48,10 @@ def _project_root(project: Path) -> Path:
 def _project_id(project_id: str) -> str:
     result = paths.relative(project_id)
     parts = result.split("/")
-    if (len(parts) == 2 and parts[0] in {"mv", "comic"}) or (len(parts) == 3 and parts[0] == "comic"):
+    if (len(parts) == 2 and parts[0] in {"mv", "short", "comic"}) or (len(parts) == 3 and parts[0] == "comic"):
         if all(not part.startswith((".", "_")) for part in parts[1:]):
             return result
-    raise paths.ReadBoundary("不是工作台支持的 MV／漫剧工程路径")
+    raise paths.ReadBoundary("不是工作台支持的 MV、小短片或漫剧工程路径")
 
 
 def resolve_project(root: Path, project_id: str) -> Path:
@@ -75,15 +75,20 @@ def _title(data, fallback):
 
 
 def _kind(root, data):
-    if root.parent.name == "mv":
-        return "mv"
     if root.parent.name == "comic" or root.parent.parent.name == "comic":
         return "comic"
+    if root.parent.name in ("mv", "short"):
+        return "mv"
     settings = data.get("production")
     value = settings.get("kind") if isinstance(settings, dict) else None
     if value is None:
         value = data.get("production_kind") or data.get("kind") or data.get("mode")
     return {"mv": "mv", "comic": "comic", "animation": "comic"}.get(str(value), "unknown")
+
+
+def _classification(root, data):
+    kind = _kind(root, data)
+    return {"kind": kind, "category": "short" if kind == "mv" and root.parent.name == "short" else kind}
 
 
 def discover_projects(root: Path) -> list[dict]:
@@ -94,9 +99,10 @@ def discover_projects(root: Path) -> list[dict]:
     seen = 0
     total_bytes = 0
     results = []
-    for kind in ("mv", "comic"):
+    for group_name in ("mv", "short", "comic"):
+        kind = "mv" if group_name == "short" else group_name
         try:
-            group, _ = paths.checked(projects, kind, directory=True)
+            group, _ = paths.checked(projects, group_name, directory=True)
             families = paths.children(group, limit=2048)
         except FileNotFoundError:
             continue
@@ -104,7 +110,7 @@ def discover_projects(root: Path) -> list[dict]:
             continue
         for family in families:
             try:
-                name = _project_id(kind + "/" + family.name)
+                name = _project_id(group_name + "/" + family.name)
                 paths.checked(projects, name, directory=True)
             except (OSError, paths.ReadBoundary):
                 continue
@@ -132,8 +138,10 @@ def discover_projects(root: Path) -> list[dict]:
                     title, status = _title(data, directory.name), "ready"
                 except (OSError, paths.ReadBoundary):
                     title, sha, status = directory.name, None, "invalid"
-                results.append({"id": project_id, "title": _scrub(title, directory),
-                                "kind": kind, "revision": sha, "status": status})
+                row = {"id": project_id, "title": _scrub(title, directory),
+                       "kind": kind, "revision": sha, "status": status}
+                row["category"] = group_name
+                results.append(row)
     return sorted(results, key=lambda row: row["id"])
 
 
@@ -313,6 +321,18 @@ def open_media(project: Path, relative: str, *, expected_sha256=None):
 
     declared = _declared(data)
     relative = paths.relative(relative)
+    if paths.is_short_preview_media(relative):
+        from .short_preview import open_preview_media
+        with ExitStack() as stack:
+            try:
+                result = stack.enter_context(open_preview_media(root, relative, expected_sha256))
+            except paths.ReadBoundary:
+                # A historical independent export may coincidentally use this
+                # filename. Its own full proof remains the only fallback.
+                pass
+            else:
+                yield result
+                return
     if paths.is_local_delivery_path(relative):
         from .delivery import permit_independent_media
         permit_independent_media(root, relative, expected_sha256)
@@ -374,6 +394,8 @@ def _reading_fields(data):
         fields["creative_brief"] = {key: brief[key] for key in
                                     ("perspective", "story", "characters", "visual_direction",
                                      "meeting", "ending", "rituals") if key in brief}
+        fields["creative_brief"].update({key: brief[key] for key in ("theme", "style", "edit_design")
+                                         if isinstance(brief.get(key), str)})
     return fields
 
 
@@ -384,7 +406,7 @@ def project_outline(project: Path) -> dict:
     warnings = []
     shots = _shots(data, warnings)
     return _scrub({
-        "outline": True, "revision": revision, "title": _title(data, root.name), "kind": _kind(root, data),
+        "outline": True, "revision": revision, "title": _title(data, root.name), **_classification(root, data),
         "project": _confirmed_screenplay(_reading_fields(data), _screenplay_confirmation(root, data)),
         "shots": shots, "counts": {"shots": len(shots)}, "warnings": warnings,
     }, root)
@@ -451,7 +473,8 @@ def project_snapshot(project: Path) -> dict:
     from ai_studio.web.actions.postprocess import postprocess_view
     postprocess = postprocess_view(root, problems)
     from .delivery import delivery_view, progress_view
-    delivery = delivery_view(root, formal, postprocess, project=data, music=music, soundtrack=soundtrack)
+    delivery = delivery_view(root, formal, postprocess, project=data, music=music, soundtrack=soundtrack,
+                             music_timeline=music_timeline)
     # Direct, proof-bound video only. The directory itself is never inventoried
     # as a trusted media namespace; unbound cover/other attachments stay private.
     for row in delivery["independent"]:
@@ -508,7 +531,7 @@ def project_snapshot(project: Path) -> dict:
     snapshot = _scrub({
         "revision": revision, "state_revision": state, "media_revision": media_revision,
         "observation_revision": _combined_revision(state, media_revision),
-        "title": _title(data, root.name), "kind": _kind(root, data), "project": display, "shots": shots,
+        "title": _title(data, root.name), **_classification(root, data), "project": display, "shots": shots,
         "media": media, "candidates": candidates, "asset_tasks": asset_tasks, "flow": flow,
         "quality": quality, "production": formal, "storyboard": storyboard,
         "music": music, "music_timeline": music_timeline, "music_analysis": music_analysis, "soundtrack": soundtrack, "postprocess": postprocess,
@@ -517,4 +540,5 @@ def project_snapshot(project: Path) -> dict:
     }, root)
     from .timeline import timeline_evidence
     snapshot["timeline_evidence"] = timeline_evidence(snapshot)
+    snapshot["delivery"]["formal_status"] = snapshot["timeline_evidence"]["delivery"]["formal_status"]
     return snapshot

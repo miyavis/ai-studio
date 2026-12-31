@@ -1,8 +1,12 @@
 # AI Studio Director Agent Skill 安装与使用
 
-版本源：适用于 AI Studio 0.14.0（本目录是技能文档，不是软件发行包）。仓库 `docs/ai-studio-director/` 就是可独立分发的 Agent Skills 标准目录；其中 `SKILL.md` 是唯一现行技能真源。可直接复制整目录，包含按需参考、合成示例与许可，不包含软件、模型、权重或私人项目。
+> 适用于 AI Studio 0.15.0
+
+仓库 `docs/ai-studio-director/` 就是可独立分发的 Agent Skills 标准目录；其中 `SKILL.md` 是唯一现行技能真源。可直接复制整目录，包含按需参考、合成示例与许可，不包含软件、模型、权重或私人项目。
 
 ## 目录
+
+- [共享美术风格库](references/VISUAL_LIBRARY.md) 提供画风、角色、环境、运镜和三类作品的切点练习。
 
 - [SKILL.md](SKILL.md)：主技能、制作流程和门禁。
 - `roles/` 随主技能一起复制。总导演按需读取美术、声音、摄影、独立质检四份指引，在宿主允许时并行委派。无需单独安装或开启后台服务。单人复核须标明，不能代替独立验收。

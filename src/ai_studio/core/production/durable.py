@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.comfy.history_identity import graph_matches
 from ai_studio.core.asset_tasks.ledger.submission import job_id
 from . import routing
 
@@ -115,49 +116,36 @@ class HistoryClient(routing.LocalVisualClient):
         return response.get(job)
 
 
-def _failed_pika_numeric_identity(history, receipt):
-    """Recognize the exact original Sage-failed Pika graph after backend FLOAT coercion.
+def _verified_float_history(history, receipt):
+    """A coerced successful history must still bind its unique exact output.
 
-    This is terminal-error recovery only: never accept a successful output or
-    change any receipt. All four known inputs must be the exact normalized
-    float values, then the entire reconstructed original graph must hash to
-    the durable submitted graph, with all other fields untouched.
+    A terminal error must prove the failing node and original job, rather than
+    accepting ambiguous/partial outputs. This keeps old Sage-error recovery.
     """
-    from copy import deepcopy
     try:
+        graph = history["prompt"][2]
+        if not graph_matches(graph, receipt["graph_sha256"]):
+            return False
         state = history["status"]
-        if (receipt["media_type"] != "video" or receipt["output_node"] != "7"
-                or state["status_str"] != "error" or history["outputs"] != {}):
+        if state.get("status_str") == "success" and state.get("completed") is True:
+            history_entry(history, receipt)
+            return True
+        if state.get("status_str") != "error" or history["outputs"] != {}:
             return False
-        messages = state.get("messages", [])
-        if not any(isinstance(row, list) and len(row) == 2 and row[0] == "execution_error"
+        return any(isinstance(row, list) and len(row) == 2 and row[0] == "execution_error"
                    and isinstance(row[1], dict) and row[1].get("prompt_id") == receipt["job_id"]
-                   and row[1].get("node_id") == "16"
-                   and row[1].get("node_type") == "MiniMaxH3MemoryEfficientSageAttentionPatch"
-                   for row in messages):
-            return False
-        graph = deepcopy(history["prompt"][2])
-        if (graph["12"]["class_type"] != "MiniMaxH3Director"
-                or graph["25"]["class_type"] != "LoraLoaderModelOnly"
-                or graph["16"]["class_type"] != "MiniMaxH3MemoryEfficientSageAttentionPatch"):
-            return False
-        for node, name, expected in (("12", "frame_rate", 24), ("12", "shift_audio", 3),
-                                     ("12", "shift_video", 12), ("25", "strength_model", 1)):
-            value = graph[node]["inputs"][name]
-            if type(value) is not float or value != expected:
-                return False
-            graph[node]["inputs"][name] = expected
-        return storage.sha(storage.encoded(graph)) == receipt["graph_sha256"]
+                   and graph.get(row[1].get("node_id"), {}).get("class_type") == row[1].get("node_type")
+                   and isinstance(row[1].get("node_type"), str)
+                   for row in state.get("messages", []))
     except (KeyError, TypeError, ValueError, IndexError, AttributeError):
         return False
-
 
 def history_state(history, receipt):
     prompt = history.get("prompt") if isinstance(history, dict) else None
     storage.fail(isinstance(prompt, list) and len(prompt) >= 3 and prompt[1] == receipt["job_id"]
                  and isinstance(prompt[2], dict)
                  and (storage.sha(storage.encoded(prompt[2])) == receipt["graph_sha256"]
-                      or _failed_pika_numeric_identity(history, receipt)),
+                      or _verified_float_history(history, receipt)),
                  "ComfyUI history does not prove the original graph and job ID")
     node = prompt[2].get(receipt["output_node"])
     storage.fail(isinstance(node, dict)

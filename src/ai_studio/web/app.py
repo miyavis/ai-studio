@@ -96,7 +96,7 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
     @app.get("/api/projects")
     def projects():
         if not root.exists():
-            return {"projects": [], "message": "项目目录尚未创建；请将已有 mv/comic 工程保存在指定项目根目录。"}
+            return {"projects": [], "message": "项目目录尚未创建，请将 mv、short 或 comic 工程保存在指定项目根目录。"}
         return {"projects": invoke(read_model.discover_projects, root)}
 
     def with_next(path):

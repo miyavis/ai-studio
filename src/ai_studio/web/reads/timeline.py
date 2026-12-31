@@ -58,7 +58,7 @@ def _progress(snapshot, formal, phase, shot_ids):
         return None
     return {"total": len(shot_ids), **counts}
 
-def _delivery(snapshot, formal, comic):
+def _delivery(snapshot, formal):
     delivery = _record(snapshot.get("delivery"))
     def verified(name):
         return [(i, row) for i, row in enumerate(_rows(delivery.get(name)))
@@ -70,15 +70,21 @@ def _delivery(snapshot, formal, comic):
         return (delivery.get("status") == "verified" and row.get("current_plan") is True
                 and _hash(formal.get("plan_id")) and row.get("plan_id") == formal["plan_id"]
                 and formal.get("status") != "blocked" and formal.get("approval_status") == "approved"
-                and (not audio or not comic or row.get("current_soundtrack") is True))
+                and (not audio or row.get("current_soundtrack") is True))
 
     def first(rows, *, audio=False, final=False):
         return next((i for i, row in rows if current(row, audio)
                      and (not final or row.get("visual_qc_go") is True)), None)
 
+    master, final = first(exports, audio=True), first(independent, audio=True, final=True)
+    visual, visual_final = first(exports), first(independent, final=True)
+    status = ("accepted" if final is not None else "composed" if master is not None else
+              "needs_recompose" if visual is not None or visual_final is not None else
+              "blocked" if delivery.get("status") == "blocked" else
+              "historical" if exports or independent else "none")
     return {"formal": [i for i, _ in exports], "independent": [i for i, _ in independent],
-            "currentFormal": first(exports, audio=True), "currentFinal": first(independent, audio=True, final=True),
-            "currentVisualFormal": first(exports), "currentVisualFinal": first(independent, final=True),
+            "formal_status": status, "currentFormal": master, "currentFinal": final,
+            "currentVisualFormal": visual, "currentVisualFinal": visual_final,
             "recorded": delivery.get("status") == "recorded" or bool(exports or independent),
             "blocked": delivery.get("status") == "blocked"}
 
@@ -133,7 +139,7 @@ def timeline_evidence(snapshot):
     comic = snapshot.get("kind") in ("comic", "animation")
     stills = _verified_stills(snapshot, director, ids)
     progress = _progress(snapshot, formal, phase, ids)
-    delivery = _delivery(snapshot, formal, comic)
+    delivery = _delivery(snapshot, formal)
     return {"version": 1, "phase": phase, "stills": stills, "progress": progress,
             "delivery": delivery, "video_completion":
                 _video_completion(snapshot, formal, ids, phase, progress, delivery, stills, comic)}

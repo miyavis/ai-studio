@@ -166,9 +166,11 @@ def prepare_route(root, project, shot, st, settings, plan, source, camera, caps,
                 and width * height <= 1_100_000 and width % 32 == height % 32 == 0,
                 "严格口型路线要求每边 256–1536、32 倍数且不超过 110 万像素")
         lowvram=settings.get("pika_attention_backend") == "lowvram-8"
-        portrait_lowvram = lowvram and "pika_opening_resize" in plan and not audio_guided
+        native_mv_portrait = (prod["kind"] == "mv" and [prod.get("width"), prod.get("height")] == [480, 864]
+                              and (width, height) == (480, 864))
+        portrait_lowvram = lowvram and not audio_guided and ("pika_opening_resize" in plan or native_mv_portrait)
         r._need(not lowvram or width > height or portrait_lowvram,
-                "lowvram-8 requires a landscape source or an approved silent portrait resize")
+                "lowvram-8 requires a landscape source, native silent MV portrait, or approved silent portrait resize")
         template, template_sha = ((take._PORTRAIT_LOWVRAM, take._PORTRAIT_LOWVRAM_SHA) if portrait_lowvram else
                                   (take._LANDSCAPE_LOWVRAM, take._LANDSCAPE_LOWVRAM_SHA) if lowvram else
                                   (take._LANDSCAPE, take._LANDSCAPE_SHA) if width > height else

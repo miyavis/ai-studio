@@ -3,9 +3,10 @@ import {editorModel, renderMedia, renderShots, renderScreenplay} from "./studio-
 import {assetCandidateActions, renderCandidates} from "./studio-review.js";
 import {renderMonitor, renderVisualStage, renderDeliveryStage, renderPostprocessStage} from "./studio-monitor.js";
 import {renderMusic, renderConcept, renderDialogueStage} from "./studio-music.js";
-import {deriveTimeline, renderTimeline} from "./studio-timeline.js";
+import {deriveTimeline, readyMusicCount, renderTimeline} from "./studio-timeline.js";
 import {captureViewport, restoreViewport, captureFocus, restoreFocus, loadBrowsing, saveBrowsing, projectBrowsing} from "./studio-view-state.js";
 import {orderedAssets,assetName} from "./studio-order.js";
+import {filmTimeline, filmStage, filmPreview} from "./studio-short-film.js";
 
 const byId = id => document.getElementById(id);
 // Explicit development/operator UI only; this is not a server permission boundary.
@@ -119,6 +120,11 @@ function restorePrefs(project) {
   state.songGroup=typeof previous.songGroup==="string"?previous.songGroup:null;
   state.view=Object.hasOwn(renders,previous.view)?previous.view:project.startsWith("comic/")?"script":"concept";
   locateNext=!Object.hasOwn(renders,previous.view);
+  state.filmRecords=false;
+  if (isFilm()) {
+    state.view="delivery";
+    locateNext=false;
+  }
   state.editorKind=previous.editorKind==="asset"?"asset":"shot";
   state.editorId=previous.editorId??null;
   state.candidateGroup=previous.candidateGroup??null;
@@ -153,18 +159,23 @@ function kindName(kind, id) {
 }
 
 function projectGroupKey(row) {
+  if (row.category==="short") return "short";
   if (row.kind === "mv") return "mv";
   if (row.kind === "comic" || row.kind === "animation") return "comic";
   return "other";
+}
+
+function isFilm() {
+  return state.snapshot?.category==="short" || state.projects.some(row=>row.id===state.projectId && projectGroupKey(row)==="short");
 }
 
 function projectItem(row) {
   return e("button", {
     type:"button", className:"project-item", "data-focus-key":row.id, title:val(row.title ?? row.id), "aria-current":row.id === state.projectId ? "page" : undefined,
     on:{click:() => openProject(row.id)},
-  }, e("span", {className:"project-icon", "aria-hidden":"true"}, projectGroupKey(row) === "mv" ? "MV" : projectGroupKey(row) === "comic" ? "漫" : "·"),
+  }, e("span", {className:"project-icon", "aria-hidden":"true"}, ({short:"短",mv:"MV",comic:"漫"})[projectGroupKey(row)] ?? "·"),
   e("span", {}, e("strong", {}, val(row.title ?? row.id)), e("small", {},
-    kindName(row.kind, row.id), status(row.status))));
+    row.category==="short"?"小短片":kindName(row.kind, row.id), status(row.status))));
 }
 
 function projectSeries(row) {
@@ -209,7 +220,7 @@ function projectTreeGroup(key, label, members, rows, children, query, nested = f
 function renderProjects() {
   const query = byId("project-filter").value.trim().toLocaleLowerCase();
   const nodes = [];
-  for (const [key, label] of [["mv", "MV"], ["comic", "漫剧"], ["other", "其他"]]) {
+  for (const [key, label] of [["mv", "MV"], ["short","小短片"], ["comic", "漫剧"], ["other", "其他"]]) {
     const members = state.projects.filter(row => projectGroupKey(row) === key);
     if (key === "other" && !members.length) continue;
     const rows = members.filter(row =>
@@ -302,7 +313,8 @@ function renderSummary() {
   const item = state.projects.find(item => item.id === state.projectId);
   const summary = byId("project-summary");
   const snapshot = state.snapshot;
-  const identity = JSON.stringify([state.projectId, item?.title, item?.status, snapshot?.title, snapshot?.revision, snapshot?.state_revision, snapshot?.outline,snapshot?.recent, snapshot?.counts,state.snapshotStale,state.jobsStale,state.monitorStale,state.view]);
+  const sample=isFilm() && !state.filmRecords && filmPreview(snapshot);
+  const identity = JSON.stringify([state.projectId, item?.title, item?.status, item?.category, state.filmRecords, sample?.manifest_sha256, snapshot?.title, snapshot?.revision, snapshot?.state_revision, snapshot?.outline,snapshot?.recent, snapshot?.counts,state.snapshotStale,state.jobsStale,state.monitorStale,state.view]);
   if (summaryKey === identity) return;
   summaryKey = identity;
   const focus=captureFocus(summary);
@@ -310,7 +322,7 @@ function renderSummary() {
     summary.replaceChildren(e("div", {className:"summary-main"},
       e("span", {className:"eyebrow"}, "制作工作台"),
       e("h1", {}, "选择一个项目查看进度"),
-      e("p", {}, "从左侧项目库进入 MV 或漫剧，查看进度、素材、镜头和成片。")),
+      e("p", {}, "从左侧项目库进入 MV、小短片或漫剧，查看进度、素材、镜头和成片。")),
       e("div", {className:"welcome-steps"},
         [["01","选择项目"], ["02","预览素材与镜头"], ["03",viewer ? "查看制作进度" : "审核与制作"]].map(([n,label]) =>
           e("div", {}, e("span", {"aria-hidden":"true"}, n), e("strong", {}, label)))));
@@ -323,25 +335,27 @@ function renderSummary() {
   const sections=snapshot?.music_timeline?.timeline?.sections;
   const lead=comic ? ["dialogue","有声镜",snapshot ? voiced : null] :
     Array.isArray(sections) && sections.length ? ["music","歌曲段落",sections.length] :
-    ["music","歌曲候选",snapshot?.music?.candidates?.length];
-  const metrics = [lead, ["shots","镜头",counts.shots], ["media","媒体",counts.media]];
+    ["music","可试听候选",Array.isArray(snapshot?.music?.candidates) ? readyMusicCount(snapshot.music) : null];
+  const metrics = sample ? [["delivery","样片秒数",Math.round(sample.frames/sample.fps*100)/100],
+    ["shots","镜头",counts.shots],["post","封面",sample.covers.length]] :
+    [lead, ["shots","镜头",counts.shots], ["media","媒体",counts.media]];
   const path = state.projectId + (snapshot?.revision ? " · 版本 "+snapshot.revision.slice(0,12) : "");
   summary.replaceChildren(
     e("div", {className:"summary-main"},
       e("div", {className:"summary-meta"},
-        e("span", {className:"eyebrow"}, kindName(snapshot?.kind ?? item?.kind, state.projectId)),
+        e("span", {className:"eyebrow"}, isFilm()?"小短片":kindName(snapshot?.kind ?? item?.kind, state.projectId)),
         state.snapshotStale ? e("span",{className:"pill", "data-tone":"warn"}, snapshot?.outline ? "仅有文稿 · 记录读取失败" : snapshot ? "上次缓存 · 更新失败" : "读取失败") :
           snapshot?.recent ? e("span",{className:"pill","data-tone":"live"},"上次读取 · 后台更新中") :
           snapshot && !snapshot.outline ? null : e("span",{className:"pill","data-tone":"live"}, snapshot ? "文稿已就绪 · 正在读取制作记录" : "读取中")),
       (state.jobsStale || (state.view==="monitor"&&state.monitorStale)) ? e("span",{className:"pill","data-tone":"warn",role:"status"},"监控记录可能过期") : null,
       e("h1", {}, projectHeading({id:state.projectId, kind:snapshot?.kind ?? item?.kind}, snapshot?.title ?? item?.title ?? state.projectId)),
-      e("p", {className:"project-facts"},projectFacts(snapshot)),
+      e("p", {className:"project-facts"},sample?"样片 · "+sample.size.join(" × ")+" · "+sample.fps+" fps · "+sample.frames+" 帧":projectFacts(snapshot)),
       e("small", {className:"path-label",title:path}, path)),
     e("div", {className:"summary-metrics", "aria-label":"项目概览"},
       metrics.map(([key,label,count]) => e("button", {type:"button",className:"summary-metric", "data-metric":key,
         "aria-current":state.view===key?"page":undefined, title:"查看"+label,
-        disabled:!Number.isInteger(count), on:{click:()=>switchView(key)}},
-        e("strong", {}, Number.isInteger(count) ? String(count) : "—"),
+        disabled:!Number.isFinite(count), on:{click:()=>switchView(key)}},
+        e("strong", {}, Number.isFinite(count) ? String(count) : "—"),
         e("span", {}, label)))));
   restoreFocus(summary,focus);
 }
@@ -354,7 +368,8 @@ function renderNavigation() {
   if (!state.projectId) return;
   const kind = state.projectId.startsWith("comic/") ? "comic" : "mv";
   const full=state.snapshot && !state.snapshot.outline;
-  const model=deriveTimeline(full ? state.snapshot : null,full && !state.snapshotStale ? state.jobs : null,kind);
+  let model=deriveTimeline(full ? state.snapshot : null,full && !state.snapshotStale ? state.jobs : null,kind);
+  if (isFilm()) model=filmTimeline(model,full ? state.snapshot : null,state.filmRecords);
   // A missing response says nothing about the evidence for any individual stage.
   if (!full || state.snapshotStale || state.snapshot.recent) {
     model.next=null;
@@ -459,7 +474,8 @@ function render(preservePlayback = false) {
   const playback = preservePlayback === true ? capturePlayback(host) : null;
   const spec=state.snapshot.project?.production;
   host.dataset.orientation=spec?.height>spec?.width ? "portrait" : "landscape";
-  const view=preservePlayback===true && sameView ? reuseMedia(host,()=>renders[state.view](ctx)) : renders[state.view](ctx);
+  const draw=()=> (isFilm() && !state.filmRecords ? filmStage(ctx) : null) ?? renders[state.view](ctx);
+  const view=preservePlayback===true && sameView ? reuseMedia(host,draw) : draw();
   host.replaceChildren(view);
   if (playback) restorePlayback(host,playback);
   restoreFocus(host,focus);
@@ -580,6 +596,7 @@ async function readSnapshot(project = state.projectId, {force = false, showError
 function visibleChange(previous,result,revisionChanged,changed) {
   if (state.view==="media") return !eq(mediaIdentity(previous),mediaIdentity(result));
   if (["script","concept"].includes(state.view)) return revisionChanged;
+  if (isFilm() && !state.filmRecords) return changed;
   if (state.view==="music") {
     return revisionChanged || ["music","music_timeline","music_analysis"].some(key=>!eq(previous[key],result[key]));
   }
@@ -812,7 +829,16 @@ function switchView(view) {
   render();
   if (view === "monitor") void readMonitoring();
 }
-nav.addEventListener("click", event => switchView(event.target.closest("button[data-view]")?.dataset.view));
+nav.addEventListener("click", event => {
+  const view=event.target.closest("button[data-view]")?.dataset.view;
+  if (view==="film-toggle" && isFilm()) {
+    state.filmRecords=!state.filmRecords;
+    if (state.view==="delivery") render();
+    else switchView("delivery");
+    return;
+  }
+  switchView(view);
+});
 function toggleLibrary(open) {
   libraryToggle?.setAttribute("aria-expanded",String(open));
   byId("library")?.setAttribute("data-folded",String(!open));

@@ -35,12 +35,12 @@ def settings(project):
             or spec["phase"] != "video" or spec["video_workflow"] != "pika-dialogue-take"
             or not (kind == "mv" or kind == "comic" and spec.get("pika_portrait_size") == [480, 864])):
         raise p.Blocked("lowvram-8 requires MV Pika or an explicit portrait-adapted comic video")
-    if "pika_portrait_size" in spec and (spec["phase"] != "video" or kind != "comic"
+    if "pika_portrait_size" in spec and (spec["phase"] != "video" or kind not in {"comic", "mv"}
             or spec["video_workflow"] != "pika-dialogue-take"
             or spec.get("pika_attention_backend") != "lowvram-8"
             or spec["pika_portrait_size"] != [480, 864]
             or [prod.get("width"), prod.get("height")] != spec["pika_portrait_size"]):
-        raise p.Blocked("portrait resize requires an explicitly configured comic 480x864 Pika video phase with lowvram-8")
+        raise p.Blocked("portrait resize requires an explicitly configured MV/comic 480x864 Pika video phase with lowvram-8")
     flow, assets = prod.get("flow"), prod.get("asset_tasks")
     if (prod.get("enabled") is not True or kind not in {"mv", "comic"}
             or not isinstance(flow, dict) or flow.get("enabled") is not True

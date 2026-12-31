@@ -275,6 +275,12 @@ def is_local_delivery_path(rel):
         name.casefold() for name in LOCAL_DELIVERY_DIRS}
 
 
+def is_short_preview_media(rel):
+    parts = rel.split("/")
+    return (len(parts) == 3 and "/".join(parts[:2]).casefold() == "output/delivery"
+            and parts[2].casefold().startswith("preview-") and media_kind(rel) is not None)
+
+
 def local_delivery_observation(root):
     """Only metadata of bounded direct members; never authorize or read their bytes."""
     observations = []
@@ -283,11 +289,13 @@ def local_delivery_observation(root):
             folder, info = checked(root, base, directory=True)
             reject_nested(root, base, directory=True)
             observations.append((base, _version(info)))
-            entries = _entries(folder, limit=32)
+            entries = _entries(folder, limit=64 if base == "output/delivery" else 32)
             for entry in entries:
                 # Folder contents are never browsable merely because they exist.
                 # Observe direct recognized evidence and possible deliverable media.
-                if entry.name not in {"creative-manifest.json", "independent-final-acceptance.json"} and Path(entry.name).suffix.lower() not in {".mp4", ".srt", ".lrc", ".txt", ".jpg", ".jpeg", ".png"}:
+                if (entry.name not in {"creative-manifest.json", "independent-final-acceptance.json", "short-preview.json"}
+                        and Path(entry.name).suffix.lower() not in {".mp4", ".srt", ".lrc", ".txt", ".jpg", ".jpeg", ".png"}
+                        and not is_short_preview_media(base + "/" + entry.name)):
                     continue
                 rel = relative(base + "/" + entry.name)
                 try:
@@ -308,7 +316,7 @@ def _scope(rel, declared, *, verified_delivery=False):
         return False
     if is_local_delivery_path(rel):
         return bool(verified_delivery and len(parts) == 3 and
-                    Path(rel).suffix.lower() == ".mp4" and rel in declared)
+                    (Path(rel).suffix.lower() == ".mp4" or is_short_preview_media(rel)) and rel in declared)
     if rel in declared or rel in {"character_ref.png", "character_ref.jpg", "character_ref.webp"}:
         return True
     if len(parts) < 2:

@@ -9,7 +9,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--projects-root", type=Path,
                         default=REPO_ROOT / "projects",
-                        help="本地工程根目录，包含 mv/ 与 comic/；不扫描其他路径")
+                        help="本地工程根目录，包含 mv/、short/ 与 comic/；不扫描其他路径")
     parser.add_argument("--port", type=int, default=8765, help="回环端口（默认 8765）")
     ns = parser.parse_args(argv)
     if not 1024 <= ns.port <= 65535:

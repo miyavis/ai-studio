@@ -1,12 +1,14 @@
-# AI Studio 0.11.0：统一导演生产指南
+# AI Studio 统一导演生产指南
+
+> 适用于 AI Studio 0.15.0
 
 在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
 
-MV 和漫剧均由 Agent 按 [制作 Skill](../SKILL.md) 调用统一导演 CLI，读取原工程的素材和审批账本。工作台只展示进度与结果。暂停、返工、确认和续作均在对话中提出。原 MV/漫剧启动器现在读取导演状态，旧工程先明确初始化/迁移，不进入旧隐式 Qwen 渲染；原作品和审批记录保留供历史查看，不继承为新路线的自动批准。参见 [项目命令参考](PROJECT_COMMANDS.md)、[SKILL 现行规范](../SKILL.md) 与 [工作台](WORKBENCH.md)。
+MV 和漫剧均由 Agent 按 [制作 Skill](../SKILL.md) 调用统一导演 CLI，读取原工程的素材和审批账本。工作台只展示进度与结果。暂停、返工、确认和续作均在对话中提出。续作用 `workbench_status PROJECT status --summary` 查询原工程，旧工程先明确初始化/迁移，不进入旧隐式 Qwen 渲染；原作品和审批记录保留供历史查看，不继承为新路线的自动批准。参见 [项目命令参考](PROJECT_COMMANDS.md)、[SKILL 现行规范](../SKILL.md) 与 [工作台](WORKBENCH.md)。
 
 - 首次 `python -m ai_studio.cli.production <项目> init --kind mv|comic` 只读预览；确认后再加该项目 `--project-revision <SHA>`。未填写的作者素材、场次、音乐段落和对白审批必须由作者补齐。默认 Z-Image 主力、Krea 显式美术候选，Qwen-Image 2.1 只在明确研究路线及 `production.director.qwen_research_only:true` 下工作。
 - MV：`ai_studio.cli.music` 生成明确授权的原创候选或导入已有授权音轨，试听批准，`ai_studio.cli.mv_timeline` 冻结真实音轨时长、镜头帧窗、段落、节拍/乐句及独立字幕。选曲变更或原文件改变必须重新确认。
-- 漫剧：先作者场次与对白规划，已有录音或本地 Qwen3-TTS 通过显式预阶段核听批准。音乐和声音不自动代替对白。
+- 漫剧：剧本与场次 → 人物、场景与道具定稿 → 对白音色核听和实测时长 → 分镜与首帧 → 视频 → 配乐与合成。已有录音或本地 Qwen3-TTS 均需核听批准，按实测时长确定对白窗口。
 - 双流程：`ai_studio.cli.asset_tasks` 真实素材审批 → `ai_studio.cli.production plan/review/approve` → 每镜 `render/recover` → `advance <plan_id> --selection <镜号到首帧候选ID的JSON>` → 重新 plan/review/approve → 视频候选 → `compose <plan_id> --selection <镜号到视频候选ID的JSON> --destination output/<新成片.mp4>`。
 - 显式保留 Pika Ref2VA、pi-H3 I2V 与已声明的 FL2VA（`shots[].production.tail_frame:{path,sha256,approved:true}`，尾帧须与首帧不同且同画幅）。Pika 指定发声意图时固定原音频片段与实际首帧；MV 演唱片段必须引用当前定稿并起于对应镜头帧切点。正式 render/recover 可提交/恢复原图，take-* 手工历史核验仍可用。未核验本机真实节点权重、口型或生产画质不能宣称通过。原选后端的冲突明确阻断，不自动换图。
 
@@ -64,7 +66,7 @@ python -m ai_studio.cli.director_voice <工程> approve <candidate_id> <SHA> --p
 
 `ai_studio.cli.postprocess` 从正式 export_id 及批准的切点生成独立成片：传统 FFmpeg Lanczos 1080p/2K/4K 和 motion 48/60fps，先 plan 再用 plan_id render。只处理每个真实镜头的时间范围，不跨切点插值，AAC 音轨包数据/时间戳匹配，母片不覆盖。实际 1080p、48/60fps 合成测试通过；2K/4K 真实编码、Windows 性能和运动伪影需实机核对。神经网络超分与传统方式不同，不可把普通缩放当成 AI 恢复细节。命令详见 [项目命令参考](PROJECT_COMMANDS.md)。原生 SeedVR2 的实验技术候选 `ai_studio.cli.video_sr` 限批准同镜 5–96 帧、比例/像素帧上限、原始帧率，明确预检和准备后手工运行确切图，再按真实 history/输出 SHA 导入；不自动 GPU 提交、跨镜拼接或批准。已知 INT8 黑帧、周期卡顿风险，详见项目命令参考中的官方链接。
 
-以下为 0.9.x–0.8.x 历史技术说明与组件参考；遇到入口、审批和时间轴描述不一致，以本节及 0.11.0 CLI 为准。
+以下为 0.9.x–0.8.x 历史技术说明与组件参考；遇到入口、审批和时间轴描述不一致，以现行 Skill 和导演 CLI 为准。
 
 ## 0.9.0：正式镜头恢复和静帧超分
 

@@ -41,7 +41,7 @@ class DeliveryProjectionTest(unittest.TestCase):
             self.assertEqual(jobs[0]["state"],"submitted")
             self.assertNotEqual(jobs[0]["state"],"running")
 
-    def fixture(self,root):
+    def fixture(self,root, *, count=1, mode="song", derivatives=0):
         from ai_studio.core.production.pipeline import _sha, _bytes
         sha=lambda b: hashlib.sha256(b).hexdigest()
         def put(path,payload):
@@ -49,41 +49,90 @@ class DeliveryProjectionTest(unittest.TestCase):
             f.write_bytes(payload if isinstance(payload,bytes) else json.dumps(payload).encode())
             return sha(f.read_bytes())
         pid,eid,take,render="a"*64,"b"*64,"c"*32,"d"*32
-        art={"kind":"video","path":f"output/production/candidates/1/{render}/candidate.mp4","sha256":sha(b"clip")}
-        put(art["path"],b"clip")
-        receipt={"plan_id":pid,"shot_id":1,"attempt_id":take,"render_id":render,"status":"rendered","artifact":art}
-        rp=f"output/production/attempts/{pid}/1/{take}/result.json"
-        rs=put(rp,{"receipt":receipt,"sha256":_sha(_bytes(receipt))})
-        qp=f"output/production/video_visual_qc/{pid}/01-{take}.json"
-        qs=put(qp,{"plan_id":pid,"shot_id":1,"attempt_id":take,"artifact":art,"visual_result":"pass",
-                   "dual_agent_visual":True,"actual_observation":"legacy combined dual review",
-                   "job_id":"job1","source_sha256":"e"*64,"generated_frames":24,"edit_frames":24})
-        selection={"shot_id":1,"attempt_id":take,"artifact":art}
+        shots, selections, cuts = [], [], []
+        for sid in range(1, count + 1):
+            art={"kind":"video","path":f"output/production/candidates/{sid}/{render}/candidate.mp4","sha256":sha(b"clip")}
+            put(art["path"],b"clip")
+            receipt={"plan_id":pid,"shot_id":sid,"attempt_id":take,"render_id":render,"status":"rendered","artifact":art}
+            rp=f"output/production/attempts/{pid}/{sid}/{take}/result.json"
+            rs=put(rp,{"receipt":receipt,"sha256":_sha(_bytes(receipt))})
+            qp=f"output/production/video_visual_qc/{pid}/{sid:02d}-{take}.json"
+            qs=put(qp,{"plan_id":pid,"shot_id":sid,"attempt_id":take,"artifact":art,"visual_result":"pass",
+                       "dual_agent_visual":True,"actual_observation":"legacy combined dual review",
+                       "job_id":"job1","source_sha256":"e"*64,"generated_frames":24,"edit_frames":24})
+            selections.append({"shot_id":sid,"attempt_id":take,"artifact":art})
+            cuts.append({"shot_id":sid,"start_frame":24*(sid-1),"end_frame":24*sid})
+            shots.append({**cuts[-1],"selection":selections[-1],"source_result":{"path":rp,"sha256":rs},
+                          "source_review":{"qc_path":qp,"qc_sha256":qs,"conclusion":"GO","source_attempt_id":take,"source_sha256":art["sha256"]}})
+            if sid <= derivatives:
+                shots[-1]["derivative"]={"shot":sid}
         master="output/master.mp4"; ms=put(master,b"master")
         ep=f"output/production/director/exports/{eid}/export.json"
         song="output/music/approved.flac"; song_sha=put(song,b"original song")
-        es=put(ep,{"production_plan_id":pid,"selection":[selection],"destination":master,"sha256":ms,"soundtrack":{"mode":"song","relpath":song,"sha256":song_sha}})
+        track={"mode":mode,"relpath":song,"sha256":song_sha}
+        es=put(ep,{"production_plan_id":pid,"selection":selections,"destination":master,"sha256":ms,"soundtrack":track})
         folder="output/最终交付"; final=put(folder+"/renamed.mp4",b"\x00\x00\x00\x18ftypisomfinal bytes")
-        ss=put(folder+"/subtitle.srt",b"srt")
+        sidecars={"subtitle.srt":put(folder+"/subtitle.srt",b"srt")} if mode=="song" else {}
+        frames=24*count
         md={"official_export":ep,"official_export_sha256":es,"official_mp4_sha256":ms,"timeline_id":H,
-            "shots":[{"shot_id":1,"selection":selection,"start_frame":0,"end_frame":24,
-                      "source_result":{"path":rp,"sha256":rs},
-                      "source_review":{"qc_path":qp,"qc_sha256":qs,"conclusion":"GO","source_attempt_id":take,"source_sha256":art["sha256"]}}],
-            "result":{"frames":24,"fps":24,"size":[32,32],"output_sha256":final},"sidecars":{"subtitle.srt":ss}}
+            "shots":shots,"result":{"frames":frames,"fps":24,"size":[32,32],"output_sha256":final},"sidecars":sidecars}
         m=put(folder+"/creative-manifest.json",md)
         report={"manifest_sha256":m,"file_sha256":final,"baseline_sha256":ms,
                 "final_review":"GO","status":"independent_final_qc_GO_evidence_only_not_release",
-                "approved_song_flac_sha256":song_sha,
-                "video":{"nb_read_frames":"24","width":32,"height":32},"sidecars":md["sidecars"],
-                "derivatives":[],"shot_sample_compare":[{"shot":1}]}
+                "video":{"nb_read_frames":str(frames),"width":32,"height":32},"sidecars":sidecars,
+                "derivatives":[row["derivative"] for row in shots if "derivative" in row],
+                "shot_sample_compare":[{"shot":row["shot_id"]} for row in shots]}
+        report["approved_song_flac_sha256" if mode=="song" else "approved_audio_sha256"]=song_sha
         for flag in ("audio_exact_packet_equality","sidecar_byte_equality","all_selected_source_artifact_result_qc_hashes_verified",
-                     "all_17_derivative_output_manifest_hashes_verified","all_36_source_order_and_frame_intervals_verified"):
+                     "all_source_order_and_frame_intervals_verified"):
             report[flag]=True
+        if derivatives:
+            report["all_derivative_output_manifest_hashes_verified"]=True
         put(folder+"/independent-final-acceptance.json",report)
-        proof={"relpath":master,"sha256":ms,"production_plan_id":pid,"frames":24,"fps":24,"size":[32,32],
-               "cuts":[{"shot_id":1,"start_frame":0,"end_frame":24}]}
+        proof={"relpath":master,"sha256":ms,"production_plan_id":pid,"frames":frames,"fps":24,"size":[32,32],"cuts":cuts}
         post={"exports":[{"export_id":eid,"source":master,"source_sha256":ms}]}
         return proof,post,art,qp,folder
+
+    def test_independent_dynamic_coverage_and_audio_mode(self):
+        from ai_studio.web.reads.timeline import timeline_evidence
+        for count, derivatives, mode in ((2, 1, "instrumental"), (6, 0, "instrumental"), (6, 2, "instrumental"), (3, 1, "song"), (36, 17, "song")):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                proof, post, _, _, folder = self.fixture(root, count=count, mode=mode, derivatives=derivatives)
+                path = root / folder / "independent-final-acceptance.json"
+                report = json.loads(path.read_bytes())
+                manifest = json.loads((root / folder / "creative-manifest.json").read_bytes())
+                audio = json.loads((root / manifest["official_export"]).read_bytes())["soundtrack"]
+                formal = {"plan_id": H, "status": "ready", "approval_status": "approved"}
+                def observe(data, timeline_id=H):
+                    path.write_bytes(json.dumps(data).encode())
+                    with patch("ai_studio.core.postprocess.evidence.export_record", return_value=proof):
+                        delivery = delivery_view(root, formal, post, music={"status":"approved","selected":audio},
+                            music_timeline={"status":"approved","timeline":{"audio":audio,"timeline_id":timeline_id}})
+                    return timeline_evidence({"kind":"mv","production":formal,"delivery":delivery})["delivery"]
+                if count == 36:
+                    for n, field in ((36,"source_order_and_frame_intervals"),(17,"derivative_output_manifest_hashes")):
+                        report[f"all_{n}_{field}_verified"] = report.pop(f"all_{field}_verified")
+                self.assertEqual(observe(report)["formal_status"], "accepted")
+                self.assertEqual(observe(report, "f"*64)["formal_status"], "composed")
+                if derivatives and count != 36:
+                    changed = report | {"derivatives":[{"shot": count}] * derivatives}
+                    self.assertEqual(observe(changed)["formal_status"], "composed")
+                for bad in ({"shot_sample_compare":[]}, {"audio_exact_packet_equality":False},
+                            {"approved_audio_sha256":"f"*64}, {"audio_mode":"unsupported"},
+                            {"all_source_order_and_frame_intervals_verified":False},
+                            {"all_derivative_output_manifest_hashes_verified":False},
+                            {"derivatives":[{},{}]}, {"final_review":"pending"}):
+                    self.assertEqual(observe(report | bad)["formal_status"], "composed", bad)
+
+                if count == 2:
+                    for field in ("selection", "end_frame"):
+                        altered = json.loads(json.dumps(manifest))
+                        altered["shots"][0][field] = altered["shots"][1][field]
+                        payload = json.dumps(altered).encode()
+                        (root / folder / "creative-manifest.json").write_bytes(payload)
+                        rebound = report | {"manifest_sha256": hashlib.sha256(payload).hexdigest()}
+                        self.assertEqual(observe(rebound)["formal_status"], "composed", field)
 
     def test_independent_requires_exact_local_media_and_source_proofs(self):
         with tempfile.TemporaryDirectory() as tmp:

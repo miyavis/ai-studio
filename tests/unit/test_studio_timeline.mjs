@@ -139,6 +139,28 @@ try {
   mv.music_timeline={status:"approved",timeline:{}};
   assert.equal(status(mv,"music").state,"complete");
   assert.equal(status(mv,"shots").state,"needs_review");
+  // A formal landscape MV may explicitly have no separate asset tasks.
+  const emptyAssets=structuredClone(mv);
+  emptyAssets.project.production={enabled:true,asset_tasks:{enabled:true,requirements:[]}};
+  emptyAssets.asset_tasks={enabled:true,status:"ready",all_approved:true,tasks:[]};
+  assert.equal(status(emptyAssets,"media").state,"complete");
+  assert.equal(status(emptyAssets,"media").statusText,"无需独立素材");
+  assert.equal(deriveTimeline(emptyAssets).next.id,"shots");
+  for (const invalidate of [
+    s=>s.kind="comic",
+    s=>delete s.project.production.asset_tasks,
+    s=>s.project.production.asset_tasks.enabled=false,
+    s=>s.asset_tasks.enabled=false,
+    s=>s.asset_tasks.status="blocked",
+    s=>s.asset_tasks.all_approved=false,
+    s=>delete s.asset_tasks.tasks,
+    s=>s.asset_tasks.tasks=null,
+    s=>s.asset_tasks.tasks=[{task_id:"needs-ref",status:"pending"}]
+  ]) {
+    const invalid=structuredClone(emptyAssets); invalidate(invalid);
+    assert.notEqual(status(invalid,"media").state,"complete");
+  }
+  assert.equal(status(emptyAssets,"media",[{type:"asset_render",state:"running"}]).state,"running");
   // A complete 36-shot selection is independent of the new video's approval.
   const shotIds=Array.from({length:36},(_,index)=>index+1), frozen=structuredClone(mv);
   frozen.shots=shotIds.map(shot_id=>({shot_id}));
@@ -159,8 +181,8 @@ try {
   assert.equal(status(frozen,"video",[{type:"production_render",state:"running",target:{plan_id:hash}}]).state,"running");
   // Explicit current evidence, not filenames/counts or stale/historical GO, completes delivery.
   const finished=structuredClone(frozen);
-  finished.delivery={status:"verified",formal_exports:[{export_id:hash,path:"output/base.mp4",sha256:hash,verified:true,current_plan:true,plan_id:hash}],
-    independent:[{export_id:hash,path:"output/final.mp4",sha256:hash,verified:true,visual_qc_go:true,current_plan:true,plan_id:hash,sidecars:[{path:"output/subtitles.srt",sha256:hash}]}]};
+  finished.delivery={status:"verified",formal_exports:[{export_id:hash,path:"output/base.mp4",sha256:hash,verified:true,current_plan:true,current_soundtrack:true,plan_id:hash}],
+    independent:[{export_id:hash,path:"output/final.mp4",sha256:hash,verified:true,visual_qc_go:true,current_plan:true,current_soundtrack:true,plan_id:hash,sidecars:[{path:"output/subtitles.srt",sha256:hash}]}]};
   finished.shot_progress={stage:"video",plan_id:hash,total:36,candidate_shots:36,selected_shots:36,go_shots:36,needs_repair_shots:0,failed_shots:0,inflight_shots:0,review_required_shots:0,pending_shots:0,proof_status:"verified"};
   assert.equal(status(finished,"video").state,"complete");
   assert.equal(status(finished,"delivery").state,"complete");

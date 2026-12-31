@@ -141,8 +141,17 @@ globalThis.fetch = async (url, config) => {
   if (target === "/api/projects") return respond({projects:[
     {id, title:snapshot.title, kind:"comic", revision:snapshot.revision, status:"ready"},
     {id:"mv/另一个", title:"另一个", kind:"mv", revision:r1, status:"ready"},
+    {id:"short/云海",title:"云海",kind:"mv",category:"short",revision:r1,status:"ready"},
   ]});
   if (target === "/api/project") {
+    if(request.searchParams.get("project")==="short/云海"){
+      const file=(name,kind)=>({path:"output/delivery/preview-"+name,name,kind,sha256:sha});
+      return respond({...snapshot,kind:"mv",category:"short",id:"short/云海",title:"云海",project:{music:{}},asset_tasks:{tasks:[]},
+        delivery:{preview_status:"verified",preview:{verified:true,frames:96,fps:24,size:[1080,1920],
+          video:file("film.mp4","video"),covers:[file("cover.png","image")],audio:file("audio.flac","audio"),
+          shots:[1,2].map(i=>({shot_id:i,start_frame:(i-1)*48,end_frame:i*48,
+            still:file(i+".png","image"),video:file(i+".mp4","video")}))}}});
+    }
     if (request.searchParams.get("project") === "mv/另一个") return respond({...snapshot,kind:"mv",id:"mv/另一个",project:{music:{lyrics:"星光"}}});
     assert.equal(request.searchParams.get("project"), id);
     return respond(snapshot);
@@ -162,7 +171,7 @@ try {
   await writeFile(join(temp, "package.json"), '{"type":"module"}');
   await import(pathToFileURL(join(temp, "app.js")));
   const tree = document.getElementById("project-list");
-  await waitUntil(() => tree.children.length === 2);
+  await waitUntil(() => tree.children.length === 3);
   const projectGroup = key => tree.querySelectorAll("button[data-project-group]").find(node => node.dataset.projectGroup === key || node.getAttribute("data-project-group") === key);
   const projectPanel = key => document.getElementById(projectGroup(key).getAttribute("aria-controls"));
   assert.ok(projectGroup("mv") && projectGroup("comic"), "MV and comic group nodes exist");
@@ -243,6 +252,21 @@ try {
   }
   assert.equal(posted.length,0);
   console.log("MV viewer DOM: no editing or submissions");
+  assert.doesNotMatch(projectPanel("mv").textContent,/云海/);
+  projectPanel("short").querySelectorAll("button")[0].click();
+  await waitUntil(()=>host.textContent.includes("镜头导航"));
+  assert.match(nav.textContent,/小短片制作时间线/);
+  assert.doesNotMatch(nav.textContent,/创意与歌词|待选曲/);
+  assert.deepEqual(nav.querySelectorAll("button[data-stage]").map(n=>n.dataset.view),
+    ["concept","music","shots","stills","video","delivery","post"]);
+  host.querySelectorAll("button")[1].click();
+  assert.equal(host.querySelectorAll("video")[0].currentTime,2);
+  tab("stills");assert.equal(host.querySelectorAll("img").length,2);
+  tab("video");assert.equal(host.querySelectorAll("video").length,2);
+  tab("post");assert.match(host.textContent,/cover.png/);
+  tab("film-toggle");assert.match(nav.textContent,/返回小短片/);
+  tab("film-toggle");assert.match(host.textContent,/镜头导航/);
+  assert.equal(posted.length,0);
 } finally {
   await rm(temp, {recursive:true, force:true});
 }

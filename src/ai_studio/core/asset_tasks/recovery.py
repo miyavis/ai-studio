@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ai_studio.core.production import routing
+from ai_studio.core.comfy.history_identity import graph_matches
 from .ledger import lifecycle, storage, submission
 
 
@@ -22,8 +23,7 @@ def _history(history, receipt):
     # Check both identifiers: remote history can be stale after a server restart.
     prompt = history.get("prompt") if isinstance(history, dict) else None
     storage.fail(isinstance(prompt, list) and len(prompt) >= 3 and prompt[1] == receipt["job_id"]
-                 and isinstance(prompt[2], dict)
-                 and storage.sha(storage.encoded(prompt[2])) == receipt["graph_sha256"],
+                 and graph_matches(prompt[2], receipt["graph_sha256"]),
                  "remote history does not prove the submitted job and exact graph")
     node = prompt[2].get(receipt["output_node"])
     storage.fail(isinstance(node, dict) and node.get("class_type") == "SaveImage"

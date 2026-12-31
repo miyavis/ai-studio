@@ -1,4 +1,4 @@
-import {button, details, element as e, empty, fact, labeled, list, media, record, same, sectionTitle, selectInput, status, val} from "./studio-dom.js";
+import {button, details, element as e, empty, endpoint, fact, labeled, list, media, record, same, sectionTitle, selectInput, status, val} from "./studio-dom.js";
 import {shotLabel, taskRows, assetDisplayName} from "./studio-views.js";
 import {orderedShots} from "./studio-order.js";
 import {formalReviewActions, renderCandidates, validPlan, validTake} from "./studio-review.js";
@@ -275,20 +275,21 @@ export function renderVisualStage(ctx, phase) {
 
 // Export records describe historical files. The media endpoint checks the
 // recorded hash on playback; a manifest alone never marks a delivery complete.
-function exportPreview(ctx, includeDerivatives) {
+export function exportPreview(ctx, includeDerivatives) {
   const {snapshot,projectId,candidateGroups}=ctx.state;
   const data=record(snapshot.postprocess), proof=deliveryProof(snapshot);
   const basename=path=>typeof path==="string"?path.split(/[\\/]/).at(-1):"未登记文件";
-  // Current final independent GO first, then actual verified historical final deliveries,
-  // then native exports. No manifest alone becomes a verified preview.
+  // Current accepted delivery or master takes precedence over historical versions.
   let rows=[];
   if (snapshot.delivery) {
     rows=[...proof.independent.slice().sort((a,b)=>Number(b===proof.currentFinal)-Number(a===proof.currentFinal)||Number(b.visual_qc_go===true)-Number(a.visual_qc_go===true)).map(row=>({...row,id:"independent:"+row.sha256,label:row.visual_qc_go===true?"最终交付 · 独立验收通过":"独立后期 · 文件已核验",
       scope:(row===proof.currentFinal || row===proof.currentFormal)?"当前计划":"已核验历史/当前计划未核验"})),
       ...proof.formal.slice().sort((a,b)=>Number(b===proof.currentFormal)-Number(a===proof.currentFormal)).map(row=>({...row,id:"formal:"+row.export_id,label:"正式合成基准",scope:(row===proof.currentFinal || row===proof.currentFormal)?"当前计划":"已核验历史/当前计划未核验"}))];
   }
-  // Older service: still allow hash-bound historical preview, but never call it verified or final.
-  if (!snapshot.delivery) rows=list(data.exports).filter(row=>validPlan(row.export_id)).map(row=>({...row,id:row.export_id,path:row.source,sha256:row.source_sha256,label:"历史导出记录",scope:"播放时核验摘要"}));
+  if (proof.currentFormal && !proof.currentFinal) {
+    const index=rows.findIndex(row=>row.id==="formal:"+proof.currentFormal.export_id);
+    if (index>0) rows.unshift(...rows.splice(index,1));
+  }
   if (includeDerivatives) {
     for (const row of list(data.derivatives)) if (validPlan(row.plan_id)) rows.push({...row,id:row.plan_id,path:row.destination,label:"历史后期记录",scope:"播放时核验摘要"});
   }
@@ -314,6 +315,34 @@ function exportPreview(ctx, includeDerivatives) {
     details("技术路径及证据",{path:selected.path,sha256:selected.sha256,verification:selected.verification,sidecars:selected.sidecars}));
 }
 
+function shortPreview(ctx) {
+  const {snapshot,projectId}=ctx.state;
+  const data=snapshot.delivery, preview=data?.preview;
+  if (data?.preview_status==="blocked") return e("section",{className:"panel"},
+    e("h3",{},"样片证据不可核验"),e("p",{className:"muted"},"文件、工程版本或登记证据已变化；重新核对后才可预览。"));
+  if (data?.preview_status!=="verified" || preview?.verified!==true) return null;
+  const play=(item)=>item && validPlan(item.sha256) ? media(projectId,item,{preload:"none"}) : null;
+  const frame=(item)=>e("div",{className:"media-frame"},play(item));
+  const player=play(preview.video), first=preview.shots?.[0]?.still;
+  if (player && first?.path && validPlan(first.sha256))
+    player.setAttribute("poster",endpoint("/api/media",{project:projectId,path:first.path,sha256:first.sha256}));
+  const portrait=preview.size?.[1]>preview.size?.[0];
+  return e("section",{className:"panel export-preview short-film-preview"},
+    e("div",{className:"head-line"},e("h3",{},"短片样片 · 文件已核验"),
+      e("span",{className:"pill","data-tone":"neutral"},"非正式验收")),
+    e("p",{className:"muted"},"登记规格："+list(preview.size).join(" × ")+" · "+preview.fps+" fps · "+
+      preview.frames+" 帧 · "+Math.round(preview.frames/preview.fps*100)/100+" 秒 · SHA-256 与文件签名已核验，未代替解码质检或正式进度"),
+    e("div",{className:portrait?"sample-layout sample-portrait":"sample-layout"},
+      e("div",{className:"media-frame sample-player"},player),
+      list(preview.covers).length || preview.audio ? e("div",{className:"sample-extras"},
+        list(preview.covers).length?e("div",{},e("h4",{},"发布封面"),e("div",{className:"short-preview-grid"},list(preview.covers).map(frame))):null,
+        preview.audio?e("div",{},e("h4",{},"样片配乐"),play(preview.audio)):null) : null),
+    e("details",{className:"production-fold"},e("summary",{},"逐镜样片素材（"+list(preview.shots).length+" 镜）"),
+      e("div",{className:"short-preview-grid"},list(preview.shots).map(shot=>e("article",{className:"panel"},
+        e("h4",{},"镜 "+shot.shot_id+" · "+(shot.end_frame-shot.start_frame)+" 帧"),
+        frame(shot.still),frame(shot.video))))));
+}
+
 export function renderDeliveryStage(ctx) {
   const {snapshot} = ctx.state;
   const comic = ["comic","animation"].includes(snapshot.kind);
@@ -323,16 +352,16 @@ export function renderDeliveryStage(ctx) {
     const track=music?.status==="approved" ? music.selected : null;
     const audio=track?.relpath && validPlan(track.sha256) ?
       media(ctx.state.projectId,{kind:"audio",path:track.relpath,sha256:track.sha256},{preload:"none"}) : null;
-    const preview=exportPreview(ctx,false);
+    const preview=exportPreview(ctx,false), sample=shortPreview(ctx);
     const ids=new Set(list(snapshot.shots).map(shot=>shot.shot_id));
     const videos=list(snapshot.candidates).filter(row=>row.type==="production" && row.stage==="video" &&
       current==="video" && validPlan(row.plan_id) && row.plan_id===snapshot.production?.plan_id &&
       row.status==="needs_human_qc" && validPlan(row.sha256) && ids.has(row.shot_id));
     const count=new Set(videos.map(row=>row.shot_id)).size;
     return e("div",{className:"production-view"},
-      sectionTitle(comic?"配乐与合成":"合成成片",preview?null:
+      sectionTitle(comic?"配乐与合成":"合成成片",preview||sample?null:
         snapshot.delivery?.status==="blocked"||snapshot.postprocess?.status==="blocked"?"交付记录尚未核验":"暂未登记正式成片"),
-      preview,
+      sample,preview,
       snapshot.production?.status==="blocked" && preview ? e("p",{className:"muted"},"当前生产计划存在阻断；上方已核验历史输出独立显示。") : null,
       progressPanel(snapshot,current),
       e("section",{className:"panel composition-inputs"},
@@ -360,8 +389,9 @@ function snapshotDeliveryLabel(snapshot) {
 export function renderPostprocessStage(ctx) {
   if (ctx.viewer) {
     const data=record(ctx.state.snapshot.postprocess);
+    const sample=shortPreview(ctx), preview=exportPreview(ctx,true);
     return e("div",{className:"production-view"},sectionTitle("后期与交付",snapshotDeliveryLabel(ctx.state.snapshot)),
-      exportPreview(ctx,true)??empty(data.status==="blocked"||ctx.state.snapshot.delivery?.status==="blocked"?"交付记录尚未核验":"暂未登记正式成片"));
+      sample,preview??(sample?null:empty(data.status==="blocked"||ctx.state.snapshot.delivery?.status==="blocked"?"交付记录尚未核验":"暂未登记正式成片")));
   }
   return e("div",{},sectionTitle("后期与交付","从经过核验的正式导出记录生成可选派生；检查实际画质、切点、音轨与新文件。"),
     postprocessControls(ctx,ctx.state.snapshot) ?? empty("暂未登记正式成片","完成正式合成后，选择已导出的成片再做后期。"));

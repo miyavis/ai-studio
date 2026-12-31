@@ -1,5 +1,7 @@
 # AI Studio 当前项目命令及模型候选
 
+> 适用于 AI Studio 0.15.0
+
 此文件是授权、音乐、声音及后期命令的唯一现行详细参考（仓库 README 仅导览），不包含软件。请使用包内 [制作 SKILL](../SKILL.md) 与实际所装版本 `--help`；旧版信息不代表新功能已部署或模型许可。
 
 ## 统一 Agent 委托生产
@@ -7,11 +9,6 @@
 新旧工程均从实际状态开始；续作先使用 `python -m ai_studio.cli.workbench_status PROJECT status --summary`（仅观察），再以 `python -m ai_studio.cli.production --help` 查看常用委托和按需低层命令分组；单个命令的参数用 `python -m ai_studio.cli.production PROJECT COMMAND --help`。
 
 通过对话给 Agent 作品需求并明确制作范围，Agent 编写工程；一次作品授权后，运行器在有界预算内驱动现有本机生产阶段。实际审美判断仍由 Agent 观察候选或用户明确核对。工作台是查看窗口，流水线进度与证据来自同一项目，无需额外 LLM API。既有人工确认入口保留，未获委托不自动启动生产。
-
-| 类型 | 创作准备与生产 |
-|---|---|
-| 漫剧 | 小说/原故事 → 分集大纲与台本 → 人物、场景、道具、站位与角色音色 → 背景音乐方向及分镜设计 → 工程 → 本地对白、素材、正式首帧、视频 → 声音合成和交付 |
-| MV | 主题、原创歌词、曲风人声 → 音乐定稿、真实节拍及字幕 → 人物场景、视觉分镜 → 首帧 → 视频 → 音画合成和交付 |
 
 ```shell
 python -m ai_studio.cli.production PROJECT authorize --project-revision PROJECT_SHA --spec AUTHORIZATION_JSON
@@ -27,9 +24,18 @@ python -m ai_studio.cli.production PROJECT resume RUN_ID
 | 项目类型 | 阶段 |
 |---|---|
 | MV | 原创词曲企划 → 显式音乐路线/候选试听 → 定稿 → 音乐段落/节拍与独立字幕 → 素材与首帧 → 视频 → 质检、成片 |
+| 小短片 | `projects/short/<片名>` → 原创器乐或歌曲定稿 → 实测节拍与分镜 → 首帧 → 视频质检 → 合成、封面与终验 |
 | 漫剧 | 剧本 → 人物、场景与道具 → 对白音色和实测时长 → 分镜与首帧 → 视频与逐镜质检 → 配乐与合成 |
 
-工程始终保存在原目录，不自动搬迁、擦除或覆盖旧作品。普通启动器与工作台应使用同一导演状态及审批证据；首次处理未初始化项目时先明确迁移。旧产物可读取核验，但不能被当成新流程已经批准的候选。
+工程始终保存在原目录，不自动搬迁、擦除或覆盖旧作品。Agent 通过 CLI 读取导演状态及审批证据，工作台只展示已有记录；首次处理未初始化项目时先明确迁移。旧产物可读取核验，但不能被当成新流程已经批准的候选。
+
+### 独立终验记录
+
+`workbench_status PROJECT status --summary` 与导演台使用同一份工程快照。`category` 区分 `mv`、`short`、`comic`。小短片保持 `kind=mv`。`delivery.formal_status` 分为 `none`、`historical`、`blocked`、`needs_recompose`、`composed` 和 `accepted`。只有当前正式合成与独立 GO 绑定才为 `accepted`。`preview_status` 只描述样片文件，`independent_status` 描述独立记录核验，两者均不能单独证明当前作品已交付。
+
+MV 和小短片在原有 `creative-manifest.json` 和 `independent-final-acceptance.json` 中沿用逐镜来源、帧区间、回执与质检证据。清单中的 `timeline_id` 必须与当前批准时间轴一致，同一音轨重新剪辑后需重新终验。独立审看后，按实际选片填写 `shot_sample_compare` 和 `all_source_order_and_frame_intervals_verified`。`derivatives` 按实际派生记录填写，新报告每项用整数 `shot` 或 `shot_id` 标明来源镜号，与清单中带有非空 `derivative` 对象的镜头逐一对应。有派生时须核实 `all_derivative_output_manifest_hashes_verified`，无派生时填空数组。旧带数字的核验字段只接受与实际数量一致的记录。
+
+`approved_audio_sha256` 绑定正式导出中批准的 `song` 或 `instrumental` 音轨，`audio_mode` 应与导出一致。歌曲旧字段 `approved_song_flac_sha256` 仍可读取。无歌词时允许空字幕附件集合。逐镜来源核验、音频包比对、附件字节比对、最终文件摘要和独立 GO 仍需真实证据，缺项不得代填。
 
 ### 音乐候选与定稿
 

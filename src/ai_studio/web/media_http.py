@@ -5,6 +5,7 @@ import hashlib
 import re
 from pathlib import Path
 from ai_studio.web.reads.model import open_media
+from ai_studio.web.reads.short_preview import VerifiedPreview
 
 from fastapi import HTTPException, Request
 from starlette.responses import StreamingResponse, Response
@@ -25,7 +26,8 @@ def serve_media(request: Request, root: Path, relative: str, expected_sha256: st
         raise HTTPException(404, "不支持此媒体格式")
     stream = opener(root, relative, expected_sha256=expected_sha256)
     try:
-        fh, info = stream.__enter__()
+        opened = stream.__enter__()
+        fh, info = opened
         size = info.st_size
     except (OSError, ValueError) as exc:
         raise HTTPException(404, "媒体不可用") from exc
@@ -44,6 +46,7 @@ def serve_media(request: Request, root: Path, relative: str, expected_sha256: st
         if size > 2 * 1024**3:
             close()
             raise HTTPException(413, "需绑定摘要的审核媒体超过可核验上限")
+    if expected_sha256 is not None and not isinstance(opened, VerifiedPreview):
         try:
             digest = hashlib.sha256()
             while chunk := fh.read(CHUNK):

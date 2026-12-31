@@ -286,6 +286,25 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual([x["action"] for x in short["next_actions"]],
                                  [x["action"] for x in full["next_actions"]])
 
+    def test_summary_reports_verified_short_preview_separately_from_formal_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"project.json").write_text('{"kind":"mv","shots":[{"shot_id":1}]}', encoding="utf-8")
+            snapshot = read_model.project_snapshot(root)
+            snapshot["delivery"].update(preview_status="verified", preview={
+                "verified": True, "frames": 648, "fps": 24, "size": [1080,1920],
+                "shots": [{"shot_id":1}], "covers": [{},{}],
+                "video": {"path":"output/delivery/preview-film.mp4", "sha256":"a"*64}})
+            short = workbench_status._summary(snapshot)
+            self.assertEqual(short["delivery"]["preview_status"], "verified")
+            self.assertEqual(short["delivery"]["preview"], {
+                "verified":True, "frames":648, "fps":24, "size":[1080,1920],
+                "shot_count":1, "cover_count":2})
+            self.assertEqual(short["delivery"]["formal_exports"], [])
+            self.assertEqual(short["delivery"]["independent"], [])
+            self.assertEqual(short["delivery"]["status"], "none")
+            self.assertNotIn("preview-film.mp4", json.dumps(short))
+
     def test_creative_roles_wait_for_music_or_measured_dialogue(self):
         for kind in ("mv", "comic"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
@@ -302,6 +321,13 @@ class AgentTests(unittest.TestCase):
 
                 if kind == "mv":
                     self.assertEqual(tasks(), {"art":"visual_concept","sound":"song_brief"})
+                    snapshot["project"]["production"] = {"enabled":True, "asset_tasks":{"enabled":True}}
+                    snapshot["asset_tasks"].update(enabled=True, status="ready", tasks=[], all_approved=True)
+                    self.assertTrue(workbench_status._summary(snapshot)["asset_tasks"]["not_required"])
+                    self.assertNotIn("art", tasks())
+                    snapshot["asset_tasks"]["status"] = "blocked"
+                    self.assertIn("art", tasks())
+                    snapshot["asset_tasks"]["status"] = "ready"
                     snapshot["music"].update(status="approved", selected={"sha256":"a"*64})
                     self.assertEqual(tasks()["sound"], "music_timing")
                     snapshot["music_timeline"]["status"] = "approved"
@@ -345,9 +371,8 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(workbench_status._role_briefs(snapshot, None), {})
                 progress["failed_shots"] = 0
                 export = {"plan_id":"p","export_id":"e","verified":True,"current_plan":True}
-                if kind == "comic":
-                    delivery["formal_exports"] = [dict(export, current_soundtrack=False)]
-                    export["current_soundtrack"] = True
+                delivery["formal_exports"] = [dict(export, current_soundtrack=False)]
+                export["current_soundtrack"] = True
                 self.assertEqual(workbench_status._role_briefs(snapshot, None), {
                     "sound":{"task":"lyrics_and_sync" if kind == "mv" else "score_and_mix"},
                     "camera":{"task":"cut_notes"}})

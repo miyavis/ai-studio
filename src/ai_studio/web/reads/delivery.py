@@ -66,7 +66,17 @@ def _bounded_digest(root, rel, budget, *, maximum=MAX_VERIFY_BYTES):
     return paths.file_digest(root, rel, limit=size)
 
 
-def _independent(root, folder, exports, formal, budget):
+def _coverage_verified(report, name, count):
+    # A numbered legacy assertion can only attest to its actual coverage.
+    generic = f"all_{name}_verified"
+    numbered = [k for k in report if re.fullmatch(rf"all_[0-9]+_{name}_verified", k)]
+    if numbered and numbered != [f"all_{count}_{name}_verified"]:
+        return False
+    keys = numbered + ([generic] if generic in report else [])
+    return (bool(keys) or count == 0) and all(report[key] is True for key in keys)
+
+
+def _independent(root, folder, exports, formal, budget, preview_members):
     """Observe a known local manifest/report pair, never follow external paths in reports.
 
     Verification means bound project-local source evidence and media bytes, not rerunning
@@ -77,7 +87,7 @@ def _independent(root, folder, exports, formal, budget):
 
     base, _ = paths.checked(root, folder, directory=True)
     paths.reject_nested(root, folder, directory=True)
-    files = paths.children(base, limit=32)
+    files = paths.children(base, limit=64 if folder == "output/delivery" else 32)
     names = {f.name for f in files}
     if not names.intersection(RECORD_FILES):
         return None
@@ -87,9 +97,7 @@ def _independent(root, folder, exports, formal, budget):
             or report.get("status") != "independent_final_qc_GO_evidence_only_not_release"):
         raise ValueError("independent acceptance record does not bind manifest")
     required = ("audio_exact_packet_equality", "sidecar_byte_equality",
-                "all_selected_source_artifact_result_qc_hashes_verified",
-                "all_17_derivative_output_manifest_hashes_verified",
-                "all_36_source_order_and_frame_intervals_verified")
+                "all_selected_source_artifact_result_qc_hashes_verified")
     if not all(report.get(key) is True for key in required):
         raise ValueError("independent report lacks recorded verification")
     export_path = paths.relative(manifest["official_export"])
@@ -103,30 +111,48 @@ def _independent(root, folder, exports, formal, budget):
     if (manifest["official_mp4_sha256"] != match["sha256"] or report["baseline_sha256"] != match["sha256"]
             or manifest["timeline_id"] == "" or not _hash(manifest["timeline_id"])):
         raise ValueError("formal source binding changed")
-    song = export["soundtrack"]
-    audio_path = paths.relative(song["relpath"])
-    if (song.get("mode") != "song" or not audio_path.startswith("output/music/")
-            or song["sha256"] != report.get("approved_song_flac_sha256")):
-        raise ValueError("recorded song proof does not match frozen export")
-    if _bounded_digest(root, audio_path, budget) != song["sha256"]:
-        raise ValueError("approved song bytes changed")
+    track = export["soundtrack"]
+    audio_path = paths.relative(track["relpath"])
+    mode = track.get("mode")
+    audio_sha = report.get("approved_audio_sha256")
+    if mode == "song" and "approved_song_flac_sha256" in report:
+        if audio_sha is not None and audio_sha != report["approved_song_flac_sha256"]:
+            raise ValueError("conflicting approved audio hashes")
+        audio_sha = report["approved_song_flac_sha256"]
+    if (mode not in ("song", "instrumental") or not audio_path.startswith("output/music/")
+            or report.get("audio_mode", mode) != mode
+            or not _hash(audio_sha) or track["sha256"] != audio_sha):
+        raise ValueError("recorded audio proof does not match frozen export")
+    if _bounded_digest(root, audio_path, budget) != track["sha256"]:
+        raise ValueError("approved audio bytes changed")
     selections, rows = export["selection"], manifest["shots"]
     if not isinstance(rows, list) or not 0 < len(rows) == len(selections) <= MAX_SHOTS:
         raise ValueError("invalid independent shot coverage")
     # All source entries must point at the exact original selected receipt/QC
     # paths and byte-identical artifact; no externally supplied path is followed.
+    derivative_count = sum("derivative" in row for row in rows)
     if (len(match["cuts"]) != len(rows)
+            or not _coverage_verified(report, "source_order_and_frame_intervals", len(rows))
+            or not _coverage_verified(report, "derivative_output_manifest_hashes", derivative_count)
             or not isinstance(report.get("derivatives"), list)
-            or len(report["derivatives"]) != sum("derivative" in row for row in rows)
+            or len(report["derivatives"]) != derivative_count
             or not isinstance(report.get("shot_sample_compare"), list)
             or [x["shot"] for x in report["shot_sample_compare"]] != [x["shot_id"] for x in selections]):
         raise ValueError("independent report does not cover all selected shots")
+    if "all_derivative_output_manifest_hashes_verified" in report:
+        # New evidence identifies each derivative by its source shot. Numbered reports predate this contract.
+        expected = [row["shot_id"] for row in rows if "derivative" in row]
+        observed_ids = [entry.get("shot", entry.get("shot_id")) for entry in report["derivatives"]]
+        if (any(type(sid) is not int for sid in observed_ids) or sorted(observed_ids) != sorted(expected)
+                or any(not isinstance(row["derivative"], dict) or not row["derivative"]
+                       for row in rows if "derivative" in row)):
+            raise ValueError("independent derivative coverage changed")
     cursor = 0
     for row, selected, cut in zip(rows, selections, match["cuts"]):
         sid, take = selected["shot_id"], selected["attempt_id"]
         plan = (selected.get("adoption") or {}).get("source_plan_id", match["plan_id"])
         if (type(sid) is not int or sid <= 0 or not _take(take) or not _hash(plan)
-                or row["shot_id"] != sid or row["selection"] != selected
+                or cut["shot_id"] != sid or row["shot_id"] != sid or row["selection"] != selected
                 or row["start_frame"] != cursor or row["start_frame"] != cut["start_frame"]
                 or row["end_frame"] != cut["end_frame"] or row["end_frame"] <= cursor):
             raise ValueError("shot selection or frame interval changed")
@@ -162,12 +188,26 @@ def _independent(root, folder, exports, formal, budget):
             or [report["video"]["width"], report["video"]["height"]] != final["size"]):
         raise ValueError("final delivery record does not match frame coverage")
     # Exact digest match, not a guessed final filename. Bounded to a recognized local directory.
+    if folder != "output/delivery":
+        preview_members = {}
     videos = [f for f in files if f.suffix.casefold() == ".mp4"]
-    if not 0 < len(videos) <= 4:
+    primary = [f for f in videos if not paths.is_short_preview_media(f"{folder}/{f.name}")]
+    if len(primary) > 4:
         raise ValueError("ambiguous local final media")
     found = []
+    for f in primary:
+        rel = f"{folder}/{f.name}"
+        if _bounded_digest(root, rel, budget) == final["output_sha256"]:
+            found.append(rel)
+    # Preview clips never consume primary slots. Unverified copies can still
+    # make the final ambiguous, and a legacy final may itself use this prefix.
+    primary_size = paths.checked(root, found[0])[1].st_size if found else None
     for f in videos:
         rel = f"{folder}/{f.name}"
+        if f in primary or (primary_size is not None and rel in preview_members):
+            continue
+        if primary_size is not None and paths.checked(root, rel)[1].st_size != primary_size:
+            continue
         if _bounded_digest(root, rel, budget) == final["output_sha256"]:
             found.append(rel)
     if len(found) != 1:
@@ -190,7 +230,7 @@ def _independent(root, folder, exports, formal, budget):
             "fps": final["fps"], "size": final["size"], "verified": True,
             "visual_qc_go": True, "plan_id": match["plan_id"], "current_plan": match["current_plan"],
             **({"current_soundtrack": match["current_soundtrack"]} if "current_soundtrack" in match else {}),
-            "export_id": export_id, "sidecars": sidecars, "report_sha256": rd,
+            "export_id": export_id, "timeline_id": manifest["timeline_id"], "sidecars": sidecars, "report_sha256": rd,
             "verification": "independent_record_and_local_sources_verified",
             "note": "独立验收报告记录 GO；已核对工程内凭据和媒体，未重新运行报告中的外部实验或视觉验收，不是原生批准。"}
 
@@ -225,7 +265,7 @@ def _current_comic_soundtrack(project, music, soundtrack):
         return False, None
 
 
-def delivery_view(root, formal, postprocess, *, project=None, music=None, soundtrack=None):
+def delivery_view(root, formal, postprocess, *, project=None, music=None, soundtrack=None, music_timeline=None):
     """Verify existing historical native exports separately from current picture and audio."""
 
     from ai_studio.core.postprocess.evidence import EXPORTS, export_record
@@ -234,6 +274,12 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
     comic = isinstance(production, dict) and production.get("kind") == "comic"
     approved_audio, audio_binding = (_current_comic_soundtrack(project, music or {}, soundtrack or {})
                                      if comic else (False, None))
+    if not comic and music and music_timeline:
+        timeline = music_timeline.get("timeline") or {}
+        audio_binding = timeline.get("audio")
+        approved_audio = (music.get("status") == music_timeline.get("status") == "approved"
+                          and isinstance(audio_binding, dict) and audio_binding == music.get("selected")
+                          and _hash(audio_binding.get("sha256")))
     rows = []
     budget = [MAX_VERIFY_BYTES]
     for row in postprocess.get("exports", [])[:MAX_EXPORTS]:
@@ -243,8 +289,7 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
         item = {"export_id": eid, "path": row.get("source"), "sha256": row.get("source_sha256"),
                 "verified": False, "current_plan": False, "visual_qc_go": False,
                 "verification": "recorded_manifest_only"}
-        if comic:
-            item["current_soundtrack"] = False
+        item["current_soundtrack"] = False
         try:
             record, digest = _record(root, f"{EXPORTS}/{eid}/export.json", budget)
             source = paths.relative(record["destination"])
@@ -261,25 +306,36 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
                         frames=proof["frames"], fps=proof["fps"], size=proof["size"], cuts=proof["cuts"],
                         selection=_selection_rows(record), selected_shot_ids=[x["shot_id"] for x in record["selection"]],
                         verified=True, verification="director_export_record_and_media_verified")
-            if comic:
-                item["current_soundtrack"] = (approved_audio and "soundtrack" in record
-                                              and record["soundtrack"] == audio_binding)
+            item["current_soundtrack"] = (approved_audio and "soundtrack" in record
+                                          and record["soundtrack"] == audio_binding)
         except DeliveryLimit:
             item["verification"] = "verification_budget_exceeded"
         except ERRORS:
             item["verification"] = "recorded_export_unverified"
         rows.append(item)
+    from .short_preview import preview_view
+    preview, preview_status = preview_view(root)
+    # Exclude only actual media verified for the bound preview, never a mere
+    # caller-authored path/digest assertion in an invalid manifest.
+    preview_members = ({row["path"]:row["sha256"] for row in
+                        [preview["video"], *(shot["video"] for shot in preview["shots"])]}
+                       if preview_status == "verified" else {})
     independent, issue, limited = [], False, False
     for folder in LOCAL_DELIVERY_DIRS:
         try:
-            item = _independent(root, folder, rows, formal, budget)
+            item = _independent(root, folder, rows, formal, budget, preview_members)
             if item is not None:
+                # Keep older cuts available without treating a different approved timeline as current.
+                if not comic and music_timeline:
+                    timeline_id = (music_timeline.get("timeline") or {}).get("timeline_id")
+                    if timeline_id is not None and item["timeline_id"] != timeline_id:
+                        item["current_plan"] = False
                 independent.append(item)
         except FileNotFoundError:
             # Missing directory is ordinary; missing member of an existing pair is not.
             try:
                 base, _ = paths.checked(root, folder, directory=True)
-                issue |= bool({f.name for f in paths.children(base, limit=32)}.intersection(RECORD_FILES))
+                issue |= bool({f.name for f in paths.children(base, limit=64 if folder == "output/delivery" else 32)}.intersection(RECORD_FILES))
             except FileNotFoundError:
                 pass
             except ERRORS:
@@ -289,7 +345,7 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
         except ERRORS:
             issue = True
     verified = any(row["verified"] for row in rows)
-    return {"status": "verified" if verified else "blocked" if rows or issue or postprocess.get("status") == "blocked" else "none",
+    return {"preview": preview, "preview_status": preview_status, "status": "verified" if verified else "blocked" if rows or issue or postprocess.get("status") == "blocked" else "none",
             "formal_exports": rows, "independent": independent,
             "exports_truncated": len(postprocess.get("exports", [])) > MAX_EXPORTS,
             "independent_status": "verified" if independent else "blocked" if issue else "none",

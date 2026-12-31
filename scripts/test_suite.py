@@ -13,6 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = (
+    "tests.unit.test_skill_manifest",
     "tests.unit.test_release_workflow",
     "tests.unit.test_package_layout",
     "tests.unit.test_structure_contract",

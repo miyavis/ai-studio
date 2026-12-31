@@ -23,6 +23,15 @@ def _advisory(actions):
     return {"next_actions": actions, "next_status": "needs_action" if actions else "no_advice"}
 
 
+def _no_assets_required(snapshot):
+    assets = snapshot["asset_tasks"]
+    production = snapshot["project"].get("production") or {}
+    config = production.get("asset_tasks") if isinstance(production, dict) else None
+    return (snapshot["kind"] == "mv" and isinstance(config, dict) and production.get("enabled") is True
+            and config.get("enabled") is True and assets.get("enabled") is True
+            and assets.get("status") == "ready" and assets.get("tasks") == [] and assets.get("all_approved") is True)
+
+
 def _role_briefs(snapshot, dialogue):
     """Optional read-only work for the director's helpers, never runner actions."""
     kind = snapshot["kind"]
@@ -46,7 +55,7 @@ def _role_briefs(snapshot, dialogue):
         if not mv and (not isinstance(script, dict) or script.get("status") not in ("confirmed", "approved")):
             return {}
         assets = snapshot["asset_tasks"]
-        if not assets.get("tasks") or not assets.get("all_approved"):
+        if not _no_assets_required(snapshot) and (not assets.get("tasks") or not assets.get("all_approved")):
             briefs["art"] = {"task": "visual_concept" if mv else "cast_and_sets"}
         if mv:
             music = snapshot["music"]
@@ -85,7 +94,7 @@ def _role_briefs(snapshot, dialogue):
 
         def matches(row):
             return (row.get("verified") and row.get("current_plan") and row.get("plan_id") == pid
-                    and (mv or row.get("current_soundtrack") is True))
+                    and row.get("current_soundtrack") is True)
 
         exports = [row for row in delivery["formal_exports"] if matches(row)]
         if len(exports) > 1:
@@ -107,13 +116,16 @@ def _summary(snapshot):
     def fields(row, *keys):
         return {key: row[key] for key in keys if key in row}
 
-    result = fields(snapshot, "title", "kind", "revision", "state_revision", "warnings", "native_jobs")
+    result = fields(snapshot, "title", "kind", "category", "revision", "state_revision", "warnings", "native_jobs")
+    result["timeline_evidence"] = fields(snapshot.get("timeline_evidence", {}), "version", "phase",
+                                         "delivery", "video_completion")
     progress = snapshot["shot_progress"]
     # Per-take rows include superseded takes. Only the existing aggregate reflects current QC.
     result["shot_progress"] = {key: value for key, value in progress.items() if key != "shots"}
     result["production"] = fields(snapshot["production"], "status", "plan_id", "approval_status",
                                   "blocked_reasons", "history_status")
     result["asset_tasks"] = fields(snapshot["asset_tasks"], "status", "counts", "all_approved")
+    result["asset_tasks"]["not_required"] = _no_assets_required(snapshot)
     result["flow"] = fields(snapshot["flow"], "status", "blocked_reasons")
     intent = snapshot["flow"].get("intent") or {}
     result["flow"].update(fields(intent, "formal_ready"))
@@ -132,7 +144,13 @@ def _summary(snapshot):
         result["soundtrack"] = fields(snapshot["soundtrack"].get("timeline") or {}, "status")
     result["role_briefs"] = _role_briefs(snapshot, result.get("dialogue"))
     delivery = snapshot["delivery"]
-    result["delivery"] = fields(delivery, "status", "reason", "exports_truncated")
+    result["delivery"] = fields(delivery, "status", "reason", "exports_truncated", "preview_status",
+                                "independent_status", "formal_status")
+    preview = delivery.get("preview")
+    if delivery.get("preview_status") == "verified" and isinstance(preview, dict) and preview.get("verified") is True:
+        result["delivery"]["preview"] = {
+            **fields(preview, "verified", "frames", "fps", "size"),
+            "shot_count": len(preview["shots"]), "cover_count": len(preview["covers"])}
     for key in ("formal_exports", "independent"):
         result["delivery"][key] = [fields(row, "export_id", "plan_id", "current_plan", "current_soundtrack",
                                           "verified", "visual_qc_go")

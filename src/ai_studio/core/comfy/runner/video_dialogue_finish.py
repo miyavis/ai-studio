@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from ai_studio.core.asset_tasks.gate import _regular, _safe_image_path
 from ai_studio.core.comfy import client
+from ai_studio.core.comfy.history_identity import graph_matches
 from ai_studio.core.comfy.environment import loopback
 from ai_studio.core.media.utils import ffmpeg_bin,ffprobe_bin
 from .video_dialogue import (FPS,_directory,_hash,_json,_read,_require,bound_inputs,
@@ -29,7 +30,7 @@ def _history(plan, job, graph, expected_endpoint):
     _require(status.get('completed') is True and status.get('status_str')=='success','原作业未明确成功')
     prompt=rec.get('prompt')
     _require(isinstance(prompt,list) and len(prompt)>=3 and prompt[1]==job and
-             _json(prompt[2])==graph,'原作业没有运行完全匹配的已准备图')
+             graph_matches(prompt[2], _hash(graph), encode=_json),'原作业没有运行完全匹配的已准备图')
     outputs=rec.get('outputs')
     _require(isinstance(outputs,dict) and set(outputs)=={'7'},'不是唯一的 SaveVideo 输出')
     result=outputs['7']

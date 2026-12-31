@@ -1,4 +1,6 @@
-# AI Studio 导演按需参考（0.14.0）
+# AI Studio 导演按需参考
+
+> 适用于 AI Studio 0.15.0
 
 入口是 [制作 SKILL](../SKILL.md)。此文件只在需要细节时阅读，不作为附加流程；不要求用户手工点击/逐镜审批，不改变授权、工作台只读、模型/素材许可、审批或事实核验要求。命令与示例以当前仓库实际 `--help` 和经过批准的工作流为准。旧 0.x 的命令、默认值及硬性创作公式不得用作现行生产指令。
 
@@ -33,11 +35,11 @@
 
 下面保留正式生产 CLI 的逐项规则作为调试、明确决策与人工模式参考，不能把历史一键脚本当成新版自动运行器，也不能绕过统一门禁。
 
-# 0.11.0 统一导演生产（新项目及迁移后的实际执行规范）
+# 统一导演生产（新项目及迁移后的实际执行规范）
 
 **正式生产约束与低层命令参考。** 首次使用 CLI，在仓库根目录用实际运行解释器执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动设置源码路径。 下文 0.10.0 及更早版本的参数知识、提示词样例、历史工程复盘仍可参考，不得照搬旧一键生产、绕开导演审批或强制歌词与镜头一一对应。
 
-1. 在 `projects/mv/<歌曲名称>` 或 `projects/comic/<剧名>/<集>` 创建作者工程 `project.json`。已存在项目继续使用原目录。先运行 `python -m ai_studio.cli.production <工程> init --kind mv`（漫剧为 `comic`）预览初始化/迁移；只在用户明确授权后增加 `--project-revision <返回的SHA>` 应用。原内容和文件保留，模板按真实摘要登记；没有作者输入的段落、场次、引用和审批不得凭空创建。
+1. 在 `projects/mv/<歌曲名称>`、`projects/short/<片名>` 或 `projects/comic/<剧名>/<集>` 创建作者工程 `project.json`。已存在项目继续使用原目录。先运行 `python -m ai_studio.cli.production <工程> init --kind mv`（漫剧为 `comic`）预览初始化/迁移；只在用户明确授权后增加 `--project-revision <返回的SHA>` 应用。原内容和文件保留，模板按真实摘要登记；没有作者输入的段落、场次、引用和审批不得凭空创建。
 2. **MV 先定稿音乐。** 从创意到原创歌词、曲风、人声、乐器、BPM/调式与目标时长；有明确完整作品委托时由 Agent 依据真实意图编排；否则先确认。用 `ai_studio.cli.music <工程> routes/preflight` 查询路线及本机节点/权重，明确选择歌曲模型，如 ACE-Step Turbo、XL、[ACE Music](https://acemusic.ai) Flash、[MiniMax-Music3](https://huggingface.co/MiniMaxAI/MiniMax-Music3)。选择器乐或独立音效时用对应路线，不能丢弃歌词而偷偷改为器乐。仅在用户明确授权原创生成并核对相应模型许可后执行 `render <route_id> --mode song --seed <整数> --confirm-original --accept-license`。已有授权音频用 `import <工程相对路径> <文件SHA> --authorized`，不是复制或重建受保护作品。用 status 查真实候选，实际核听并在对应人工或委托决策路径明确确认后 approve <candidate_id> <sha256>。更换定稿须引用当前 approval_id，旧审批不会自动复活。模型许可与名单见 README；预检不能代替实机。
 3. **MV 按实际定稿编排。** `production.timeline.mode:"music"`；`production.flow.sections` 是歌曲段落连续区间（id、label、start_seconds、end_seconds），`production.timeline.markers` 为 time/label/kind（beat/bar/phrase/cue），独立 phrases 区间以及 captions（start_seconds/end_seconds/text）。镜头依情绪、叙事和乐句切分，允许多镜同句、数句同镜、无歌词段、重复副歌。字幕不是镜头 narration 的副产物。标记可通过 `ai_studio.cli.music_analysis analyze` 实际波形估测和本地 ASR/授权时间字幕导入生成草稿，低置信度拒绝猜测，`apply` 只填空白字段且须再次核听正式审批。不要虚构 ASR、BPM 或节拍数据。24fps，当前 H3 单镜 4～15秒，镜头/段落覆盖实际音轨的同一末帧，不能自动补齐或变速。用 `ai_studio.cli.mv_timeline <工程> plan` 核对实际时间轴，再 `approve <完整timeline_id>`。歌词和镜头数不再要求相等。
 4. **动画**先明确场次/人物/对白意图，并使用经过授权、已批准、可核验文件和时窗的录音。可使用 `ai_studio.cli.director_voice` 准备本地 Qwen3-TTS VoiceDesign/CustomVoice 图，明确运行后用确切 history 导入，或直接导入授权录音；核听批准、绑定台词及发声窗口后才进入正式计划。命令及本地权重条件见 [生产指南](PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)。逐镜视频质检通过后，再根据实际画面节奏生成或导入授权器乐配乐，试听定稿后合成。不用无声图冒充口型，不把角色音轨混入未声明的镜头。
@@ -48,13 +50,27 @@
 
 实际操作以当前 CLI --help 和返回的 plan_id、approval_id、候选摘要为准；不执行未获授权的下一步。CLI 报告修订冲突 或提示写入后无法核验时，先刷新读取当前工程版本及备份，不盲目重发、不自动批准。
 
-## 0.11.0 追加声音与后期导演
+## 追加声音与后期导演
 
 - 用 `ai_studio.cli.music_analysis PROJECT analyze [--local-asr-model <完整本地faster-whisper目录> | --transcript <授权工程内timed JSON>]` 创建定稿 SHA/审批绑定的草稿，show 查看、apply <analysis_id> <project_revision> --fields ... 明确填入空白字段。低置信度/缺失识别无标记，不自动批准、不上传音频或下载 ASR 模型。
 - ASR 可选依赖：`python -m pip install -r requirements/asr.txt`，模型权重须单独预先安装。
 - ACE-Step LoRA 为 `music.lora` 完整配方：name/sha256/strength/base_route/authorize_original_style/accept_adapter_license；只允许本机匹配基座的、明确授权原创风格的原生 decoder PEFT A/B 矩阵。改变配方需重选候选，不默认加载任意社区权重，不自动下载。
 - 漫剧声音素材：`ai_studio.cli.soundtrack` import/import-candidate/approve-asset，实际系列目录 audio/ 中的现有授权主题/片头片尾明确复制进分集。作者编排 production.soundtrack.cues（角色主题、场次 BGM/环境声、镜头 SFX、留白），plan → 人工核对 approve → mix。实际对白窗避让、增益/渐变和响度/峰值检查；统一导演 compose 仅消费显式批准并校验的 mix。不要每镜重复抽音乐或二次混入原对白。
 - 已批准正式导演 export_id 按 `ai_studio.cli.postprocess` plan/render 生成独立 1080p/2K/4K、原帧率或 48/60fps 的衍生成片，保留原文件、原授权 AAC 音轨和准确切点。FFmpeg Lanczos / minterpolate 是传统算法而非神经超分。实验原生 SeedVR2 可按 `ai_studio.cli.video_sr preflight/prepare/import` 单一批准镜内有限帧窗生成技术候选，手工运行真实图且核验 history；不自动 GPU 提交/批量拼接/批准。逐镜人工验收，不声称实际 GPU 或高级光流画质已验证。参见 [项目命令参考](PROJECT_COMMANDS.md)。
+
+## 共用美术与运镜规范
+
+先读[共享美术风格库](VISUAL_LIBRARY.md)，按作品选画风，按场景锁定光向与空间，按镜头选择表演和运动。
+
+1. 美术先从已批准参考中提取主体轮廓、服装或环境标志物、材质、主光方向与主色。首帧写清机位、前中后景、动作起势及运动留白。空镜沿用地形、天气与光线连续性，不强加人物。
+2. 摄影按镜头目的选择固定机位或一种主要运动。交代起幅、运动方向、速度变化和落幅，让人物表演、环境运动与相机运动可区分。无叙事需要时允许静止。保留视线、屏幕运动方向与轴线，转轴或跳时要有可见依据。
+3. 剪辑沿用现有分镜时窗和 `h3_motion_prompt`。用上一镜实际剪出帧核对下一镜的构图、动作、光向和道具状态。未实看时标注待核验，不把预想末态登记为实测。独立质检按同一组要点检查变脸、空间跳变、闪烁和运镜突停。
+
+| 作品 | 美术重点 | 运镜与剪辑依据 |
+|---|---|---|
+| MV | 主角身份与重复意象，随段落演进的色温 | 依定稿乐句、重拍和情绪落点切镜，允许跨句延续动作 |
+| 小短片 | 竖屏主体层次、留白、光影和环境细节 | 用景深、视差或主体动作衔接器乐转折，首尾保留呼吸，检查平台遮挡区 |
+| 漫剧 | 角色定妆、空间方位、道具和服装状态 | 以对白实测窗口、反应停顿、正反打和动作接续为准，发声时保持嘴部可见 |
 
 ## 模型提示词与镜头写法
 
@@ -128,7 +144,7 @@
 
 #### 0.2 `h3_motion_prompt`（Pika H3 Flex Ref2VA，或可选 pi-H3 FL2VA）——一镜到底的连续散文
 
-**显式竖屏 Pika 适配（0.12.4）**：仅经批准的漫剧 video 阶段、静音或画外旁白且非口型驱动；在确认本机实际模板、节点及宽高要求后，可令 `production.width=480`、`production.height=864`，在 `production.director` 中明确 `video_workflow: pika-dialogue-take`、`pika_portrait_size: [480, 864]`、`pika_attention_backend: lowvram-8`。已冻结、尺寸及比例符合限定的 PNG 源图按原 SHA 做最小居中 Lanczos 适配，独立绑定派生图 SHA，不改原批准首帧，不把参考条件冒称逐像素首帧。缺少 lowvram-8、使用 MV 或实际口型同步镜时拒绝此适配；不自动迁移既有计划或换默认工作流。
+**显式竖屏 Pika 适配**适用于已批准的 MV 和漫剧 video 阶段，仅支持静音或画外旁白，禁止对白或演唱口型驱动。预检本机模板和节点后，设 `production.width=480`、`production.height=864`，并在 `production.director` 指定 `video_workflow: pika-dialogue-take` 和 `pika_attention_backend: lowvram-8`。MV 原生 480×864 PNG 首帧无需设置 `pika_portrait_size`。漫剧或需适配同画幅首帧的 MV 须显式设置 `pika_portrait_size: [480, 864]`。按冻结源图 SHA 做最小居中 Lanczos 适配，独立绑定派生图 SHA，保留原批准首帧。参考图不保证逐像素复现，不自动迁移既有计划或切换工作流。
 
 官方口径（MiniMax H3 Video Prompt Writing Guide）：**时间戳只用来标真实切镜点，单条素材内不写时间戳**——
 `[Shot 2] At 00:03.500, the camera cuts to …` 表示画面真的切到另一个镜头。我们每镜是一条连续素材，所以：

@@ -1,12 +1,14 @@
 # AI 漫剧 / 音乐 MV 导演生产工作室
 
-> 工作台仅供查看。MV 和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。旧工作台写入及派发执行兼容已退役；历史工程及回执仅供读取，续作通过正式 CLI 核对并迁移原有证据，不重投未确认作业。
+> 适用于 AI Studio 0.15.0
 
-本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV 与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责查看实际记录；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
+> 工作台仅供查看。MV、小短片和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。旧工作台写入及派发执行兼容已退役；历史工程及回执仅供读取，续作通过正式 CLI 核对并迁移原有证据，不重投未确认作业。
 
-MV 和漫剧共用[表演和跨镜状态](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#表演和跨镜状态)。关键镜可对齐歌曲标记、安排同一时刻的主动作与听者反应。续作直接核对已有质检凭据里的剪出帧观察，不增加制作阶段。
+本地 ComfyUI（官方 Desktop / Portable / 原生安装或秋叶整合包）驱动的 MV、小短片与漫剧生产。Agent 负责创意、歌词、剧本和分镜；制作工作台负责查看实际记录；统一导演流程负责项目状态、素材、首帧、视频、质检和交付。
 
-当前正式版本 **0.14.0**。MV 与漫剧共享带节拍标记的表演和跨镜状态；漫剧正式视觉与交付、跨计划复用、字幕和中断恢复仍须真实证据。历史版本、测试数量及未实测范围见 [CHANGELOG.md](CHANGELOG.md)，不把旧版本实测当成当前成片验收。
+MV、小短片和漫剧共用[表演和跨镜状态](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#表演和跨镜状态)。关键镜可对齐歌曲标记、安排同一时刻的主动作与听者反应。续作直接核对已有质检凭据里的剪出帧观察，不增加制作阶段。
+
+MV 与漫剧共享带节拍标记的表演和跨镜状态；漫剧正式视觉与交付、跨计划复用、字幕和中断恢复仍须真实证据。历史版本、测试数量及未实测范围见 [CHANGELOG.md](CHANGELOG.md)，不把旧版本实测当成当前成片验收。
 
 先读 [制作 SKILL](docs/ai-studio-director/SKILL.md)（[安装说明](docs/ai-studio-director/README.md)）。常用授权及各领域命令只在 [项目命令参考](docs/ai-studio-director/references/PROJECT_COMMANDS.md) 维护；详细审批、模型和恢复门禁参见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)，参数见 [导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md)。
 
@@ -37,7 +39,7 @@ python -m ai_studio.cli.production <工程> status                # 正式导演
 
 逐命令的精确参数用 `python -m ai_studio.cli.production <工程> <COMMAND> --help`。不启动新作业即可获取这些帮助和状态；完整作品委托由 Agent 根据真实授权调用 `authorize`、`run`、`run-status`、`decide`、`resume`，不需要用户亲自逐镜执行。低层接口仍可按需查看，完整命令见 [项目命令参考](docs/ai-studio-director/references/PROJECT_COMMANDS.md)。
 
-1. 创建/继续实际工程 `projects/mv/<歌曲名>/project.json` 或 `projects/comic/<剧名>/<集>/project.json`，由 Agent 根据创意、剧本/原创音乐企划和已知素材写入；禁止猜测已批准状态。参见文首制作 SKILL。
+1. 创建/继续实际工程 `projects/mv/<歌曲名>/project.json`、`projects/short/<片名>/project.json` 或 `projects/comic/<剧名>/<集>/project.json`，由 Agent 根据创意、剧本/原创音乐企划和已知素材写入；禁止猜测已批准状态。参见文首制作 SKILL。
 2. 通过 `python -m ai_studio.cli.production <工程> init --kind mv`（漫剧 `comic`）只读预览，确认后以返回 revision 增加 `--project-revision <SHA>` 初始化。保留原工程、旧素材和备份，不自动批准。
 3. 按文首制作 SKILL 策划音乐定稿、时间轴或台本与对白、素材依赖、创作分镜。完整作品获得真实有限授权后，由 Agent 使用 `production authorize --project-revision <SHA> --spec <完整授权JSON对象>`、`run <run_id>`、`run-status <run_id>`，按实际候选和证据 `decide`、`resume`。在授权与预算内连续推进，不需要用户逐镜操作；已提交但未确认的作业只由 `recover` 查询原 ID/确切历史，不盲重投，合格候选保留。
 4. `plan/review/approve/render/advance/compose` 及 `take-*` 是现有正式低层接口或明确的原作业核验手段；仅在实际 `--help`、计划与批准素材、音频 SHA/窗口、候选选择和授权满足时使用，不能绕过统一运行器的决策/身份门禁。目标为新文件。Pika H3 按实际批准图和明确声画条件生成，画内对白需绑定批准同源音频与发音窗口；MV 完整选定歌曲用于合成，镜头音频参考仅在确切批准的对应路线上有效，不默认注入全部歌曲切片。pi-H3 I2V/FL2VA 需显式选择，FL2VA 绑定批准真实尾帧；口型、画质仍须实机验收。
@@ -46,6 +48,8 @@ python -m ai_studio.cli.production <工程> status                # 正式导演
 5. 已退役历史 MV/漫剧批处理及重复启动入口；新作和续作统一使用 `ai_studio.cli.production`，历史项目状态使用 `ai_studio.cli.workbench_status`。动画本地 Qwen3-TTS 或授权录音核听绑定见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)，可选只读工作台见 [WORKBENCH](docs/ai-studio-director/references/WORKBENCH.md)。
 
 `projects/`、模型权重、生成媒体和私人配置不纳入版本管理。保留所有历史候选；只在明确选择新候选时启动新作业，未确认作业先查原服务，不盲目重发。
+
+MV、漫剧、小短片共用[美术风格库与运镜卡](docs/ai-studio-director/references/VISUAL_LIBRARY.md)，按作品选择画风。25–30 秒治愈、超梦及雨后微剧情短片复用 MV 流程；可按需查看 [短片预设与 Frame Atlas 参考](docs/ai-studio-director/references/SHORT_FILM_PRESETS.md)。正式状态与已登记的独立样片预览分别显示。
 
 ## 按需功能与历史工程说明
 
@@ -92,7 +96,7 @@ AI_Studio/
 │   ├── video/                # Pika Ref2VA 与 pi-H3
 │   └── audio/                # ACE-Step 与 Qwen3-TTS
 ├── requirements/             # 按能力分离的 web、asr、test 依赖
-├── scripts/                  # BAT 与 PowerShell 启动器（四个 BAT 均在此）
+├── scripts/                  # 工作台启动、环境检测、测试与版本同步
 ├── tests/
 │   ├── unit/                 # 单元测试
 │   ├── integration/          # 集成与流程回归
@@ -129,12 +133,12 @@ AI_Studio/
 
 ## 常见问题
 
-- **Agent 写入时发生版本冲突**：若返回 409 或提示已写入但无法复核，先刷新工程并核对当前内容和备份；不要盲目重复提交。Windows 路径与打开句柄的时间戳按各自来源复核，保留文件身份和 SHA 校验。
+- **工程版本冲突**：先核对原工程、最新生产记录和备份，再决定是否重试。工作台仅供查看。
 
 - **连不上服务或检测到多个实例**：先启动所需 ComfyUI，在配置中填写其实际地址（若只有一个实例可留空），运行检测后再生产。
 - **缺节点/模型**：先运行 `scripts/检测ComfyUI.bat` 或 `python -m ai_studio.cli.comfy_doctor --workflow <API_JSON>`；按照报告和实际实例共用模型目录检查。不会自动下载或切换模型。
 - **二采 OOM**：先把 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、降低 `refine.steps` / `refine.denoise`。
-- **兼容启动器的运行中断 / 部分失败**：旧低层脚本会打印逐镜状态汇总（`success` / `failed` / `skipped` / `fallback`）；任一阶段或镜头失败时以退出码 1 结束，启动器（`.bat` / `.ps1`）会把该退出码传给调用方。成功文案只在零失败时打印。详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
+- **制作中断或部分失败**：用 `python -m ai_studio.cli.workbench_status PROJECT status --summary` 查进度，再用 `python -m ai_studio.cli.production PROJECT run-status RUN_ID` 查原作业。先恢复已有任务，避免重复提交。
 
 ## 测试与文档
 
@@ -170,7 +174,7 @@ python scripts/test_suite.py full --timings        # 全部测试与模块耗时
 
 ## 流程与工作流核对
 
-详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md) 的正式路线与工作流定位；兼容启动器的旧逐镜汇总不是当前委托生产的状态。在当前授权与计划下保留已通过候选，按原作业 ID 恢复或显式返工失败镜头。
+详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。在当前授权与计划下保留已通过候选，按原作业 ID 恢复或显式返工失败镜头。下方带旧版本号的章节仅供查阅历史实现。
 
 ## 0.4.0：低抽卡制作（可选质量模式）
 
@@ -290,7 +294,9 @@ python -m ai_studio.cli.production <项目目录> report
 
 ## 版本发布
 
-主分支 `main` 的提交会先运行离线测试。只有 CHANGELOG 最新稳定版本比所有现有版本标签更新，GitHub Actions 才会自动创建同一经过测试提交的版本 Tag 和 Release；版本已存在则跳过，不重复发布、不覆盖旧标签。发布新版本时调整 CHANGELOG 顶部的 `## [x.y.z]` 标题并写清版本说明，普通提交无需改版本号。已有标签若尚无 Release，可使用 Actions 的手动执行指定标签恢复；已发布的 Release 不修改。
+`pyproject.toml` 的 `[project].version` 是唯一版本源。发布时更新它，并在 `CHANGELOG.md` 写同版本的 `## [x.y.z]` 及发布说明。普通提交无需升版。运行 `python scripts/sync_versions.py --write` 同步说明文档、导演 Skill、各角色及清单，再用 `python scripts/sync_versions.py --check` 只读校验。历史记录、模型和协议各自保留原版本。
+
+推送到 `main` 后，GitHub Actions 自动同步并运行离线回归。若有遗漏，发布任务会核对测试过的文件树并提交同步结果，需要允许 Actions 写入主分支。只有新版本才创建标签与 Release。已有标签只校验，不改写。可手动指定已有标签补发缺失的 Release。
 
 ## 开源协议 / License
 

@@ -355,6 +355,85 @@ class DirectorEndToEnd(unittest.TestCase):
         self.assertEqual({"lamp": "lit"}, receipt["observed_exit"])
         self.assertNotIn("next_entry", receipt)
 
+    def test_instrumental_short_delivery(self):
+        self.check_short_delivery(2)
+
+    def test_six_shot_short_delivery(self):
+        self.check_short_delivery(6)
+
+    def check_short_delivery(self, count):
+        from ai_studio.web.reads.model import project_snapshot
+        from ai_studio.core.postprocess.evidence import EXPORTS
+        self.root = self.root / "short" / "coast"
+        self.root.mkdir(parents=True)
+        self.path = self.root / "project.json"
+        self.init("mv", {"title": "Coast", "music": {"duration": 4 * count, "instrumental": True},
+                         "production": {"flow": {"sections": [{"id": "a", "start_seconds": 0, "end_seconds": 4 * count}]}},
+                         "shots": [self.shot(i+1) for i in range(count)]})
+        self.audio("music.wav", 4 * count, mode="instrumental")
+        timeline = plan_timeline(self.root)
+        approve_timeline(self.root, timeline["timeline_id"])
+        self.render_stills_then_advance()
+        plan, targets = self.render_videos()
+        self.approve_visuals(plan, targets)
+        result = self.cli("compose", plan["plan_id"], "--selection", dump(targets),
+                          "--destination", "output/master.mp4")
+        ep = f"{EXPORTS}/{result['export_id']}/export.json"
+        export = json.loads((self.root / ep).read_bytes())
+        snap = project_snapshot(self.root)
+        self.assertEqual(snap["category"], "short")
+        self.assertEqual(snap["delivery"]["formal_status"], "composed")
+        folder = self.root / "output/delivery"
+        folder.mkdir(exist_ok=True)
+        shutil.copyfile(self.root / result["destination"], folder / "final.mp4")
+        rows = []
+        for pick, cut in zip(export["selection"], snap["delivery"]["formal_exports"][0]["cuts"]):
+            sid, aid, pid = pick["shot_id"], pick["attempt_id"], plan["plan_id"]
+            rp = f"output/production/attempts/{pid}/{sid}/{aid}/result.json"
+            qp = f"output/production/video_visual_qc/{pid}/{sid:02d}-{aid}.json"
+            rows.append({**cut, "selection": pick, "source_result": {"path": rp, "sha256": bytes_sha(self.root / rp)},
+                         "source_review": {"qc_path": qp, "qc_sha256": bytes_sha(self.root / qp), "conclusion": "GO",
+                                           "source_attempt_id": aid, "source_sha256": pick["artifact"]["sha256"]}})
+        manifest = folder / "creative-manifest.json"
+        digest = result["sha256"]
+        manifest.write_text(dump({"official_export": ep, "official_export_sha256": bytes_sha(self.root / ep),
+            "official_mp4_sha256": digest, "timeline_id": timeline["timeline_id"], "shots": rows, "sidecars": {},
+            "result": {"output_sha256": digest, "frames": 96 * count, "fps": 24, "size": [320, 256]}}), encoding="utf8")
+        # Synthetic independent observations, confined to the temporary project.
+        report = {"manifest_sha256": bytes_sha(manifest), "file_sha256": digest, "baseline_sha256": digest,
+                  "video": {"nb_read_frames": str(96 * count), "width": 320, "height": 256}, "sidecars": {},
+                  "audio_mode": "instrumental", "approved_audio_sha256": export["soundtrack"]["sha256"],
+                  "derivatives": [], "shot_sample_compare": [{"shot": i+1} for i in range(count)],
+                  "audio_exact_packet_equality": True, "sidecar_byte_equality": True,
+                  "all_selected_source_artifact_result_qc_hashes_verified": True,
+                  "all_source_order_and_frame_intervals_verified": True,
+                  "status": "independent_final_qc_GO_evidence_only_not_release", "final_review": "GO"}
+        (folder / "independent-final-acceptance.json").write_text(dump(report), encoding="utf8")
+        accepted = project_snapshot(self.root)
+        self.assertEqual(accepted["delivery"]["formal_status"], "accepted")
+        if shutil.which("node"):
+            web = self.root.parent / "web"
+            shutil.copytree(Path(__file__).resolve().parents[2] / "src/ai_studio/web/static", web)
+            (web / "package.json").write_text('{"type":"module"}', encoding="utf8")
+            script = """
+                import {deriveTimeline} from './studio-timeline.js';
+                import {filmTimeline} from './studio-short-film.js';
+                import {readFileSync} from 'node:fs';
+                const s=JSON.parse(readFileSync(0,'utf8'));
+                const model=deriveTimeline(s,[],s.kind);
+                const film=filmTimeline(model,s,false);
+                console.log(JSON.stringify(film.stages.map(x=>[x.id,x.state])));
+            """
+            check = subprocess.run(["node", "--input-type=module", "-e", script], cwd=web, input=dump(accepted).encode(),
+                                   capture_output=True, check=True)
+            self.assertEqual(json.loads(check.stdout), [[key, "complete"] for key in
+                             ("concept", "music", "media", "shots", "stills", "video", "delivery", "post")])
+        (folder / "short-preview.json").write_text("{}", encoding="utf8")
+        delivery = project_snapshot(self.root)["delivery"]
+        self.assertEqual((delivery["preview_status"], delivery["formal_status"]), ("blocked", "accepted"))
+        (folder / "final.mp4").write_bytes(b"broken")
+        self.assertEqual(project_snapshot(self.root)["delivery"]["formal_status"], "composed")
+
     def test_mv_shots_compose_exact_cuts_and_independent_lyrics(self):
         self.init("mv", {"title":"Fixture", "music":{"lyrics":"First\nSecond\nFirst","duration":8},
                          "production":{"flow":{"sections":[{"id":"a","start_seconds":0,"end_seconds":5},
@@ -373,11 +452,18 @@ class DirectorEndToEnd(unittest.TestCase):
         args = ("compose", plan["plan_id"], "--selection", dump(targets), "--destination", "output/成片.mp4")
         receipt = self.cli(*args)
         self.assertEqual(receipt["frames"], 192)
+        from ai_studio.web.reads.model import project_snapshot
+        current = project_snapshot(self.root)["timeline_evidence"]["delivery"]
+        self.assertEqual(current["currentFormal"], 0)
+        self.assertIsNone(current["currentFinal"])
         self.assertEqual(bytes_sha(self.root / receipt["destination"]), receipt["sha256"])
         self.assertIn("00:00:02,000 --> 00:00:05,000",
                       (self.root / receipt["sidecars"]["字幕.srt"]).read_text())
         self.cli(*args, success=False)
         self.audio("new.wav", 8.01, mode="song", replace=receipt["soundtrack"]["approval_id"])
+        changed = project_snapshot(self.root)["timeline_evidence"]["delivery"]
+        self.assertIsNone(changed["currentFormal"])
+        self.assertEqual(changed["formal"], [0])
         self.cli("render", 1, plan["plan_id"], success=False)
         self.cli("compose", plan["plan_id"], "--selection", dump(targets),
                  "--destination", "output/not-published.mp4", success=False)

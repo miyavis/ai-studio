@@ -7,6 +7,7 @@ import time
 
 from ai_studio.core.asset_tasks.ledger import storage as asset_storage
 from ai_studio.core.comfy import client as comfy
+from ai_studio.core.comfy.history_identity import graph_matches
 from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin
 
 from . import storage as ledger
@@ -142,7 +143,7 @@ def checkpoints(root, cid, start, *, submitted=None):
 def history_status(history, receipt):
     prompt = history.get("prompt") if isinstance(history, dict) else None
     need(isinstance(prompt, list) and len(prompt) >= 3 and prompt[1] == receipt["prompt_id"]
-         and isinstance(prompt[2], dict) and ledger.sha_object(prompt[2]) == receipt["graph_sha256"],
+         and graph_matches(prompt[2], receipt["graph_sha256"]),
          "历史记录无法证明原音乐作业的图与 ID")
     graph = prompt[2]
     sink = graph.get(OUTPUT)

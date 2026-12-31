@@ -41,6 +41,40 @@ class WorkbenchReadTests(unittest.TestCase):
         project.mkdir(parents=True, exist_ok=True)
         (project / "project.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
+    def test_only_directory_determines_short_category(self):
+        self.write(self.project, dict(self.data, creative_brief={"format": "short-film"}))
+        folder = self.project / "output/delivery"
+        folder.mkdir(parents=True)
+        (folder / "short-preview.json").write_bytes(b"{}")
+        row = discover_projects(self.projects)[0]
+        self.assertEqual(row["category"], "mv")
+        self.assertNotIn("short_film", row)
+        self.assertEqual(project_outline(self.project)["category"], "mv")
+        self.assertEqual(project_snapshot(self.project)["category"], "mv")
+        episode = self.projects / "comic/short/episode"
+        self.write(episode, self.data)
+        self.assertEqual(project_snapshot(episode)["category"], "comic")
+
+    def test_short_have_their_own_directory_and_share_mv_production(self):
+        from ai_studio.cli.workbench_status import _summary
+        short = self.projects / "short" / "歌曲"
+        self.write(short, self.data)
+        original = tree(self.projects)
+        rows = {r["id"]: r for r in discover_projects(self.projects)}
+        self.assertEqual(rows["mv/歌曲"]["category"], "mv")
+        self.assertEqual(rows["short/歌曲"]["category"], "short")
+        self.assertEqual(project_outline(short)["category"], "short")
+        snapshot = project_snapshot(resolve_project(self.projects, "short/歌曲"))
+        summary = _summary(snapshot)
+        self.assertEqual((summary["category"],summary["kind"]), ("short","mv"))
+        self.assertEqual(summary["timeline_evidence"]["delivery"],snapshot["timeline_evidence"]["delivery"])
+        self.assertEqual(summary["delivery"]["formal_status"],"none")
+        self.assertEqual(tree(self.projects),original)
+        with self.assertRaises(ValueError):
+            resolve_project(self.projects, "short/歌曲/第一集")
+        with self.assertRaises(ValueError):
+            resolve_project(self.projects, "shorts/歌曲")
+
     def picture(self, rel, color="steelblue", project=None):
         media = (project or self.project) / rel
         media.parent.mkdir(parents=True, exist_ok=True)

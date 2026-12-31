@@ -158,7 +158,7 @@ def _graph(plan, ident, image_name, audio_name, motion):
     if plan['template_sha256']==_PORTRAIT_LOWVRAM_SHA:
         _require('director' in plan and [plan['width'],plan['height']]==[480,864]
                  and plan['mode'] in ('none','voiceover'),
-                 'portrait lowvram-8 requires an approved silent/voiceover comic reference')
+                 'portrait lowvram-8 requires an approved silent/voiceover MV or comic reference')
         template=_PORTRAIT_LOWVRAM
     elif plan['template_sha256']==_LANDSCAPE_LOWVRAM_SHA:
         _require('director' in plan and plan['width']>plan['height'], 'lowvram-8 requires an approved landscape director video')
