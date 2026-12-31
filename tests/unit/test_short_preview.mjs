@@ -1,4 +1,4 @@
-import {filmTimeline} from "../../src/ai_studio/web/static/studio-short-film.js";
+import {filmTimeline,filmPreview} from "../../src/ai_studio/web/static/studio-short-film.js";
 import assert from "node:assert/strict";
 import {deriveTimeline,readyMusicCount} from "../../src/ai_studio/web/static/studio-timeline.js";
 import {renderDeliveryStage,renderPostprocessStage} from "../../src/ai_studio/web/static/studio-monitor.js";
@@ -29,6 +29,18 @@ for(const kind of ["mv","comic"]){
  assert.equal(stage("delivery").state,"pending");
  if(kind==="mv"){
    const sample=filmTimeline(model,snapshot,false);
+   const master={verified:true,export_id:h,frames:48,fps:24,size:[1080,1920],cuts:[{shot_id:1,start_frame:0,end_frame:48}],
+     selection:[{shot_id:1,attempt_id:"take",artifact_sha256:h}]};
+   const accepted={...snapshot,production:{shots:[{shot_id:1,visual_review_route:{director_source:entry("still.png","image")}}]},
+     candidates:[{shot_id:1,stage:"video",attempt_id:"take",sha256:h,path:"selected.mp4"}],
+     timeline_evidence:{version:1,delivery:{formal:[0],currentFormal:0,currentFinal:0}},
+     delivery:{...snapshot.delivery,formal_exports:[master],independent:[{...master,path:"final.mp4",
+       covers:[entry("cover-3x4.png","image"),entry("cover-4x3.png","image")]}]}};
+   const done={stages:["stills","video","delivery","post"].map(id=>({id,state:"complete",statusText:"已完成"}))};
+   assert.deepEqual(filmTimeline(done,accepted,false).stages.map(s=>s.statusText),
+     ["1/1 张首帧","1/1 镜视频","00:02 成片","2 张封面"]);
+   assert.equal(filmPreview(accepted).shots[0].video.path,"selected.mp4");
+   assert.deepEqual(filmTimeline(done,accepted,true).stages,done.stages);
    const waiting={stages:[{id:"media",state:"complete"},{id:"stills",state:"blocked",statusText:"等待前序任务"},
      {id:"video",state:"failed",statusText:"生成失败"},{id:"delivery",state:"blocked",statusText:"待核验"}]};
    const mixed=filmTimeline(waiting,snapshot,false);

@@ -37,6 +37,15 @@ MV 和小短片在原有 `creative-manifest.json` 和 `independent-final-accepta
 
 `approved_audio_sha256` 绑定正式导出中批准的 `song` 或 `instrumental` 音轨，`audio_mode` 应与导出一致。歌曲旧字段 `approved_song_flac_sha256` 仍可读取。无歌词时允许空字幕附件集合。逐镜来源核验、音频包比对、附件字节比对、最终文件摘要和独立 GO 仍需真实证据，缺项不得代填。
 
+纯器乐锁画换轨允许单独登记。保留原导出和原音轨，在交付目录保存与成片音频逐包一致的 `remix.m4a`。将用户明确批准的决定写入 `remix-approval.json`，记录 `user_decision=GO`、`export_id`、`timeline_id`、`baseline_sha256`、`baseline_audio_sha256`、`file_sha256` 和 `audio_sha256`。清单用 `remix_approval_sha256` 绑定该决定。报告中 `audio_mode=instrumental`，`approved_audio_sha256` 绑定新音轨。逐包核对母版画面与时间戳、新配乐与成片音频后，才能登记 `video_exact_packet_equality` 和 `audio_exact_packet_equality`。画幅或剪辑变化、存在画面派生时不能使用此路径。保留独立审查的实际范围，用户 GO 不替代独立审查。
+
+### 发布交付清单
+
+1. 使用获准画面或原创设计制作带片名的 3:4 竖封面与 4:3 横封面。漫剧标明集数，有副标题时保持主次清晰。核对两张图中的文字、人物和裁切，避免遮挡脸部或关键动作。
+2. 正式独立交付目录中使用 `cover-3x4.png` 和 `cover-4x3.png`。在同目录的 `short-covers.json` 中用 `file_sha256` 绑定终验成片，用 `covers` 对象按上述文件名记录两张图各自的 SHA-256。保留旧版，更新封面时重新核对绑定。样片沿用原有 `short-preview.json`。
+3. 抖音交付包附 UTF-8 的 `抖音发布文案.txt`。作品标题写片名和一句看点，按发布页字数限制检查。作品简介用一至三句写成片中真实可见的细节或情绪。另起一行放 3 至 5 个贴合作品的 #话题，用空格分隔。可另列置顶评论。其他平台按对应字段调整。
+4. 逐项核对成片版本、双封面和文案，检查打包文件可读，在回复中给出文件路径及可复制的发布文字。发布素材缺失时单独报告，不改动已有的成片终验结论。未经授权不对外发布。
+
 ### 音乐候选与定稿
 
 在工程 `music` 字段写入原创歌词/器乐描述、时长、曲风、人声信息等。模型和参数显式选择，不自动下载权重、切换模型、生成或批准。先运行：

@@ -5,6 +5,20 @@ import {exportPreview} from "./studio-monitor.js";
 import {renderMusic} from "./studio-music.js";
 
 export function filmPreview(snapshot) {
+  const proof=deliveryProof(snapshot), final=proof.currentFinal;
+  const master=final ? proof.formal.find(row=>row.export_id===final.export_id) : proof.currentFormal;
+  const movie=final||master;
+  if (movie?.verified && master?.cuts?.length && movie.frames && movie.fps && movie.size) {
+    const shots=master.cuts.map(cut=>{
+      const still=list(snapshot.production?.shots).find(s=>s.shot_id===cut.shot_id)?.visual_review_route?.director_source;
+      const pick=list(master.selection).find(s=>s.shot_id===cut.shot_id);
+      const video=pick && list(snapshot.candidates).find(c=>c.stage==="video" && c.shot_id===cut.shot_id &&
+        c.attempt_id===pick.attempt_id && c.sha256===pick.artifact_sha256);
+      return {...cut,still:still?.path && {...still,kind:"image"},video};
+    });
+    return {...movie,formal:true,video:{...movie,kind:"video"},shots,covers:list(movie.covers),
+      audio:movie.remix_audio,manifest_sha256:movie.report_sha256||movie.sha256};
+  }
   const d=snapshot?.delivery;
   return d?.preview_status==="verified" && d.preview?.verified===true ? d.preview : null;
 }
@@ -23,13 +37,22 @@ export function filmTimeline(model,snapshot,records) {
     stills:p.shots.length+"/"+count+" 张样片首帧",video:p.shots.length+"/"+count+" 镜样片",
     delivery:clock(p.frames/p.fps)+" 样片",post:p.covers.length?p.covers.length+" 张封面":null
   } : {};
+  if (p?.formal) {
+    const stills=p.shots.filter(s=>s.still).length, videos=p.shots.filter(s=>s.video).length;
+    notes.stills=stills?stills+"/"+count+" 张首帧":null;
+    notes.video=videos?videos+"/"+count+" 镜视频":null;
+    notes.delivery=clock(p.frames/p.fps)+" 成片";
+    notes.music=p.audio?"已换配乐":"已有配乐";
+  }
   if (!p && snapshot?.delivery?.preview_status==="blocked") notes.delivery="样片失效";
   const stages=model.stages.filter(row=>row.id!=="media" || list(snapshot?.asset_tasks?.tasks).length ||
     snapshot?.asset_tasks?.status==="blocked" || row.state==="running" || row.state==="complete").map(row=>{
     const result={...row,label:labels[row.id]??row.label};
     // The default viewer represents verified available media. The formal
     // timeline retains its original gates and failures via the records toggle.
-    if (notes[row.id] && row.state!=="complete") {
+    if (p?.formal && notes[row.id] && row.state==="complete") {
+      result.statusText=notes[row.id];
+    } else if (!p?.formal && notes[row.id] && row.state!=="complete") {
       result.state=p?"sample":"blocked";
       result.statusText=notes[row.id];
       result.note=p?"已有样片成果。正式制作状态为「"+row.statusText+"」。":"样片文件或登记记录已变化。";
@@ -85,8 +108,9 @@ export function filmStage(ctx) {
     const proof=deliveryProof(snapshot);
     const formal=proof.currentFinal || proof.currentFormal;
     return e("div",{className:"production-view"},sectionTitle("成片",formal?"正式版本":p?"样片 · 文件已核验，尚未正式验收":null),
-      formal?exportPreview(ctx,false):null,
-      p?(formal?e("details",{className:"panel"},e("summary",{},"查看样片"),filmPlayer(ctx,p)):filmPlayer(ctx,p)):
+      formal && !p?.formal?exportPreview(ctx,false):null,
+      p?(p.formal ? (p.shots.every(row=>row.still)?filmPlayer(ctx,p):exportPreview(ctx,false)) :
+        formal?e("details",{className:"panel"},e("summary",{},"查看样片"),filmPlayer(ctx,p)):filmPlayer(ctx,p)):
         snapshot.delivery?.preview_status==="blocked"?empty("样片暂不可用","工程或文件已变化，请核对登记记录。"):
         formal?null:empty("暂无可播放成片","可在时间线查看分镜、首帧和镜头视频。"));
   }
@@ -95,16 +119,20 @@ export function filmStage(ctx) {
     return e("div",{className:"production-view"},sectionTitle(labels.post),
       p?.covers.length?e("div",{className:"short-preview-grid"},p.covers.map(row=>
         e("figure",{className:"panel"},media(projectId,row),e("figcaption",{},row.name)))):empty("暂无已核验封面"),
-      versions??e("p",{className:"muted"},"暂无正式交付版本。"));
+      versions?e("details",{className:"panel"},e("summary",{},"正式交付版本"),versions):e("p",{className:"muted"},"暂无正式交付版本。"));
   }
   if (!p) return null;
+  if (view==="music" && p.formal && p.audio)
+    return e("div",{},sectionTitle(labels.music),e("section",{className:"panel"},e("h3",{},"成片配乐"),media(projectId,p.audio,{preload:"none"})),
+      e("details",{className:"panel"},e("summary",{},"原配乐与制作记录"),renderMusic(ctx)));
   if (view==="music" && snapshot.music?.status==="approved" && p.audio)
     return e("div",{},renderMusic(ctx),e("details",{className:"panel"},e("summary",{},"样片配乐"),media(projectId,p.audio,{preload:"none"})));
   if (view==="music" && p.audio) return e("div",{className:"short-film-preview"},sectionTitle(labels.music),
     e("section",{className:"panel"},e("h3",{},"样片配乐"),media(projectId,p.audio,{preload:"none"})),
     e("details",{className:"panel"},e("summary",{},"其他候选与正式音乐记录"),renderMusic(ctx)));
   if (view!=="video" && view!=="stills") return null;
-  return e("div",{},sectionTitle(labels[view],"样片素材 · 点击镜号查看对应分镜"),
+  if (!p.shots.every(row=>row.still && (view==="stills" || row.video))) return null;
+  return e("div",{},sectionTitle(labels[view],(p.formal?"正式素材":"样片素材")+" · 点击镜号查看对应分镜"),
     e("div",{className:"short-preview-grid"},p.shots.map(row=>{
       const item=view==="video"?row.video:row.still;
       const player=media(projectId,item,{preload:"none"});

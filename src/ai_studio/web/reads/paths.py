@@ -266,6 +266,7 @@ def media_kind(rel):
 
 LOCAL_DELIVERY_DIRS = ("output/最终交付", "output/delivery")
 DELIVERY_RECORD_FILES = ("creative-manifest.json", "independent-final-acceptance.json")
+FINAL_ATTACHMENTS = ("cover-3x4.png", "cover-4x3.png", "remix.m4a")
 _DELIVERY_RAW_LIMIT = 1024
 
 
@@ -298,7 +299,8 @@ def delivery_members(folder, base):
             # Only names are inspected here, with no traversal or file opening.
             # All MP4s are candidates, including unregistered preview-prefixed names.
             name = entry.name
-            if (name.casefold() not in (*DELIVERY_RECORD_FILES, "short-preview.json")
+            if (name.casefold() not in (*DELIVERY_RECORD_FILES, "short-preview.json", "short-covers.json",
+                                        "remix-approval.json", *FINAL_ATTACHMENTS)
                     and Path(name).suffix.casefold() not in {".mp4", ".srt", ".lrc", ".txt"}
                     and not is_short_preview_media(f"{base}/{name}")):
                 continue
@@ -336,7 +338,8 @@ def _scope(rel, declared, *, verified_delivery=False):
         return False
     if is_local_delivery_path(rel):
         return bool(verified_delivery and len(parts) == 3 and
-                    (Path(rel).suffix.lower() == ".mp4" or is_short_preview_media(rel)) and rel in declared)
+                    (Path(rel).suffix.lower() == ".mp4" or is_short_preview_media(rel)
+                     or parts[2] in FINAL_ATTACHMENTS) and rel in declared)
     if rel in declared or rel in {"character_ref.png", "character_ref.jpg", "character_ref.webp"}:
         return True
     if len(parts) < 2:

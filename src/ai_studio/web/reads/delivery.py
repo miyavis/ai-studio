@@ -76,6 +76,24 @@ def _coverage_verified(report, name, count):
     return (bool(keys) or count == 0) and all(report[key] is True for key in keys)
 
 
+def _covers(root, folder, video_sha, budget):
+    # Optional artwork can change after approval without changing the movie.
+    try:
+        data, _ = _record(root, f"{folder}/short-covers.json", budget)
+        if data["file_sha256"] != video_sha:
+            return []
+        covers = []
+        for name in ("cover-3x4.png", "cover-4x3.png"):
+            rel = f"{folder}/{name}"
+            digest = _bounded_digest(root, rel, budget, maximum=MAX_SIDECAR_BYTES)
+            if data["covers"][name] != digest:
+                return []
+            covers.append(dict(kind="image", name=name, path=rel, sha256=digest))
+        return covers
+    except ERRORS:
+        return []
+
+
 def _independent(root, folder, exports, formal, budget, preview_members):
     """Observe a known local manifest/report pair, never follow external paths in reports.
 
@@ -123,16 +141,36 @@ def _independent(root, folder, exports, formal, budget, preview_members):
         audio_sha = report["approved_song_flac_sha256"]
     if (mode not in ("song", "instrumental") or not audio_path.startswith("output/music/")
             or report.get("audio_mode", mode) != mode
-            or not _hash(audio_sha) or track["sha256"] != audio_sha):
+            or not _hash(audio_sha)):
         raise ValueError("recorded audio proof does not match frozen export")
     if _bounded_digest(root, audio_path, budget) != track["sha256"]:
         raise ValueError("approved audio bytes changed")
+    remix = "remix_approval_sha256" in manifest
+    if remix:
+        # A post-mix approval applies only to this exact picture lock and final file.
+        approval = _exact(root, f"{folder}/remix-approval.json", manifest["remix_approval_sha256"], budget)
+        if (mode != "instrumental" or report.get("audio_mode") != mode
+                or report.get("video_exact_packet_equality") is not True
+                or "approved_song_flac_sha256" in report
+                or approval.get("user_decision") != "GO"
+                or approval.get("export_id") != export_id
+                or approval.get("timeline_id") != manifest["timeline_id"]
+                or approval.get("baseline_sha256") != match["sha256"]
+                or approval.get("baseline_audio_sha256") != track["sha256"]
+                or approval.get("file_sha256") != report["file_sha256"]
+                or approval.get("audio_sha256") != audio_sha
+                or _bounded_digest(root, f"{folder}/remix.m4a", budget) != audio_sha):
+            raise ValueError("instrumental remix approval changed")
+    elif track["sha256"] != audio_sha:
+        raise ValueError("recorded audio proof does not match frozen export")
     selections, rows = export["selection"], manifest["shots"]
     if not isinstance(rows, list) or not 0 < len(rows) == len(selections) <= MAX_SHOTS:
         raise ValueError("invalid independent shot coverage")
     # All source entries must point at the exact original selected receipt/QC
     # paths and byte-identical artifact; no externally supplied path is followed.
     derivative_count = sum("derivative" in row for row in rows)
+    if remix and (derivative_count or manifest["result"]["size"] != match["size"]):
+        raise ValueError("remix requires unchanged picture")
     if (len(match["cuts"]) != len(rows)
             or not _coverage_verified(report, "source_order_and_frame_intervals", len(rows))
             or not _coverage_verified(report, "derivative_output_manifest_hashes", derivative_count)
@@ -229,6 +267,8 @@ def _independent(root, folder, exports, formal, budget, preview_members):
     if _record(root, f"{folder}/{RECORD_FILES[0]}", budget)[1] != md or _record(root, f"{folder}/{RECORD_FILES[1]}", budget)[1] != rd:
         raise ValueError("independent records changed during observation")
     return {"path": found[0], "sha256": final["output_sha256"], "frames": cursor,
+            "covers": _covers(root, folder, final["output_sha256"], budget),
+            **({"remix_audio": dict(kind="audio", path=f"{folder}/remix.m4a", sha256=audio_sha)} if remix else {}),
             "fps": final["fps"], "size": final["size"], "verified": True,
             "visual_qc_go": True, "plan_id": match["plan_id"], "current_plan": match["current_plan"],
             **({"current_soundtrack": match["current_soundtrack"]} if "current_soundtrack" in match else {}),
@@ -353,14 +393,15 @@ def permit_independent_media(root, rel, expected_sha256):
 
     rel = paths.relative(rel)
     if (not paths.is_local_delivery_path(rel) or len(rel.split("/")) != 3
-            or Path(rel).suffix.lower() != ".mp4" or not _hash(expected_sha256)):
+            or (Path(rel).suffix.lower() != ".mp4" and Path(rel).name not in paths.FINAL_ATTACHMENTS)
+            or not _hash(expected_sha256)):
         raise paths.ReadBoundary("独立成片预览需要实际证据及匹配 SHA-256")
     try:
         result = delivery_view(root, {}, status(root))
     except ERRORS as exc:
         raise paths.ReadBoundary("独立交付证据不可核验") from exc
-    if not any(row["verified"] and row["path"] == rel and row["sha256"] == expected_sha256
-               for row in result["independent"]):
+    if not any(row["verified"] and item and item["path"] == rel and item["sha256"] == expected_sha256
+               for row in result["independent"] for item in (row, *row["covers"], row.get("remix_audio"))):
         raise paths.ReadBoundary("独立成片或验收证据已失效")
     return rel
 

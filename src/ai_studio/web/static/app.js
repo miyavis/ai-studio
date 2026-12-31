@@ -328,7 +328,7 @@ function renderSummary() {
   const lead=comic ? ["dialogue","有声镜",snapshot ? voiced : null] :
     Array.isArray(sections) && sections.length ? ["music","歌曲段落",sections.length] :
     ["music","可试听候选",Array.isArray(snapshot?.music?.candidates) ? readyMusicCount(snapshot.music) : null];
-  const metrics = sample ? [["delivery","样片秒数",Math.round(sample.frames/sample.fps*100)/100],
+  const metrics = sample ? [["delivery",sample.formal?"成片秒数":"样片秒数",Math.round(sample.frames/sample.fps*100)/100],
     ["shots","镜头",counts.shots],["post","封面",sample.covers.length]] :
     [lead, ["shots","镜头",counts.shots], ["media","媒体",counts.media]];
   const path = state.projectId + (snapshot?.revision ? " · 版本 "+snapshot.revision.slice(0,12) : "");
@@ -341,7 +341,7 @@ function renderSummary() {
           snapshot && !snapshot.outline ? null : e("span",{className:"pill","data-tone":"live"}, snapshot ? "文稿已就绪 · 正在读取制作记录" : "读取中")),
       (state.jobsStale || (state.view==="monitor"&&state.monitorStale)) ? e("span",{className:"pill","data-tone":"warn",role:"status"},"监控记录可能过期") : null,
       e("h1", {}, projectHeading({id:state.projectId, kind:snapshot?.kind ?? item?.kind}, snapshot?.title ?? item?.title ?? state.projectId)),
-      e("p", {className:"project-facts"},sample?"样片 · "+sample.size.join(" × ")+" · "+sample.fps+" fps · "+sample.frames+" 帧":projectFacts(snapshot)),
+      e("p", {className:"project-facts"},sample?(sample.formal?"成片 · ":"样片 · ")+sample.size.join(" × ")+" · "+sample.fps+" fps · "+sample.frames+" 帧":projectFacts(snapshot)),
       e("small", {className:"path-label",title:path}, path)),
     e("div", {className:"summary-metrics", "aria-label":"项目概览"},
       metrics.map(([key,label,count]) => e("button", {type:"button",className:"summary-metric", "data-metric":key,

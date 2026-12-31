@@ -336,6 +336,11 @@ def open_media(project: Path, relative: str, *, expected_sha256=None):
     if paths.is_local_delivery_path(relative):
         from .delivery import permit_independent_media
         permit_independent_media(root, relative, expected_sha256)
+        if Path(relative).name in paths.FINAL_ATTACHMENTS:
+            from .short_preview import _open_member
+            with _open_member(root, {"path": relative, "sha256": expected_sha256}, 512 << 20) as result:
+                yield result
+            return
         with paths.open_media_file(root, relative, {relative}, verified_delivery=True) as result:
             yield result
         return

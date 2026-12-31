@@ -93,6 +93,48 @@ class DeliveryProjectionTest(unittest.TestCase):
         post={"exports":[{"export_id":eid,"source":master,"source_sha256":ms}]}
         return proof,post,art,qp,folder
 
+    def test_instrumental_remix_requires_bound_user_go_and_unchanged_picture(self):
+        from ai_studio.web.reads.timeline import timeline_evidence
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proof, post, _, _, folder = self.fixture(root, mode="instrumental")
+            base = root / folder
+            mp = base / "creative-manifest.json"
+            rp = base / "independent-final-acceptance.json"
+            manifest, report = json.loads(mp.read_bytes()), json.loads(rp.read_bytes())
+            track = json.loads((root / manifest["official_export"]).read_bytes())["soundtrack"]
+            audio = base / "remix.m4a"
+            audio.write_bytes(b"new mix")
+            digest = hashlib.sha256(audio.read_bytes()).hexdigest()
+            approval = dict(user_decision="GO", export_id=post["exports"][0]["export_id"],
+                            timeline_id=H, baseline_sha256=proof["sha256"], baseline_audio_sha256=track["sha256"],
+                            file_sha256=report["file_sha256"], audio_sha256=digest)
+            report.update(audio_mode="instrumental", approved_audio_sha256=digest, video_exact_packet_equality=True)
+            formal = {"plan_id": H, "status": "ready", "approval_status": "approved"}
+
+            def observe(timeline=H, **changes):
+                data = json.dumps({**approval, **changes}).encode()
+                (base / "remix-approval.json").write_bytes(data)
+                manifest["remix_approval_sha256"] = hashlib.sha256(data).hexdigest()
+                mp.write_bytes(json.dumps(manifest).encode())
+                report["manifest_sha256"] = hashlib.sha256(mp.read_bytes()).hexdigest()
+                rp.write_bytes(json.dumps(report).encode())
+                with patch("ai_studio.core.postprocess.evidence.export_record", return_value=proof):
+                    view = delivery_view(root, formal, post, music={"status":"approved","selected":track},
+                        music_timeline={"status":"approved","timeline":{"audio":track,"timeline_id":timeline}})
+                return timeline_evidence({"kind":"mv","production":formal,"delivery":view})["delivery"]["formal_status"]
+
+            self.assertEqual(observe(), "accepted")
+            self.assertNotEqual(observe(timeline="b"*64), "accepted")
+            for field in approval:
+                with self.subTest(field=field):
+                    self.assertNotEqual(observe(**{field: None}), "accepted")
+            report["video_exact_packet_equality"] = False
+            self.assertNotEqual(observe(), "accepted")
+            report["video_exact_packet_equality"] = True
+            audio.write_bytes(b"changed")
+            self.assertNotEqual(observe(), "accepted")
+
     def test_independent_dynamic_coverage_and_audio_mode(self):
         from ai_studio.web.reads.timeline import timeline_evidence
         for count, derivatives, mode in ((2, 1, "instrumental"), (6, 0, "instrumental"), (6, 2, "instrumental"), (3, 1, "song"), (36, 17, "song")):
@@ -289,6 +331,36 @@ class DeliveryProjectionTest(unittest.TestCase):
                     shot["latest_attempt"]=value
                     p=read()
                     self.assertEqual((p["go_shots"],p["failed_shots"]),(0,0))
+
+    def test_final_covers_require_matching_pair_and_movie(self):
+        from ai_studio.web.reads.model import open_media
+        from ai_studio.web.reads.paths import ReadBoundary
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proof, post, _, _, folder = self.fixture(root)
+            (root / "project.json").write_bytes(b'{"shots":[]}')
+            base = root / folder
+            digest = hashlib.sha256((base / "renamed.mp4").read_bytes()).hexdigest()
+            covers = {}
+            for name in ("cover-3x4.png", "cover-4x3.png"):
+                data = b"\x89PNG\r\n\x1a\n" + name.encode()
+                (base / name).write_bytes(data)
+                covers[name] = hashlib.sha256(data).hexdigest()
+            record = base / "short-covers.json"
+            with patch("ai_studio.core.postprocess.evidence.export_record", return_value=proof), \
+                    patch("ai_studio.core.postprocess.status", return_value=post):
+                for movie in ("0"*64, digest):
+                    record.write_bytes(json.dumps(dict(file_sha256=movie, covers=covers)).encode())
+                    item = delivery_view(root, {}, post)["independent"][0]
+                    self.assertEqual([c["name"] for c in item["covers"]], list(covers) if movie == digest else [])
+                cover = item["covers"][0]
+                with open_media(root, cover["path"], expected_sha256=cover["sha256"]) as (stream, _):
+                    self.assertEqual(stream.read(), (root / cover["path"]).read_bytes())
+                (base / "cover-4x3.png").write_bytes(b"changed")
+                with self.assertRaises(ReadBoundary):
+                    with open_media(root, cover["path"], expected_sha256=cover["sha256"]):
+                        self.fail("Unbound cover pair")
+                self.assertEqual(delivery_view(root, {}, post)["independent"][0]["covers"], [])
 
     def test_direct_independent_media_needs_verified_report_and_expected_sha(self):
         from ai_studio.web.reads.model import open_media
