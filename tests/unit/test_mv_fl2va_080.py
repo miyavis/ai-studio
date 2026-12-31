@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from ai_studio.core.comfy.runner.mv_endpoints import mv_soundtrack, prepare_mv_graph
+from ai_studio.core.comfy.runner.mv_endpoints import mv_soundtrack
 
 from ai_studio.core.comfy.h3_backend import select_mv_backend
 from ai_studio.core.comfy.runner.video_plan import plan_shot
@@ -137,30 +137,6 @@ class MVEndpoints(unittest.TestCase):
       with self.assertRaises(ValueError):
         validate_visual_graph(graph, 24)
 
-  def frozen_template_fixture(self, on_check=None):
-    path = self.root / "workflow.json"
-    path.write_bytes(H3_FL2VA_WF_PATH.read_bytes())
-    caps = {"MiniMaxH3Director":{"input":{"required":{}}}}
-    with patch("ai_studio.core.production.routing._live_checks", side_effect=on_check):
-      frozen = prepare_mv_graph(path, capabilities=caps)
-    return path, frozen
-
-  def test_preflighted_snapshot_hash_and_graph_derive_from_same_bytes(self):
-    from ai_studio.core.cache.render import workflow_signature
-    path, frozen = self.frozen_template_fixture()
-    self.assertEqual(frozen.signature, workflow_signature(path))
-    graph = frozen.graph()
-    original = graph["12"]["inputs"]["task_type"]
-    graph["12"]["inputs"]["task_type"] = "i2v"
-    self.assertEqual(frozen.graph()["12"]["inputs"]["task_type"], original)
-
-  def test_graph_edited_while_preflighting_rejected(self):
-    def edit(*args):
-      path = self.root / "workflow.json"
-      path.write_bytes(path.read_bytes() + b" ")
-    with self.assertRaises(RuntimeError):
-      self.frozen_template_fixture(edit)
-
   def test_only_silent_savevideo_graph_and_empty_timeline_sources(self):
     from ai_studio.core.comfy.runner.mv_endpoints import validate_visual_graph
     for mutation in ("no_save","preview_extra","save_wrong_source","videoClips",
@@ -181,22 +157,6 @@ class MVEndpoints(unittest.TestCase):
       director["timeline_data"]=json.dumps(timeline)
       with self.assertRaises(ValueError,msg=mutation):
         validate_visual_graph(graph,24)
-
-  def test_soundtrack_snapshot_same_size_changed_bytes_or_timing(self):
-    from ai_studio.core.comfy.runner.mv_endpoints import freeze_mv_soundtrack
-    track=self.root/"existing.wav"
-    track.write_bytes(b"123")
-    with patch("ai_studio.core.comfy.runner.mv_endpoints.media_dur",return_value=9.0) as probe:
-      frozen=freeze_mv_soundtrack(track,24)
-      self.assertEqual(frozen.duration,9.0)
-      frozen.require_current(track,24)
-      probe.return_value=9.03
-      with self.assertRaises(RuntimeError):
-        frozen.require_current(track,24)
-      probe.return_value=9.0
-      track.write_bytes(b"321")
-      with self.assertRaises(RuntimeError):
-        frozen.require_current(track,24)
 
   def test_soundtrack_identity_changes_video_approval_fingerprint_without_audio_input(self):
     self.pair()
@@ -235,8 +195,11 @@ class MVEndpoints(unittest.TestCase):
 
   def test_off_grid_silent_clip_retains_first_and_last_at_delivery(self):
     import subprocess
-    from ai_studio.core.media.utils import concat_video_segments, ffmpeg_bin, run_ffmpeg, FPS
-    if not ffmpeg_bin():
+    from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin, run_ffmpeg
+    from ai_studio.core.production.director_compose import _normalize
+    from hashlib import sha256
+    FPS = 24
+    if not ffmpeg_bin() or not ffprobe_bin():
       self.skipTest("FFmpeg is not installed")
     # Distinct first/last pixels: cutting instead of retiming would lose blue.
     src = self.root/"shot_001.mp4"
@@ -245,8 +208,11 @@ class MVEndpoints(unittest.TestCase):
     run_ffmpeg(["-v","error","-f","lavfi","-i",filt,"-frames:v","39","-an",
                 "-c:v","libx264","-pix_fmt","yuv420p",str(src)])
     tmp=self.root/"segments"
-    concat_video_segments([self.shot],[24], self.root,tmp,(32,32),preserve_endpoints=True)
-    rgb=subprocess.run([ffmpeg_bin(),"-v","error","-i",str(tmp/"c000.mp4"),
+    tmp.mkdir()
+    cut = _normalize(self.root.resolve(), {"path": src.name, "sha256": sha256(src.read_bytes()).hexdigest()},
+                     {"timing": {"frames": 24}, "render_mode": "h3-director-fl2va", "render_frames": 39},
+                     tmp, 0, (32, 32))
+    rgb=subprocess.run([ffmpeg_bin(),"-v","error","-i",str(cut),
                         "-f","rawvideo","-pix_fmt","rgb24","-"],check=True,capture_output=True).stdout
     self.assertEqual(len(rgb),24*32*32*3)
     self.assertGreater(rgb[0],200)

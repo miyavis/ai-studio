@@ -1,5 +1,4 @@
 {
-  "studio_dir": "",
   "aki_python": "",
   "comfy_url": "",
   "comfy_output": "",
@@ -13,13 +12,6 @@
       1376,
       768
     ]
-  },
-  "batch_size": 2,
-  "max_batch_size": 8,
-  "poll_history_limit": 0,
-  "task_timeout_sec": 14400,
-  "render_cache": {
-    "force_shots": []
   },
   "refine": {
     "enabled": true,

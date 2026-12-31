@@ -69,11 +69,6 @@ def input_keys(name: str) -> tuple[str, ...]:
   return PARAM_KEYS.get(name, (name,))
 
 
-def has_param(node: dict, name: str) -> bool:
-  inputs = node.get("inputs", {}) or {}
-  return any(key in inputs for key in input_keys(name))
-
-
 def set_param(node: dict, name: str, value) -> bool:
   """Set the first available input key for a logical parameter.
 

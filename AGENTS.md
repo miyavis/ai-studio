@@ -5,7 +5,7 @@
 - 先界定用户要改变的行为、必须保留的行为和可验证的完成条件。提速任务先测基线，用相同工程和相同入口复测，区分首次、重复读取和实际推理时长。
 - 实现时复用现有 CLI、生产收据和只读工作台。优先改耗时最大的环节，保留内容校验、授权边界和失败恢复。
 - 验收时从使用者视角核对结果。涉及界面时分别检查 MV 和漫剧的实际显示，覆盖空白、进行中和已完成状态。涉及生产时用临时工程和模拟推理测试，未经委托不启动真实生成。
-- 在仓库根目录使用项目 Python 运行相关测试。完整离线回归命令为 `python -m unittest discover -s tests`。报告通过、跳过、失败及未验证的范围。按用户授权提交和发布。
+- 在仓库根目录使用项目 Python 运行相关测试。先执行 `python scripts/sync_versions.py --check` 只读核验 Skill 清单，成功后再运行完整离线回归 `python -m unittest discover -s tests`；日常 `scripts/test_suite.py` 实际执行时自动前置此检查，`--list` 只列选择而不执行。报告通过、跳过、失败及未验证的范围。按用户授权提交和发布。
 - 日常开发使用 `python scripts/test_suite.py smoke` 或 `changed --base HEAD`；先用 `--list` 核对明确基准、模块数量和选择理由。共享/未知/安全或配置改动必须接受 full 回退；提交发布前仍以原始全量回归为准，不以快测替代正式验收。
 - 详细命令在 Skill 的 `references/PROJECT_COMMANDS.md` 维护，README 仅日常入口和索引。修改可移植示例时先更新源文件，再同步 Skill 副本与 manifest；全量回归核验 SHA 和副本一致性。
 

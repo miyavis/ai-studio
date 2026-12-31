@@ -193,6 +193,20 @@ def run_suite(suite, all_timings=False):
     return int(not result.wasSuccessful())
 
 
+def manifest_preflight(root):
+    """Check portable Skill hashes before discovering or running expensive tests."""
+    print("Preflight: Skill manifest and versions (read-only)", flush=True)
+    try:
+        result = subprocess.run([sys.executable, "-B", str(root / "scripts/sync_versions.py"), "--check"],
+                                cwd=root)
+    except OSError as exc:
+        print(f"Skill preflight could not run: {exc}", file=sys.stderr)
+        return 2
+    if result.returncode:
+        print("Skill preflight failed; no regression tests were started.", file=sys.stderr)
+        return 2
+    return 0
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", choices=("smoke", "changed", "unit", "full"))
@@ -204,6 +218,8 @@ def main(argv=None):
         parser.error("--base is only supported for changed")
     os.chdir(ROOT)
     sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+    if not args.list and manifest_preflight(ROOT):
+        return 2
     selection = plan(ROOT, args.profile, args.base if args.base is not None else "HEAD")
     print(f"Profile: {selection['requested']} -> {selection['effective']}", flush=True)
     if selection["base"] is not None:

@@ -6,6 +6,7 @@ import io
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/test_suite.py"
@@ -70,6 +71,30 @@ class ProfileTests(unittest.TestCase):
         self.assertIn("tests.integration.test_identity_study", p["modules"])
         self.assertEqual(len(p["modules"]), len(set(p["modules"])))
         self.assertTrue(p["reasons"])
+
+    def test_readme_only_selection_includes_manifest(self):
+        runner = self.runner()
+        p = runner.select_changed(ROOT, ["README.md"], "base")
+        self.assertEqual(p["effective"], "changed")
+        self.assertIn("tests.unit.test_skill_manifest", p["modules"])
+
+    def test_manifest_preflight_stops_before_discovery(self):
+        runner = self.runner()
+        with patch.object(runner, "manifest_preflight", return_value=2, create=True) as preflight, \
+                patch.object(runner, "plan", side_effect=AssertionError("must not discover on failure")), \
+                patch.object(runner.os, "chdir"), patch.object(runner.sys, "path", list(runner.sys.path)), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(runner.main(["full"]), 2)
+        preflight.assert_called_once_with(ROOT)
+
+    def test_manifest_preflight_is_read_only_check_and_propagates_failure(self):
+        runner = self.runner()
+        with patch.object(runner.subprocess, "run", return_value=subprocess.CompletedProcess([], 2)) as run, \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(runner.manifest_preflight(ROOT), 2)
+        command = run.call_args.args[0]
+        self.assertEqual(command[-2:], [str(ROOT / "scripts/sync_versions.py"), "--check"])
+        self.assertEqual(run.call_args.kwargs["cwd"], ROOT)
 
     def test_changed_frontend_styles_and_browser_free_fixture(self):
         runner = self.runner()

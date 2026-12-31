@@ -47,8 +47,6 @@ class WorkbenchMusicTest(unittest.TestCase):
         self.path.joinpath("project.json").write_text(json.dumps(self.doc, ensure_ascii=False), encoding="utf-8")
         self.client = TestClient(create_app(self.root), base_url="http://127.0.0.1", client=("127.0.0.1", 50001))
         self.addCleanup(self.client.close)
-        self.headers = {"Origin": "http://127.0.0.1",
-                        "X-Studio-Token": self.client.get("/api/session").json()["token"]}
 
     def get(self, route, **fields):
         return self.client.get(route, params={"project":self.project, **fields})

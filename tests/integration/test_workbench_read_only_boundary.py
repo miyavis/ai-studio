@@ -66,16 +66,21 @@ with tempfile.TemporaryDirectory() as tmp:
                     return response.status, json.load(response)
             except HTTPError as exc:
                 return exc.code, json.load(exc)
-        code, session = request('/api/session')
-        assert code == 200
+        code, data = request('/api/session')
+        assert code == 404, data
         code, data = request('/api/jobs?project=mv/example')
         assert code == 200, data
         row, = data['jobs']
         assert row['job_id'] == start['job_id'] and row['state'] == 'uncertain', row
-        headers = {'Origin':base,'X-Studio-Token':session['token'],'Content-Type':'application/json'}
         for endpoint in ('/api/action','/api/jobs'):
-            code, data = request(endpoint + '?project=mv/example',action,headers)
-            assert code in (403,404,405), data
+            for headers in ({}, {'Origin':base,'Content-Type':'application/json',
+                                 'X-Studio-Token':'former-session-token'}):
+                code, data = request(endpoint + '?project=mv/example',action,headers)
+                assert code == 405 and data['status'] == 'blocked', data
+        for headers in ({'Host':'attacker.invalid'}, {'Origin':'http://attacker.invalid'},
+                        {'Sec-Fetch-Site':'cross-site'}):
+            code, data = request('/api/jobs?project=mv/example',headers=headers)
+            assert code == 403 and data['status'] == 'blocked', data
     finally:
         server.should_exit = True
         thread.join(timeout=5)

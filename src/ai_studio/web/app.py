@@ -5,7 +5,6 @@ import asyncio
 from collections import OrderedDict
 from concurrent.futures import Future
 import json
-import secrets
 import threading
 import time
 from pathlib import Path
@@ -33,7 +32,6 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
     # deliberately moved into this root or launched with --projects-root.
     if root.resolve() != root or (root.exists() and not root.is_dir()):
         raise ValueError("项目根目录必须是真实目录，不允许符号链接")
-    token = secrets.token_urlsafe(32)
     app = FastAPI(title="AI Studio Workbench", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.projects_root = root
     event_slots = threading.BoundedSemaphore(8)
@@ -44,7 +42,7 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
 
     @app.middleware("http")
     async def security(request: Request, call_next):
-        denied = allowed_request(request, token)
+        denied = allowed_request(request)
         if denied is not None:
             return denied
         response = await call_next(request)
@@ -88,10 +86,6 @@ def create_app(projects_root: Path | str = ROOT / "projects") -> FastAPI:
 
     # Only repo-owned assets are hosted here, not project review HTML.
     app.mount("/static", StaticFiles(directory=STATIC, follow_symlink=False), name="static")
-
-    @app.get("/api/session")
-    def session():
-        return {"token": token}
 
     @app.get("/api/projects")
     def projects():

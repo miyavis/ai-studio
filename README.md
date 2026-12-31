@@ -1,6 +1,6 @@
 # AI 漫剧 / 音乐 MV 导演生产工作室
 
-> 适用于 AI Studio 0.15.0
+> 适用于 AI Studio 0.15.1
 
 > 工作台仅供查看。MV、小短片和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。旧工作台写入及派发执行兼容已退役；历史工程及回执仅供读取，续作通过正式 CLI 核对并迁移原有证据，不重投未确认作业。
 
@@ -120,16 +120,10 @@ AI_Studio/
 | `comfy_root` / `comfy_input` / `comfy_output` | 本机实际安装、输入、输出绝对路径；留空按选定服务的启动参数和安装位置验证，不从 AI Studio Python 推导 |
 | `fps` | 出片帧率，默认 24 |
 | `delivery_size` | 最终交付尺寸：`comic` / `mv` 各一组 `[宽, 高]`，默认 `768×1376` / `1376×768`（即精修后的物理像素）。可用 `project.json` 的 `delivery_size` 覆盖；要 1080p 需另加最终超分，插值补不了细节 |
-| `batch_size` / `max_batch_size` | 批量提交大小与硬上限（默认 2 / 8）；只减少提交与轮询开销，不并发执行 GPU 作业 |
-| `poll_history_limit` | 批量轮询时 `/history` 的历史条数上限；0 表示不限制 |
-| `task_timeout_sec` / `render_cache.force_shots` | 批量任务等待上限（默认 14400s）；`force_shots` 里的镜号跳过指纹缓存强制重渲（如 `[26, 28]`），其余镜头仍严格按指纹判断，避免全局旁路导致改了提示词却不重渲 |
-| `refine.enabled` / `apply_to` / `steps` / `denoise` | 含 `MiniMaxH3DirectorRefine` 节点的工作流的二采精修开关、范围（`all` 全部 / `climax` 仅高潮）、步数与重绘强度；默认 Pika Ref2VA 六步路径不使用 pi-H3 latent_upscale 精修 |
+| `refine.enabled` / `apply_to` / `steps` / `denoise` | 旧项目视觉候选的历史指纹核验配置；正式制作以批准的路线和工作流图为准，不由此配置修改新作业 |
 | `h3_backend` | 历史兼容选择项；当前正式 MV 与漫剧以批准 `production` 路线和实际工作流图为准，不由该配置自动换模型或灌入音频。Pika Ref2VA 使用实际批准参考图；画内对白仅在对应正式路线绑定批准同源音频和发音窗口时可尝试口型引导，MV 只在明确选择、实际图已证实的声画路线绑定歌曲区间，普通静音视觉不自动注入音频。pi-H3 I2V/FL2VA 需显式选择和适用的批准帧；不保证真实原声或口型，也不默默回退。 |
 | 工程级 `mv_frame_mode` | 可选 `fl2va`，启用 MV 独立批准首尾图与静音视觉路径；每镜须明确 `keyframe_end_t2i_prompt`，合成时只使用已有授权 `music.source_file` 或 `compose:false`。未设置时不改变默认后端；H3 实际生成尚未验收 |
 | 模型侧：DopeRef LoRA | `models/loras/minimax_h3_DopeRef_lora_diff.safetensors`（3.95 GB）只用于可选的 pi-H3 1.5 FL2VA 工作流，帮助参考锁定；Pika 使用独立的 Ref2VA INT8 + `pika_h3_flex_ref2va_v1_bf16.safetensors` 配置，不加载 DopeRef |
-| `studio_dir` | 预留字段，当前脚本未使用；路径由脚本所在目录推导 |
-
-批量配置的上限由 `MAX_BATCH_SIZE` 硬编码为 8，`batch_size` 超过上限时自动收敛到 8。批量提交只减少请求开销，不并发执行 GPU 作业；ComfyUI 仍按自身队列串行渲染。
 
 ## 常见问题
 
@@ -137,7 +131,7 @@ AI_Studio/
 
 - **连不上服务或检测到多个实例**：先启动所需 ComfyUI，在配置中填写其实际地址（若只有一个实例可留空），运行检测后再生产。
 - **缺节点/模型**：先运行 `scripts/检测ComfyUI.bat` 或 `python -m ai_studio.cli.comfy_doctor --workflow <API_JSON>`；按照报告和实际实例共用模型目录检查。不会自动下载或切换模型。
-- **二采 OOM**：先把 `refine.apply_to` 改为 `climax`（只精修高潮镜）或把 `refine.enabled` 设为 `false`，再把 `batch_size` 降到 1、降低 `refine.steps` / `refine.denoise`。
+- **二采 OOM**：核验当前批准的工作流与显存占用；如需降低分辨率、调整精修或改用低显存路线，先生成并批准新的工作流计划，再执行。不得用历史配置绕过当前计划。
 - **制作中断或部分失败**：用 `python -m ai_studio.cli.workbench_status PROJECT status --summary` 查进度，再用 `python -m ai_studio.cli.production PROJECT run-status RUN_ID` 查原作业。先恢复已有任务，避免重复提交。
 
 ## 测试与文档
@@ -145,6 +139,7 @@ AI_Studio/
 ```powershell
 # 全量离线回归（无需 GPU / ComfyUI）
 python -m pip install -e . -r requirements/test.txt
+python scripts/sync_versions.py --check  # Skill 清单前置校验；成功后才继续
 python -m unittest discover -s tests
 # 单独运行单元 / 集成测试
 python -m unittest discover -s tests/unit

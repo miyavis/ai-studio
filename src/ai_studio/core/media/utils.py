@@ -1,11 +1,9 @@
 import functools
 import json
-import math
 import os
 import re
 import shutil
 import subprocess
-import time
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -137,47 +135,12 @@ def media_dur(p: Path) -> float:
   )
 
 
-def clear_media_cache() -> None:
-  """Clear cached duration probes (useful after external media replacement)."""
-  _cached_media_dur.cache_clear()
-
-
-def tail_silence(p: Path, noise_db: float = -35.0) -> float:
-  path = Path(p)
-  if not path.is_file():
-    raise FileNotFoundError(f"缺少待检查的音轨：{path}")
-  total = media_dur(path)
-  if not math.isfinite(total) or total <= 0:
-    raise RuntimeError(f"无法确认音轨时长：{path.name}")
-  result = run_ffmpeg(
-      ["-hide_banner", "-i", str(path), "-map", "0:a:0", "-af",
-       f"silencedetect=n={noise_db}dB:d=1.0", "-f", "null", "-"],
-      timeout=max(60, int(total * 2)), check=True,
-  )
-  log = (result.stderr or "") + (result.stdout or "")
-  events = re.findall(r"\bsilence_(start|end):\s*([-+\d.eE]+)", log)
-  # FFmpeg commonly emits silence_end at EOF, even for a silent tail.
-  # A quiet interval which ended before the track's end is not a silent tail.
-  if events and events[-1][0] == "start":
-    return max(0.0, total - float(events[-1][1]))
-  if (len(events) >= 2 and events[-2][0] == "start"
-      and abs(float(events[-1][1]) - total) <= 0.025):
-    return max(0.0, total - float(events[-2][1]))
-  return 0.0
-
-
 def srt_time(seconds: float) -> str:
   ms = int(round(seconds * 1000))
   h, ms = divmod(ms, 3600000)
   m, ms = divmod(ms, 60000)
   s, ms = divmod(ms, 1000)
   return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
-
-
-def lrc_time(seconds: float) -> str:
-  mins = int(seconds // 60)
-  secs = seconds % 60
-  return f"[{mins:02d}:{secs:05.2f}]"
 
 
 def parse_target_size(value) -> tuple[int, int]:
@@ -213,94 +176,3 @@ def delivery_size(project: dict, mode: str, wf_path: Path, fallback) -> tuple[in
   size = parse_target_size(raw)
   print(f"  -> 交付尺寸 {size[0]}x{size[1]}（来源：{source}）")
   return size
-
-
-def concat_video_segments(
-    shots: list,
-    frames_all: list,
-    out_dir: Path,
-    tmp_dir: Path,
-    scale_wh,
-    *, preserve_endpoints=False,
-) -> Path:
-  if not ffmpeg_bin():
-    raise FileNotFoundError("未找到 FFmpeg，无法拼接视频段。")
-  width, height = parse_target_size(scale_wh)
-  scale_filter = (
-      f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-      f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
-  )
-  tmp_dir.mkdir(parents=True, exist_ok=True)
-  listfile = tmp_dir / "list.txt"
-  lines = []
-  for i, shot in enumerate(shots):
-    src = out_dir / f"shot_{shot['shot_id']:03d}.mp4"
-    if not src.is_file():
-      raise FileNotFoundError(f"缺少视频片段：{src}")
-    frames = frames_all[i]
-    native = media_dur(src) or (frames / FPS)
-    needed = frames / FPS
-    # H3 always renders at least the requested frames (the Director node rounds
-    # up to its 17k+5 grid), so retiming would speed the motion up. Cut the tail
-    # instead; only freeze-pad when the source really is shorter than the slot.
-    pre = ""
-    if preserve_endpoints and frames < 2:
-      raise ValueError("MV FL2VA 时槽至少要容纳首、尾两帧")
-    if preserve_endpoints and native > needed + 1e-3:
-      # New MV graphs produce a fixed FPS clip. Pick exactly K of N frames,
-      # including indices 0 and N-1; trimming an overlong H3 clip loses its endpoint.
-      n = max(frames, round(native * FPS))
-      last, out_last = n - 1, frames - 1
-      pre = (f"select='eq(n,round(round(n*{out_last}/{last})*{last}/{out_last}))',"
-             f"setpts=N/({FPS}*TB),")
-    elif native + 1e-3 < needed:
-      pre = f"tpad=stop_mode=clone:stop_duration={needed - native:.6f},"
-      print(f"  [提示] {src.name} 实际 {native:.2f}s 短于所需 {needed:.2f}s，已定格末帧补齐。")
-    dst = tmp_dir / f"c{i:03d}.mp4"
-    run_ffmpeg(
-        [
-            "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
-            "-an", "-vf",
-            f"{pre}fps={FPS},{scale_filter},setsar=1,format=yuv420p",
-            "-frames:v", str(frames), "-c:v", "libx264", "-crf", "19",
-            "-preset", "veryfast", "-r", str(FPS), str(dst),
-        ],
-        timeout=max(300, int(native * 20)),
-    )
-    # Escape apostrophes using FFmpeg concat-demuxer syntax.
-    escaped = dst.resolve().as_posix().replace("'", "'\\''")
-    lines.append(f"file '{escaped}'")
-  listfile.write_text("\n".join(lines) + "\n", encoding="utf-8")
-  return listfile
-
-
-def _archive_current(dst: Path):
-  if not dst.exists():
-    return None
-  stamp = time.strftime("%H%M%S")
-  target = dst.with_name(f"成片_旧版_{stamp}.mp4")
-  counter = 1
-  while target.exists():
-    target = dst.with_name(f"成片_旧版_{stamp}_{counter}.mp4")
-    counter += 1
-  dst.rename(target)
-  print(f"  -> 旧成片已归档为 {target.name}")
-  return target
-
-
-def finalize_movie(tmp_path: Path, out_dir: Path) -> Path:
-  """Publish a finished render without leaving a gap in 成片.mp4.
-
-  The old cut is moved aside first, and if publishing the new file fails it is
-  moved back, so a failed compose never destroys the current deliverable.
-  """
-  dst = out_dir / "成片.mp4"
-  archived = _archive_current(dst)
-  try:
-    os.replace(tmp_path, dst)
-  except Exception:
-    if archived is not None and not dst.exists():
-      archived.rename(dst)
-      print("  [提示] 发布失败，旧成片已恢复")
-    raise
-  return dst

@@ -3,7 +3,7 @@ name: ai-studio-camera
 description: "AI Studio 摄影指导。总导演分派 MV 乐句分镜、漫剧表演调度、H3 运镜、转场和连续性诊断时使用。只读镜头建议，不渲染或审批。"
 metadata:
   parent: "ai-studio-director"
-  version: "0.15.0"
+  version: "0.15.1"
 ---
 
 # 摄影指导

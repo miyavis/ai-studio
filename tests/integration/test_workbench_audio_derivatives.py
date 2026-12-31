@@ -67,7 +67,6 @@ class SeriesCueWebTests(unittest.TestCase):
             with TestClient(create_app(base),base_url="http://127.0.0.1",client=("127.0.0.1",50001)) as client:
                 pid="comic/Series/Ep01"
                 params={"project":pid}
-                headers={"Origin":"http://127.0.0.1","X-Studio-Token":client.get("/api/session").json()["token"]}
                 def snapshot():return client.get("/api/project",params=params).json()
                 from ai_studio.core import soundtrack
                 available=client.get("/api/soundtrack/series",params=params).json()

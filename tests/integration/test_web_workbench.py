@@ -50,8 +50,6 @@ class WorkbenchHttpTest(unittest.TestCase):
         app = create_app(self.root)
         self.client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
         self.addCleanup(self.client.close)
-        self.token = self.client.get("/api/session").json()["token"]
-        self.headers = {"Origin": "http://127.0.0.1", "X-Studio-Token": self.token}
 
     def snapshot(self):
         response = self.client.get("/api/project", params={"project": self.id})
@@ -161,23 +159,37 @@ class WorkbenchHttpTest(unittest.TestCase):
         self.assertEqual(self.snapshot()["project"]["screenplay"], screenplay)
         self.assertEqual((self.comic / "project.json").read_bytes(), before)
 
-    def test_csrf_origin_host_and_revision(self):
+    def test_read_only_http_trust_boundary(self):
         payload = {"type":"edit_shot", "revision":self.snapshot()["revision"],
                    "shot_id":1,"fields":{"keyframe_t2i_prompt":"A changed scene"}}
-        route = "/api/action"
-        params = {"project":self.id}
-        original=(self.comic/"project.json").read_bytes()
-        for headers in ({}, {"Origin":"http://evil.invalid","X-Studio-Token":self.token},
-                        {"Origin":"http://127.0.0.1","X-Studio-Token":"wrong"},
-                        {**self.headers,"Host":"attacker.invalid"}):
-            self.assertEqual(self.client.post(route,params=params,json=payload,headers=headers).status_code,403)
-        self.assertEqual(self.client.get("/api/session",headers={"Host":"attacker.invalid"}).status_code,403)
-        self.assertEqual(self.client.get("/api/session",headers={"Sec-Fetch-Site":"cross-site"}).status_code,403)
-        for endpoint in (route, "/api/jobs"):
-            response = self.client.post(endpoint, params={**params, "mode":"operator"},
-                                        json=payload, headers=self.headers)
-            self.assertIn(response.status_code, (404, 405))
-        self.assertEqual((self.comic/"project.json").read_bytes(),original)
+        params = {"project":self.id, "mode":"operator"}
+        before = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        trusted = {"Origin": "http://127.0.0.1"}
+        for endpoint in ("/api/action", "/api/jobs", "/"):
+            for method in ("POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"):
+                for headers in ({}, trusted | {"X-Studio-Token":"former-session-token"}):
+                    with self.subTest(endpoint=endpoint, method=method, headers=headers):
+                        response = self.client.request(method, endpoint, params=params,
+                                                       json=payload, headers=headers)
+                        self.assertEqual(response.status_code, 405, response.text)
+                        self.assertEqual(response.json()["status"], "blocked")
+                        self.assertEqual(response.headers["cache-control"], "no-store")
+        for headers in ({"Origin":"http://evil.invalid"},
+                        {"Host":"attacker.invalid"},
+                        {"Host":"127.0.0.1:65536"},
+                        {"Sec-Fetch-Site":"cross-site"}):
+            with self.subTest(headers=headers):
+                for method in ("GET", "POST"):
+                    response = self.client.request(method, "/api/projects", headers=headers)
+                    self.assertEqual(response.status_code, 403, response.text)
+                    self.assertEqual(response.headers["x-frame-options"], "DENY")
+        with TestClient(create_app(self.root), base_url="http://127.0.0.1",
+                        client=("192.0.2.1", 50000)) as remote:
+            self.assertEqual(remote.get("/api/projects").status_code, 403)
+        self.assertEqual(self.client.get("/api/session").status_code, 404)
+        self.assertEqual(self.client.get("/api/projects", headers=trusted).status_code, 200)
+        after = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        self.assertEqual(before, after)
 
     def test_asset_agent_ui_approval_and_next_step(self):
         ids=self.fx.ids()
@@ -218,7 +230,7 @@ class WorkbenchHttpTest(unittest.TestCase):
             self.assertEqual(self.client.get("/api/monitor").json()["status"],"unavailable")
         self.assertEqual(self.client.get("/api/jobs",params={"project":self.id}).json()["jobs"],[])
         body={"type":"arbitrary_shell","revision":self.snapshot()["revision"],"state_revision":self.snapshot()["state_revision"]}
-        r=self.client.post("/api/jobs",params={"project":self.id},json=body,headers=self.headers)
+        r=self.client.post("/api/jobs",params={"project":self.id},json=body)
         self.assertIn(r.status_code,(405,),r.text)
 
     def test_home_and_no_external_assets(self):

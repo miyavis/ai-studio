@@ -120,7 +120,6 @@ class MonitorTests(unittest.TestCase):
                 with c.scoped_transport(base, scoped):
                     self.assertEqual(c.endpoint(), base)
                     self.assertEqual(c._read_response(request, 1, "test"), b"scoped")
-                    c.free_vram()  # a scoped task cannot touch the whole backend
                     self.assertEqual(unscoped.call_count, 0)
                     raise RuntimeError("exit scope")
             self.assertEqual(c.endpoint(), previous)

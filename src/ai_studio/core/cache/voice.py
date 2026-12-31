@@ -74,7 +74,3 @@ def matching_voice(folder: Path, project: dict, shot: dict) -> Path | None:
                  and _digest(p) == rec.get("sha256")), None)
   except (OSError, ValueError, TypeError):
     return None
-
-
-def existing_voices(folder: Path, sid: int) -> list[Path]:
-  return _candidates(folder, sid)

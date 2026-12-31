@@ -1,16 +1,9 @@
-"""Offline tests for MV song parameters: duration budget, structure markers, tag sanitising."""
+"""Offline tests for MV song parameters and duration budget."""
 import unittest
 
 from ai_studio.core.project.schema import validate_project
-from ai_studio.core.media.tags import sanitize_music_tags
 
 
-
-class TagSanitisingTests(unittest.TestCase):
-  def test_sanitised_tags(self):
-    tags = sanitize_music_tags("pop, piano, 128 bpm, G major", has_lyrics=True, bpm=128, keyscale="G major")
-    self.assertNotIn("bpm", tags.lower())
-    self.assertNotIn("major", tags.lower())
 
 class ProjectValidationTests(unittest.TestCase):
   def test_intro_and_outro_targets_must_be_positive(self):

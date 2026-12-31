@@ -3,12 +3,10 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import secrets
 
 from fastapi import Request
 from starlette.responses import JSONResponse
 
-MAX_BODY = 128 * 1024
 HOST = re.compile(r"^(?:localhost|127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?$", re.I)
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -35,7 +33,7 @@ def _loopback(host: str) -> bool:
         return False
 
 
-def allowed_request(request: Request, token: str):
+def allowed_request(request: Request):
     host = request.headers.get("host", "")
     match = HOST.fullmatch(host)
     if not match or (match.group(1) and int(match.group(1)) > 65535):
@@ -48,20 +46,5 @@ def allowed_request(request: Request, token: str):
     if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
         return reject(403, "拒绝跨站请求")
     if request.method not in ("GET", "HEAD"):
-        if request.method != "POST":
-            return reject(405, "不支持该 HTTP 方法")
-        if origin is None:
-            return reject(403, "写操作须由本机同源页面发起")
-        supplied = request.headers.get("x-studio-token", "")
-        if not supplied.isascii() or not secrets.compare_digest(supplied, token):
-            return reject(403, "工作台会话已失效，请刷新")
-        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
-            return reject(415, "请求必须是 application/json")
-        content_length = request.headers.get("content-length")
-        if content_length is not None:
-            try:
-                if not 0 <= int(content_length) <= MAX_BODY:
-                    return reject(413, "请求内容过大")
-            except ValueError:
-                return reject(400, "无效请求长度")
+        return reject(405, "工作台仅支持只读 GET / HEAD 请求")
     return None
