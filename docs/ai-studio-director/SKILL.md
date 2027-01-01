@@ -3,7 +3,7 @@ name: ai-studio-director
 description: "Use when the user requests AI Studio creation or continuation of an original music MV, comic drama, animation short, or review of characters, shots, and final deliverables. 当用户要求制作或续作原创音乐 MV、漫剧、动画短片，或检查人物、分镜及成片时使用。Agent 负责完整创作与本地导演 CLI，按真实授权、候选证据和工程状态推进；工作台只读。"
 license: Apache-2.0
 metadata:
-  version: "0.15.2"
+  version: "0.15.3"
 ---
 
 # AI Studio 导演制作 Skill
@@ -20,7 +20,7 @@ metadata:
 - 新作使用 `projects/mv/<歌曲名>/project.json`、`projects/short/<片名>/project.json` 或 `projects/comic/<剧名>/<集>/project.json`。续作先用 `python -m ai_studio.cli.workbench_status <工程> status --summary` 查看已有记录。已知运行 ID 时核对 `production` 的 `run-status` 和原授权。摘要缺项、冲突或需要定位单镜时再查完整 `status` 和对应凭据。
 - 只读当前作品类型与当前阶段的参考。每次交接简记目标与停止点、已确认结果、在途作业、问题镜和下一步。进度沿用原工程记录，不另建进度表、审批文件或第二个生产运行。已有任务运行时先观察，不能因接手而重复派发。
 - 如果用户只要方案或 `project.json`，完成、核验后即停，不创建渲染授权；用户明确委托完整作品，才在本次实际授权范围内持续推进。
-- 环境由 `config.json`、启动器与实际运行的解释器/ComfyUI 地址解析；不得写死盘符或猜测路径。仅预检所选路线的节点、权重、许可证与资源；`comfy_doctor --json` 是只读核验，不自动安装、下载或替换。
+- 环境由 `config.json`、启动器与实际运行的解释器/ComfyUI 地址解析；不得写死盘符或猜测路径。仅预检所选路线的节点、权重、许可证与资源；`comfy_doctor --json` 是只读核验，不自动安装、下载或替换。新竖屏 Pika 静音/画外旁白项目，在已实机验证 `lowvram-8` 的实例上，审批首张视频计划前按[适配规则](references/DIRECTOR_REFERENCE.md)显式选 `pika_attention_backend: lowvram-8` 并预检实际工作流；不替换冻结计划或擅改口型路线。SageAttention 无当前实例成功证据时，自动 Runner 不先试错，按[环境预检](references/COMFYUI_ENVIRONMENT.md)核验。
 - 首次在仓库根目录配置本地入口，见 [ComfyUI 环境](references/COMFYUI_ENVIRONMENT.md)。调用 `python -m ai_studio.cli.production <工程> status` 查看真实状态，`init --kind mv|comic` 只读预览；只有迁移/初始化已获明确授权才追加返回的 `--project-revision <SHA>`。实际命令先查 `--help`。
 
 ### 总导演如何分工
@@ -70,7 +70,7 @@ MV、小短片和漫剧都按[共用美术与运镜规范](references/DIRECTOR_R
 
 6. **配乐与合成**：画面节奏确定后，按情绪转折和对白空隙安排音乐、环境音、音效和留白。单曲配乐须试听并批准器乐音轨，分段配乐按实际时间窗批准并混音。核对对白清晰度、字幕同步和最终输出，避免重复混入对白或模型生成音轨。
 
-漫剧新增步骤见[接戏、预演和审片](references/PRODUCTION_GUIDE.md#漫剧接戏预演和审片)。新工程对关键镜填写 `shot.production.drama`，分镜时按需在工作台试调 3D 站位。选定首帧后、`advance` 前用 `animatic` 核听对白节奏。视频候选可用 `episode-qc --partial` 增量审查，全部选片后再做整集审片；对问题镜按需用 `layer-plan`、`layer-apply` 生成独立修复候选，不自动采用。实际逐镜播放并独立复审通过后，总导演对确切候选登记 `video-visual-review`。自动漫剧运行器只在每镜有真实视觉 GO 后进入配乐和最终选片；技术通过、底片待后期和待修均不等同 GO。已冻结工程不为补填字段而改写。
+漫剧新增步骤见[接戏、预演和审片](references/PRODUCTION_GUIDE.md#漫剧接戏预演和审片)。新工程对关键镜填写 `shot.production.drama`，分镜时按需在工作台试调 3D 站位。选定首帧后、`advance` 前用 `animatic` 核听对白节奏。视频候选可用 `episode-qc --partial` 增量审查，全部选片后再做整集审片；对问题镜按需用 `layer-plan`、`layer-apply` 生成独立修复稿；仅当前 Pika/I2V 原生视频可按实际 SHA 用 `layer-promote` 登记为待审候选，不自动采用。实际逐镜播放并独立复审通过后，总导演对确切候选登记 `video-visual-review`。自动漫剧运行器只在每镜有真实视觉 GO 后进入配乐和最终选片；技术通过、底片待后期和待修均不等同 GO。已冻结工程不为补填字段而改写。
 
 ## 4. 授权一次，Agent 按证据推进
 

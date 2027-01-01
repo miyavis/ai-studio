@@ -85,8 +85,14 @@ function shotRecords(snapshot,id) {
 // undefined allows the legacy no-receipt fallback; null bars fallback when
 // a newer receipt exists but is not a rendered candidate for this plan.
 export function currentProductionTake(card,plan) {
+  if (card?.layer_status === "invalid_or_unchecked") return null;
   if (!card || !Object.hasOwn(card,"latest_attempt")) return card?.attempt_id??undefined;
   const latest=card.latest_attempt;
+  if (card.layer) {
+    return latest?.status==="rendered" && latest.plan_id===plan && card.layer.plan_id===plan &&
+      latest.attempt_id===card.layer.parent_attempt_id && /^[a-f0-9]{32}$/.test(card.attempt_id??"")
+      ? card.attempt_id : null;
+  }
   return latest?.status==="rendered" && /^[a-f0-9]{32}$/.test(latest.attempt_id??"") &&
     (latest.plan_id===undefined || latest.plan_id===plan) ? latest.attempt_id : null;
 }

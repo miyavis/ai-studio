@@ -4,9 +4,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from functools import cache
 from pathlib import Path
 from ai_studio.core.comfy import client
-from ai_studio.core.comfy.environment import inspect_graph, hardware_profile
+from ai_studio.core.comfy.environment import inspect_graph, hardware_profile, loopback
 
 def diagnose(workflows):
     report = {"comfy_url": client.COMFY_URL, "studio_python": sys.executable, "service": "unavailable",
@@ -24,10 +25,23 @@ def diagnose(workflows):
         report["layout"] = client.runtime_layout(stats).as_dict()
     except (ValueError, RuntimeError, OSError) as exc:
         report["layout_error"] = str(exc)
+    @cache
+    def sage_dependency():
+        return client._h3_sage_runtime_status()
+
     for path in workflows:
         label = str(path.relative_to(client.BASE_DIR)) if path.is_relative_to(client.BASE_DIR) else str(path)
         try:
-            report["workflows"][label] = inspect_graph(client.load_json_tolerant(path), caps)
+            graph = client.load_json_tolerant(path)
+            item = inspect_graph(graph, caps)
+            dependency = client.inspect_h3_attention(graph, probe=sage_dependency)
+            if dependency is not None:
+                item["runtime_dependency"] = dependency
+                if dependency["status"] == "observed_failed":
+                    item["status"] = "blocked"
+                elif dependency["status"] == "unknown" and item["status"] == "ready" and loopback(client.endpoint()):
+                    item["status"] = "needs_check"
+            report["workflows"][label] = item
         except (ValueError, RuntimeError, OSError) as exc:
             report["workflows"][label] = {"status":"blocked","error":str(exc)}
     return report
@@ -62,6 +76,7 @@ def main(argv=None):
             for missing in item.get("missing_nodes",[]):print(f"  缺节点: {missing}")
             for missing in item.get("missing_models",[]):print(f"  缺模型: {missing['node']}.{missing['field']}={missing['value']}")
             for item2 in item.get("unverified_models",[]):print(f"  无法从节点枚举验证: {item2['node']}.{item2['field']}={item2['value']}")
+            if item.get("runtime_dependency"):print(f"  {item['runtime_dependency']['hint']}")
             if item.get("error"):print(f"  {item['error']}")
     if report["service"]!="reachable" or report["layout_error"]:
         return 2

@@ -21,8 +21,7 @@ def _mask(path, size):
         return image.copy(), list(image.getbbox())
 
 
-def _recipe(root, sid, aid, overlay, mask, start, end):
-    _, project, _, row, candidate = _approved_video(root, sid, aid)
+def _recipe(root, project, row, candidate, overlay, mask, start, end):
     if project["production"].get("kind") != "comic":
         raise p.Blocked("分层合成仅适用于漫剧候选")
     source, pin = rgb._candidate(root, candidate)
@@ -43,18 +42,65 @@ def _recipe(root, sid, aid, overlay, mask, start, end):
     return recipe, paths
 
 
+def _encode_preview(work, source):
+    width, height, count, fps = rgb._alignment(source)
+    preview = work / "preview.mp4"
+    try:
+        rgb._run([rgb.ffmpeg_bin(), "-nostdin", "-v", "error", "-xerror", "-n",
+                  "-protocol_whitelist", "file", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                  "-video_size", f"{width}x{height}", "-framerate", fps, "-i", str(work / "comp.rgb"),
+                  "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1",
+                  "-filter_threads", "1", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                  "-c:v", "libx264", "-threads", "1", "-preset", "fast", "-crf", "23",
+                  "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(preview)], timeout=120)
+        info = rgb._probe(preview, silent=True)
+        if (info["codec"] != "h264"
+                or rgb._alignment(info) != (width + width % 2, height + height % 2, count, fps)):
+            raise ValueError("预览视频未通过帧数、帧率及画幅校验")
+    except rgb._ERRORS as exc:
+        raise p.Blocked(f"分层预览生成失败：{exc}") from exc
+    return preview
+
+
+def _publish_bundle(root, base, result, preview, proof, guard):
+    """Install all three files at once; a failed write cannot strand a partial bundle."""
+    packaged = result.parent / "publication"
+    packaged.mkdir()
+    result.rename(packaged / "candidate.mkv")
+    preview.rename(packaged / "preview.mp4")
+    stage = packaged.relative_to(root).as_posix()
+    storage.publish(root, f"{stage}/apply.json", p._bytes(proof))
+    parent_rel, _ = base.rsplit("/", 1)
+    parent = storage.checked(root, parent_rel + "/_probe", mkdir=True).parent
+    destination = storage.directory(root, base)
+    info = parent.stat()
+    files = [f"{stage}/{name}" for name in ("candidate.mkv", "preview.mp4", "apply.json")]
+    versions = [storage.version(root, rel) for rel in files]
+    guard()
+    now = storage.directory(root, parent_rel).stat()
+    if ((info.st_dev, info.st_ino) != (now.st_dev, now.st_ino)
+            or [storage.version(root, rel) for rel in files] != versions
+            or storage.directory(root, base).exists()):
+        raise p.Blocked("分层输出目录、暂存文件或登记已变更，不覆盖")
+    packaged.rename(destination)
+
+
 def layer(project_dir, sid, aid, overlay, mask, start, end, *, layer_id=None):
     root = storage.root_path(project_dir)
-    args = root, sid, aid, overlay, mask, start, end
+    from .layer_candidates import apply_receipt, output_base
+
     try:
-        recipe, paths = _recipe(*args)
+        _, project, plan, row, candidate = _approved_video(root, sid, aid)
+        inputs = overlay, mask, start, end
+        recipe, paths = _recipe(root, project, row, candidate, *inputs)
         digest = p._sha(p._bytes(recipe))
         if layer_id is None:
             return dict(recipe, status="planned", layer_id=digest)
         if digest != layer_id:
             raise p.Blocked("图层方案已变化，请重新检查")
-        rel = f"output/production/layers/{sid}/{digest}/candidate.mkv"
-        if storage.checked(root, rel).exists():
+        base = output_base(sid, digest)
+        rel = f"{base}/candidate.mkv"
+        if storage.directory(root, base).exists():
             raise p.Blocked("分层候选已存在，不覆盖")
         w, h, frames, _ = rgb._alignment(recipe["source"])
         if shutil.disk_usage(root).free < w*h*frames*12 + sum(f.stat().st_size for f in paths) + (64 << 20):
@@ -65,15 +111,22 @@ def layer(project_dir, sid, aid, overlay, mask, start, end, *, layer_id=None):
             for src, dst, key in zip(paths, copies, ("candidate", "overlay", "mask")):
                 rgb._snapshot(src, dst, recipe[key])
             result, decoded = rgb.composite_verified(work, recipe, copies, _mask)
+            preview_path = _encode_preview(work, recipe["source"])
             file_sha = p._file_sha(result)
+            artifact = {"path": rel, "sha256": file_sha, "kind": "video"}
+            preview = {"path": f"{base}/preview.mp4", "sha256": p._file_sha(preview_path), "kind": "video"}
+            proof = apply_receipt(root, recipe, artifact, decoded, candidate, preview=preview)
 
             def guard():
-                if _recipe(*args) != (recipe, paths):
+                _, fresh, current, target, original = _approved_video(root, sid, aid)
+                if ((fresh, current, target, original) != (project, plan, row, candidate)
+                        or _recipe(root, fresh, target, original, *inputs) != (recipe, paths)
+                        or apply_receipt(root, recipe, artifact, decoded, original, preview=preview) != proof):
                     raise p.Blocked("合成期间选片、审批或图层已变化")
 
-            rgb._publish(root, rel, result, guard)
+            _publish_bundle(root, base, result, preview_path, proof, guard)
         return {"status": "created", "layer_id": digest, "recipe": recipe, "audio_streams": 0,
                 "decoded_rgb_sha256": decoded, "manual_review_required": True, "promoted": False,
-                "artifact": {"path": rel, "sha256": file_sha, "kind": "video"}}
+                "artifact": artifact, "preview": preview}
     except rgb._ERRORS as exc:
         raise p.Blocked(str(exc)) from exc

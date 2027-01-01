@@ -170,6 +170,21 @@ try {
   await cp(new URL("../../src/ai_studio/web/static", import.meta.url), temp, {recursive:true});
   await writeFile(join(temp, "package.json"), '{"type":"module"}');
   await import(pathToFileURL(join(temp, "app.js")));
+  const {media} = await import(pathToFileURL(join(temp, "studio-dom.js")));
+  const artifact = {path:"layers/candidate.mkv", sha256:"a".repeat(64), kind:"video"};
+  const preview = {path:"layers/preview.mp4", sha256:"b".repeat(64), kind:"video"};
+  const player = media("comic", {...artifact, layer:{artifact, preview}});
+  const playback = new URL(player.getAttribute("src"), "http://localhost");
+  assert.equal(playback.searchParams.get("path"), preview.path);
+  assert.equal(playback.searchParams.get("sha256"), preview.sha256);
+  assert.equal(artifact.path, "layers/candidate.mkv");
+  const {currentProductionTake} = await import(pathToFileURL(join(temp, "studio-order.js")));
+  const parent = "a".repeat(32), take = "b".repeat(32);
+  const card = {attempt_id:take, layer:{parent_attempt_id:parent, plan_id:"active"},
+    latest_attempt:{status:"rendered", attempt_id:parent, plan_id:"active"}};
+  assert.equal(currentProductionTake(card,"active"), take);
+  assert.equal(currentProductionTake({...card,layer_status:"invalid_or_unchecked"},"active"), null);
+  assert.equal(currentProductionTake(card,"other"), null);
   const tree = document.getElementById("project-list");
   await waitUntil(() => tree.children.length === 3);
   const projectGroup = key => tree.querySelectorAll("button[data-project-group]").find(node => node.dataset.projectGroup === key || node.getAttribute("data-project-group") === key);
@@ -239,6 +254,9 @@ try {
     button("全部对比（4）").click();assert.ok(host.querySelectorAll("select").length>=3,"explicit comparison still supports A/B selectors");
     button("更新监控", (tab("monitor"),host)).click();
     await pause(50); assert.equal(posted.length,0);
+    assert.doesNotMatch(host.textContent,/本站发起的项目任务/);
+    assert.match(host.textContent,/导演 Agent 原作业/);
+    assert.match(host.textContent,/ComfyUI 全局队列/);
     console.log("default viewer DOM: every comic stage, prompts, media, comparison, refresh, no POST");
   }
   projectPanel("mv").querySelectorAll("button")[0].click();
@@ -251,6 +269,9 @@ try {
       assert.doesNotMatch(item.textContent,/批准|审核|晋升|生成|保存|提交|恢复|回退|编辑|锁定|初始化/,view);
   }
   assert.equal(posted.length,0);
+  await waitUntil(()=>host.textContent.includes("ComfyUI 全局队列"));
+  assert.doesNotMatch(host.textContent,/本站发起的项目任务/);
+  assert.match(host.textContent,/导演 Agent 原作业/);
   console.log("MV viewer DOM: no editing or submissions");
   assert.doesNotMatch(projectPanel("mv").textContent,/云海/);
   projectPanel("short").querySelectorAll("button")[0].click();

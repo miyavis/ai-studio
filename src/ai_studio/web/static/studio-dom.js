@@ -108,6 +108,11 @@ export function reuseMedia(host,render) {
   try{return render();}finally{reusableMedia=previous;}
 }
 export function media(project, item, options = {}) {
+  const layer = item?.layer;
+  if (layer?.preview && layer.artifact?.path === item.path &&
+      layer.artifact.sha256 === (options.sha256 ?? item.sha256)) {
+    return media(project, layer.preview, {...options, sha256:layer.preview.sha256});
+  }
   const path = item?.path;
   if (typeof path !== "string" || !path) return null;
   const kind = mediaKind(path, item.kind ?? item.media_kind);

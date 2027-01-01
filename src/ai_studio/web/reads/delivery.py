@@ -423,7 +423,8 @@ def _qc(root, row, plan_id, card, rows=None, source_rows=None):
             return {}, source, "mismatch"
         expected = _binding({"plan_id": source}, {"shot_id": sid, "route": route},
                             {"attempt_id": take, "job_id": row.get("job_id"), "artifact":
-                             {"kind": "video", "path": row.get("path"), "sha256": row.get("sha256")}})
+                             {"kind": "video", "path": row.get("path"), "sha256": row.get("sha256")},
+                             **({"layer": row["layer"]} if "layer" in row else {})})
         rel = f"output/production/video_visual_qc/{source}/{sid:02d}-{take}.json"
         q, digest = paths.document(root, rel, limit=64<<10)
         if ((adoption is not None and not _hash(pin)) or (pin is not None and pin != digest)):
@@ -495,7 +496,10 @@ def progress_view(root, formal, candidates, shots, director, delivery):
         legacy_take = cards.get(sid, {}).get("attempt_id")
         is_latest = (receipt.get("status") == "rendered" and receipt["attempt_id"] == row.get("attempt_id")
                      if sid in latest else not legacy_take or legacy_take == row.get("attempt_id"))
-        is_current = choice or (sid not in choices and is_latest)
+        if cards.get(sid, {}).get("layer") is not None:
+            is_latest = legacy_take == row.get("attempt_id") and cards[sid]["layer"] == row.get("layer")
+        layer_invalid = cards.get(sid, {}).get("layer_status") == "invalid_or_unchecked"
+        is_current = choice or (sid not in choices and is_latest and not layer_invalid)
         if is_current:
             current[sid] = state
         notes = q.get("visual_notes") or q.get("actual_observation")
@@ -506,12 +510,16 @@ def progress_view(root, formal, candidates, shots, director, delivery):
             notes = "\n".join(approved_notes)
         result["shots"].append({"shot_id":sid,"attempt_id":row.get("attempt_id"),"artifact_sha256":row["sha256"],
                                 "source_plan_id":source,"qc_status":state,"selected":choice,"current":is_current,
+                                **({"layer": row["layer"]} if "layer" in row else {}),
                                 "postproduction_required":q.get("postproduction_required"),
                                 "visual_notes":notes if isinstance(notes,str) else None})
         if is_current and not ambiguous and state == "pass" and "observed_exit" in q:
             from ai_studio.core.production.visual_review import supported_review
             if supported_review(q):
                 result["shots"][-1]["observed_exit"] = q["observed_exit"]
+    for sid, card in cards.items():
+        if card.get("layer_status") == "invalid_or_unchecked" and sid not in current:
+            current[sid] = "mismatch"
     go = {sid for sid, state in current.items() if state == "pass"}
     fail = {sid for sid, state in current.items() if state == "fail"}
     post = {sid for sid, state in current.items() if state == "postproduction_required"}

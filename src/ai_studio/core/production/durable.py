@@ -67,6 +67,9 @@ class DispatchClient:
         return self.api.upload_image(path)
 
     def submit(self, graph):
+        preflight = getattr(self.api, "preflight_runtime", None)
+        if preflight is not None:
+            preflight(graph)  # A failed preflight must not leave an ambiguous dispatch intent.
         self.guard()
         node = self.output["node"]
         kind = self.output["media_type"]

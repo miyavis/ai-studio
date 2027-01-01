@@ -21,7 +21,8 @@ def _binding(plan, row, candidate):
     return {"plan_id": plan["plan_id"], "shot_id": row["shot_id"],
             "attempt_id": candidate["attempt_id"], "job_id": candidate.get("job_id"),
             "artifact": candidate["artifact"], "source_sha256": route["director_source"]["sha256"],
-            "generated_frames": route["render_frames"], "edit_frames": route["timing"]["frames"]}
+            "generated_frames": route["render_frames"], "edit_frames": route["timing"]["frames"],
+            **({"layer": candidate["layer"]} if "layer" in candidate else {})}
 
 
 def _note(value):
@@ -73,6 +74,8 @@ def review_state(record, expected, *, digest, single_link, handoff_rows=None):
     if schema is not None and (type(schema) is not int or schema not in (1, 2)):
         return "mismatch"
     if schema == 2 and (p._sha(p._bytes(record)) != digest or not single_link):
+        return "mismatch"
+    if record.get("layer") != expected.get("layer") or "layer" in expected and schema != 2:
         return "mismatch"
     source = record.get("source_sha256", record.get("source_still_sha256"))
     if (source != expected["source_sha256"] or ("source_still_sha256" in record and record["source_still_sha256"] != source)
@@ -129,7 +132,7 @@ def record_go(project_dir, sid, aid, *, sha256, notes, independent_notes, exit_s
     """Record explicit actual-view observations. Never synthesize an approval."""
     if not _note(notes) or not _note(independent_notes) or notes.strip() == independent_notes.strip():
         raise p.Blocked("需要主审核与独立复审各自的实际观看记录")
-    root, project, plan, row, candidate = _approved_video(project_dir, sid, aid)
+    root, project, plan, row, candidate = _approved_video(project_dir, sid, aid, allow_layer=True)
     if project["production"]["kind"] not in ("comic", "mv") or not row["route"].get("director_source"):
         raise p.Blocked("仅支持 MV 与漫剧的正式导演视频")
     if sha256 != candidate["artifact"]["sha256"]:
@@ -158,7 +161,7 @@ def record_go(project_dir, sid, aid, *, sha256, notes, independent_notes, exit_s
     rel = _path(binding["plan_id"], sid, aid)
 
     def guard():
-        _, fresh, current, chosen, actual = _approved_video(root, sid, aid)
+        _, fresh, current, chosen, actual = _approved_video(root, sid, aid, allow_layer=True)
         if fresh != project or current != plan or chosen != row or actual != candidate:
             raise p.Blocked("审核登记期间候选、计划或审批已变化")
         if p._receipts(root, plan["plan_id"], sid) != attempts:

@@ -263,13 +263,20 @@ def _observed(root, project, revision, *, _asset_versions=None):
     # Independent local delivery is observational only. Broken independent
     # evidence must never block or authorize the native production planner.
     states["local_delivery"] = paths.local_delivery_observation(root)
+    from .production import layer_observation
+    try:
+        states["layer_inputs"] = layer_observation(root, revision)
+    except _ERRORS:
+        states["layer_inputs"] = None
+        problems["production"] = "分层输入证据无法安全观察"
     confirmation = _screenplay_confirmation(root, project)
     states["screenplay_confirmation"] = confirmation[1] if confirmation else None
     if (pika_templates := _pika_template_revisions(project)) is not None:
         states["pika_templates"] = pika_templates
     if _asset_versions is not None:
         _asset_versions.update(asset_tasks=states["asset_tasks"], authored=states["authored"],
-                               local_delivery=states["local_delivery"], pika_templates=pika_templates,
+                               local_delivery=states["local_delivery"], layer_inputs=states["layer_inputs"],
+                               pika_templates=pika_templates,
                                screenplay_confirmation=confirmation)
     # The legacy quality reader falls back to repository-relative input or will
     # accept an absolute reference. Do not invoke it with either in the web view.
@@ -316,7 +323,7 @@ def observation_revision(project: Path) -> str:
 def open_media(project: Path, relative: str, *, expected_sha256=None):
     """Open a verified allowlisted media stream and stat result without path re-opening."""
     root = _project_root(project)
-    data, _ = paths.document(root, "project.json")
+    data, revision = paths.document(root, "project.json")
     from .music import is_candidate_path, permit_candidate_media
 
     declared = _declared(data)
@@ -344,6 +351,10 @@ def open_media(project: Path, relative: str, *, expected_sha256=None):
         with paths.open_media_file(root, relative, {relative}, verified_delivery=True) as result:
             yield result
         return
+    if relative.startswith("output/production/layers/"):
+        from .production import permit_layer_media
+        permit_layer_media(root, data, revision, relative, expected_sha256)
+        declared = declared | {relative}
     if is_candidate_path(relative):
         permit_candidate_media(root, relative, expected_sha256)
         declared = declared | {relative}
@@ -506,6 +517,16 @@ def project_snapshot(project: Path) -> dict:
     media = [({**row, "sha256": locked_media[row["path"]]} if row["path"] in locked_media else row)
              for row in media if not (is_soundtrack_media(row["path"]) or is_candidate_path(row["path"]))
              or row["path"] in locked_media]
+    for row in formal_rows:
+        if "layer" in row and row.get("path"):
+            try:
+                _, info = paths.checked(root, row["path"])
+                media.append({"path": row["path"], "name": Path(row["path"]).name,
+                              "kind": "video", "role": "production_candidate", "sha256": row["sha256"],
+                              "layer": row["layer"],
+                              "size": info.st_size, "version": f"{info.st_mtime_ns:x}-{info.st_ctime_ns:x}"})
+            except _ERRORS:
+                pass
     candidates = quality_rows + asset_rows + formal_rows
     director = production.get("director") if isinstance(production, dict) else None
     shot_progress, native_jobs = progress_view(root, formal, candidates, shots, director, delivery)
@@ -525,6 +546,10 @@ def project_snapshot(project: Path) -> dict:
         current_authored = paths.check_evidence(root, [(rel, False) for rel in sorted(declared)][:4096])
         if current_assets != asset_versions["asset_tasks"] or current_authored != asset_versions["authored"]:
             raise paths.ReadBoundary("素材证据在生成工作台快照期间已发生变化，请刷新")
+    if asset_versions["layer_inputs"] is not None:
+        from .production import layer_observation
+        if asset_versions["layer_inputs"] != layer_observation(root, revision):
+            raise paths.ReadBoundary("分层输入证据在读取期间发生变化")
     if asset_versions["local_delivery"] != paths.local_delivery_observation(root):
         raise paths.ReadBoundary("独立交付证据在生成工作台快照期间发生变化，请刷新")
     if asset_versions["pika_templates"] != _pika_template_revisions(data):

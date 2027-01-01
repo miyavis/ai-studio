@@ -2,7 +2,7 @@
 from . import pipeline
 
 
-def _approved_video(project_dir, sid, aid):
+def _approved_video(project_dir, sid, aid, *, allow_layer=False):
     pipeline._id(aid, 32, 'attempt_id')
     root, project, plan = pipeline._context(project_dir)
     row = pipeline._select(plan, sid)
@@ -10,6 +10,9 @@ def _approved_video(project_dir, sid, aid):
     pipeline._review(root, plan, 'check')
     attempts = pipeline._receipts(root, plan['plan_id'], sid)
     candidate = next((a for a in attempts if a['attempt_id'] == aid and a['status'] == 'rendered'), None)
+    if candidate is None and allow_layer:
+        from .layer_candidates import get
+        candidate = get(root, plan, row, attempts, aid)
     if (candidate is None or candidate.get('plan_id') != plan['plan_id'] or candidate.get('shot_id') != sid
             or candidate['route_id'] != row['route']['route_id']
             or row['route'].get('media_type') != 'video' or candidate['artifact'].get('kind') != 'video'):

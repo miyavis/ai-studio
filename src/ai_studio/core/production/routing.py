@@ -252,6 +252,8 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
             live_checks(api.capabilities(), graph)
         else:
             _live_checks(api.capabilities(), graph)
+        if client is None:
+            api.preflight_runtime(graph)
         render_id = uuid.uuid4().hex
         result.update(render_id=render_id, workflow_sha256=offline["workflow_sha256"],
                       workflow_version=offline["workflow_version"], verified_nodes=offline["required_nodes"],
@@ -315,6 +317,9 @@ def execute_route(project, shot, project_dir, asset_plan, *, client=None, expect
                 handle.write(data)
             result.update(status="rendered", path=target.relative_to(root).as_posix(), sha256=_digest(data),
                           kind=kind, media_type=kind, size_bytes=len(data))
+    except comfy_client.ComfyRuntimeDependencyError as exc:
+        result.update(status="blocked", attempts=0, runtime_preflight=exc.code)
+        result["blocked_reasons"].append(str(exc))
     except _ERRORS as exc:
         result["blocked_reasons"].append(str(exc))
     elapsed = round(time.monotonic() - started, 6)

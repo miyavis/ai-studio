@@ -22,7 +22,7 @@ def main(argv=None):
   质检/修复：qc report repair-plan lip-qc video-qc video-visual-review
               mouth-repair-plan mouth-repair-apply
   对白候选：take-plan take-prepare take-stage take-review take-import
-  漫剧后期：animatic episode-qc layer-plan layer-apply
+  漫剧后期：animatic episode-qc layer-plan layer-apply layer-promote
   静帧增强：upscale-plan upscale-render upscale-recover upscale-qc upscale-finish
   研究/交付：forecast-benchmark finish compose
 
@@ -175,6 +175,11 @@ Agent 续作先读取 workbench_status PROJECT status --summary；不重复提�
         sub.add_argument("--end-frame", required=True, type=int)
         if cmd == "layer-apply":
             sub.add_argument("layer_id")
+    promote = commands.add_parser("layer-promote", description="登记已验真分层候选；不代替逐镜双审")
+    promote.add_argument("shot_id", type=int)
+    promote.add_argument("attempt_id", help="当前计划原生底片尝试 ID")
+    promote.add_argument("layer_id")
+    promote.add_argument("--sha256", required=True, help="layer-apply 输出视频的 SHA-256")
     visual = commands.add_parser("video-visual-review", description="实际观看并独立复审后登记准确候选的视觉GO")
     visual.add_argument("shot_id", type=int)
     visual.add_argument("attempt_id")
@@ -204,6 +209,9 @@ Agent 续作先读取 workbench_status PROJECT status --summary；不重复提�
             res = layer(args.project, args.shot_id, args.attempt_id, json.loads(args.overlay),
                         json.loads(args.mask), args.start_frame, args.end_frame,
                         layer_id=getattr(args, "layer_id", None))
+        elif args.command == 'layer-promote':
+            from ai_studio.core.production.layer_candidates import promote
+            res = promote(args.project, args.shot_id, args.attempt_id, args.layer_id, args.sha256)
         elif args.command == 'authorize':
             from ai_studio.core.project.decision import create_run_authorization
             res=create_run_authorization(args.project,json.loads(args.spec),expected_revision=args.project_revision)

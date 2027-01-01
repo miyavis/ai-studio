@@ -100,11 +100,187 @@ class Editorial(unittest.TestCase):
         recipe = self.cli("layer-plan", *args)
         self.assertEqual(recipe["mask_bbox"], [0, 0, 120, 201])
         self.cli("layer-apply", *args[:2], "0"*64, *args[2:], success=False)
+        from ai_studio.core.asset_tasks.ledger import storage
+        publish = storage.publish
+        def interrupted(root, rel, data, **kwargs):
+            if rel.endswith("/apply.json"):
+                raise OSError("simulated interruption after staging pixels")
+            return publish(root, rel, data, **kwargs)
+        dest = self.root / "output" / "production" / "layers" / "1" / recipe["layer_id"]
+        with patch.object(storage, "publish", side_effect=interrupted):
+            self.cli("layer-apply", *args[:2], recipe["layer_id"], *args[2:], success=False)
+        self.assertFalse(dest.exists())
         copy = self.cli("layer-apply", *args[:2], recipe["layer_id"], *args[2:])
         self.assertFalse(copy["promoted"])
         self.assertTrue((self.root / copy["artifact"]["path"]).is_file())
         self.cli("layer-apply", *args[:2], recipe["layer_id"], *args[2:], success=False)
+        from ai_studio.core.production import pipeline
+        from ai_studio.core.production.layer_candidates import get
+        from ai_studio.core.production.runner.native import Native
+        from ai_studio.web.reads.model import open_media, observation_revision, project_snapshot
+        from ai_studio.web.reads.paths import ReadBoundary
+        native = pipeline._receipts(self.root, pid, 1)
+        sha = copy["artifact"]["sha256"]
+        base = ["layer-promote", 1, targets["1"], recipe["layer_id"], "--sha256"]
+        self.cli(*base, "0" * 64, success=False)
+        # A naked historical MKV is not an apply receipt.
+        apply = (self.root / copy["artifact"]["path"]).with_name("apply.json")
+        raw_apply = apply.read_bytes()
+        apply.unlink()
+        self.cli(*base, sha, success=False)
+        apply.write_bytes(raw_apply)
+        # Even a valid FFV1 plus a forged matching digest is not proof of compositing.
+        from ai_studio.core.production import mouth_repair as rgb
+        original = self.root / native[0]["artifact"]["path"]
+        forged = self.root / "forged.mkv"
+        run_ffmpeg(["-v", "error", "-i", original, "-an", "-c:v", "ffv1", "-pix_fmt", "bgr0",
+                    "-threads", "1", forged])
+        forged_sha = fixture.bytes_sha(forged)
+        decoded_forgery = rgb._run([*rgb._decode_args(forged, plan["shots"][0]["route"]["render_frames"]),
+                                  "-f", "hash", "-hash", "sha256", "pipe:1"]).decode().strip().split("=")[1]
+        alteration = json.loads(raw_apply)
+        alteration["artifact"]["sha256"] = forged_sha
+        alteration["decoded_rgb_sha256"] = decoded_forgery
+        actual = self.root / copy["artifact"]["path"]
+        genuine = actual.read_bytes()
+        actual.write_bytes(forged.read_bytes())
+        apply.write_bytes(pipeline._bytes(alteration))
+        mismatch = self.cli(*base, forged_sha, success=False)
+        self.assertIn("像素复算", mismatch["error"])
+        actual.write_bytes(genuine)
+        apply.write_bytes(raw_apply)
+        with self.assertRaises(ReadBoundary):
+            with open_media(self.root, copy["artifact"]["path"], expected_sha256=sha):
+                self.fail("unregistered layer served as a formal candidate")
+        registered = self.cli(*base, sha)
+        proxy = copy["preview"]
+        proxy_file = self.root / proxy["path"]
+        self.assertEqual(fixture.bytes_sha(proxy_file), proxy["sha256"])
+        probe = rgb._probe(proxy_file, silent=True)
+        self.assertEqual(probe["codec"], "h264")
+        self.assertEqual(rgb._alignment(probe), rgb._alignment(recipe["source"]))
+        self.assertLess(proxy_file.read_bytes().index(b"moov"), proxy_file.read_bytes().index(b"mdat"))
+        with self.assertRaises(ReadBoundary):
+            with open_media(self.root, proxy["path"], expected_sha256=sha):
+                self.fail("master digest accepted for preview")
+        layer = registered["attempt_id"]
+        self.assertNotEqual(layer, targets["1"])
+        self.assertIsNone(registered.get("job_id"))
+        self.assertEqual(registered["layer"]["retained_frames"], [0, 96])
+        self.assertEqual(native, pipeline._receipts(self.root, pid, 1))
+        self.assertEqual(registered, self.cli(*base, sha))
+        with self.assertRaisesRegex(pipeline.Blocked, "未解决"):
+            get(self.root, plan, plan["shots"][0], native + [
+                {"attempt_id": "a" * 32, "status": "submitted"}], layer)
+        alternate = plan | {"plan_id": "1" * 64}
+        self.assertIsNone(get(self.root, alternate, plan["shots"][0], native, layer))
+        unsupported = plan["shots"][0] | {"route": plan["shots"][0]["route"] | {"render_mode": "h3-director-fl2va"}}
+        with self.assertRaisesRegex(pipeline.Blocked, "前缀"):
+            get(self.root, plan, unsupported, native, layer)
+        with open_media(self.root, copy["artifact"]["path"], expected_sha256=sha) as (handle, _):
+            self.assertEqual(handle.read(4), b"\x1aE\xdf\xa3")
+        with self.assertRaises(ReadBoundary):
+            with open_media(self.root, copy["artifact"]["path"], expected_sha256="0" * 64):
+                self.fail("wrong hash served")
+        derived = targets | {"1": layer}
+        drafted = self.cli("episode-qc", pid, "--selection", json.dumps(derived), success=False)
+        self.assertEqual(drafted["status"], "needs_review", drafted)
+        composition = ["compose", pid, "--selection", json.dumps(derived), "--destination", "output/layered.mp4"]
+        def review(sid, aid, digest, actual="Actual test clip observed", independent="Independent fixture check"):
+            return ["video-visual-review", sid, aid, "--sha256", digest, "--notes", actual,
+                    "--independent-notes", independent]
+        self.cli(*review(1, targets["1"], native[0]["artifact"]["sha256"]))
+        second_take = pipeline._receipts(self.root, pid, 2)[0]
+        self.cli(*review(2, targets["2"], second_take["artifact"]["sha256"]))
+        self.cli(*composition, success=False)
+        self.cli(*review(1, layer, native[0]["artifact"]["sha256"]), success=False)
+        self.cli(*review(1, layer, sha, "same", "same"), success=False)
+        self.cli(*review(1, layer, sha))
+        runner = Native()
+        spec = {"kind": "comic", "output": {"destination": "output/runner-layered.mp4"}}
+        step, packet = runner.observe(self.root, spec, [], None)
+        self.assertIsNone(step, packet)
+        self.assertEqual(packet["choice_action"], "select_final", packet)
+        self.assertIn(layer, [r["attempt_id"] for r in packet["options"]["1"]])
+        step, packet = runner.observe(self.root, spec, [], {"action": "select_final", "selection": derived})
+        self.assertEqual(step.action, "select_final", packet)
+        self.assertEqual(step.binding["selection"][0]["layer"], registered["layer"])
+        with patch.object(rgb, "sha256_file", side_effect=AssertionError("unexpected layer rehash")):
+            snapshot = project_snapshot(self.root)
+            with open_media(self.root, proxy["path"], expected_sha256=proxy["sha256"]) as (handle, _):
+                self.assertEqual(handle.read(8)[4:], b"ftyp")
+        self.assertEqual(next(m for m in snapshot["media"] if m["path"] == copy["artifact"]["path"])
+                         ["layer"]["preview"], proxy)
+        row = next(row for row in snapshot["candidates"] if row.get("attempt_id") == layer)
+        self.assertEqual(row["layer"], registered["layer"])
+        self.assertEqual(snapshot["shot_progress"]["go_shots"], 2)
+        # A later unreviewed derivative on the same source is current immediately.
+        newer_args = args[:-1] + [33]
+        newer_recipe = self.cli("layer-plan", *newer_args)
+        newer = self.cli("layer-apply", *newer_args[:2], newer_recipe["layer_id"], *newer_args[2:])
+        actual.write_bytes(b"stale old master")
+        newer = self.cli("layer-promote", 1, targets["1"], newer_recipe["layer_id"],
+                         "--sha256", newer["artifact"]["sha256"])
+        newer_snapshot = project_snapshot(self.root)
+        current = next(r for r in newer_snapshot["shot_progress"]["shots"] if r["shot_id"] == 1 and r["current"])
+        self.assertEqual(current["attempt_id"], newer["attempt_id"])
+        self.assertEqual(current["qc_status"], "missing")
+        self.assertEqual(pipeline.inspect_project(self.root, 1)["results"][0]["attempt_id"], newer["attempt_id"])
+        with self.assertRaises(pipeline.Blocked):
+            pipeline.inspect_project(self.root, 1, aid=layer)
+        self.cli(*composition, success=False)
+        second_proxy = newer["layer"]["preview"]
+        with open_media(self.root, second_proxy["path"], expected_sha256=second_proxy["sha256"]) as (handle, _):
+            self.assertEqual(handle.read(8)[4:], b"ftyp")
+        self.cli(*review(1, newer["attempt_id"], newer["artifact"]["sha256"]))
+        step, packet = runner.observe(self.root, spec, [], None)
+        self.assertIsNone(step, packet)
+        offered = [item["attempt_id"] for item in packet["options"]["1"]]
+        self.assertIn(newer["attempt_id"], offered)
+        self.assertNotIn(layer, offered)
+        actual.write_bytes(genuine)
+        second_master = self.root / newer["artifact"]["path"]
+        second_bytes = second_master.read_bytes()
+        second_master.write_bytes(b"stale latest master")
+        self.assertEqual(project_snapshot(self.root)["shot_progress"]["go_shots"], 1)
+        with self.assertRaises(pipeline.Blocked):
+            pipeline.inspect_project(self.root, 1)
+        self.assertEqual(pipeline.inspect_project(self.root, 1, aid=layer)["results"][0]["attempt_id"], layer)
+        second_master.write_bytes(second_bytes)
+        intact_mask = mask.read_bytes()
         mask.write_bytes(b"stale")
+        stale = project_snapshot(self.root)
+        historic = next(r for r in stale["shot_progress"]["shots"] if r["attempt_id"] == targets["1"])
+        self.assertEqual(historic["qc_status"], "pass")
+        self.assertFalse(historic["current"])
+        self.assertEqual(stale["shot_progress"]["go_shots"], 1)
+        mask.write_bytes(intact_mask)
+        fresh_service = self.fake("workflows/production_director_i2v_api.json",
+                                  movie=(self.root / native[0]["artifact"]["path"]).read_bytes())
+        fresh_service.jobs[:] = [{}, {}]
+        with patch("ai_studio.core.production.routing.LocalVisualClient", return_value=fresh_service):
+            fresh = self.cli("new-take", 1, pid)
+        current = pipeline.inspect_project(self.root, 1)["results"][0]
+        selected_layer = pipeline.inspect_project(self.root, 1, aid=layer)["results"][0]
+        self.assertEqual(current["attempt_id"], fresh["attempt_id"])
+        self.assertEqual(selected_layer["layer"], registered["layer"])
+        newer_snapshot = project_snapshot(self.root)
+        candidate = next(r for r in newer_snapshot["shot_progress"]["shots"] if r["shot_id"] == 1 and r["current"])
+        self.assertEqual(candidate["attempt_id"], fresh["attempt_id"])
+        out = self.cli(*composition)
+        self.assertEqual(out["selection"][0]["layer"], registered["layer"])
+        director_compose._check_video(self.root / out["destination"], 192, (320, 256), sound=8)
+        before_change = observation_revision(self.root)
+        mask.write_bytes(b"stale")
+        self.assertNotEqual(observation_revision(self.root), before_change)
+        with self.assertRaises(ReadBoundary):
+            with open_media(self.root, copy["artifact"]["path"], expected_sha256=sha):
+                self.fail("stale layer still served")
+        self.cli("compose", pid, "--selection", json.dumps(derived),
+                 "--destination", "output/tampered.mp4", success=False)
+        snapshot = project_snapshot(self.root)
+        self.assertFalse(any(row.get("attempt_id") == layer and row.get("qc_status") == "pass"
+                             for row in snapshot["shot_progress"]["shots"]))
         self.cli("layer-plan", *args, success=False)
 
     def test_approved_reference_and_pika_performance(self):

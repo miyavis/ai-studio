@@ -1,17 +1,10 @@
-import {button, details, element as e, empty, endpoint, fact, labeled, list, media, record, sectionTitle, selectInput, status, val} from "./studio-dom.js";
+import {button, details, element as e, empty, endpoint, labeled, list, media, record, sectionTitle, selectInput, status, val} from "./studio-dom.js";
 import {shotLabel, taskRows, assetDisplayName} from "./studio-views.js";
 import {orderedShots} from "./studio-order.js";
 import {formalReviewRecords, renderCandidates, validPlan} from "./studio-review.js";
 import {renderSoundtrackStage} from "./studio-music.js";
 import {deliveryProof, shotProgress} from "./studio-timeline.js";
 
-const JOB = {
-  production_render:"生成正式镜头", production_new_take:"生成另一条正式候选", production_recover:"恢复已提交的正式镜头",
-  asset_render_plan:"准备素材渲染计划", asset_render:"生成素材", asset_recover:"恢复已提交的素材",
-  quality_render_images:"旧版图片阶段（历史）", music_preflight:"只读音乐预检",
-  postprocess_render:"成片放大／运动插帧", soundtrack_mix:"本机 Cue 混音", analysis_create:"本机音乐分析草稿", music_render:"生成音乐候选", music_recover:"恢复原音乐候选",
-  director_compose:"合成正式成片",
-};
 const OBSERVE = {
   resolve_flow_intent:"流程、镜头或音轨资料不完整", resolve_requirements:"素材需求不完整",
   inspect_plan:"正式计划待核验", explicit_approve:"正式计划尚未批准", wait_for_attempt:"等待当前尝试",
@@ -46,7 +39,7 @@ function monitorPanel(monitor, refresh) {
   const queue = record(monitor?.queue);
   const system = record(monitor?.system);
   const gpu = record(monitor?.gpu);
-  return e("section", {className:"panel"},
+  return e("section", {className:"panel monitor-queue"},
     sectionTitle("ComfyUI 全局队列", null, button("更新监控", refresh)),
     e("div", {className:"stats"},
       e("div", {className:"stat"}, e("span", {className:"muted"}, "连接"), e("strong", {}, status(monitor?.status))),
@@ -83,31 +76,6 @@ function nativeJobPanel(snapshot) {
       e("p",{className:"muted"},job.current_plan===true?"当前计划记录":"非当前计划记录",job.recoverable===true?" · 可恢复原作业":""),
       details("原作业技术信息",{attempt_id:job.attempt_id,job_id:job.job_id,plan_id:job.plan_id,status:job.status}))):
       empty("无已记录待处理的 Agent 原作业","本项目记录为空；与全局 GPU 队列分开显示。"));
-}
-
-function logs(job) {
-  const listed = list(job.logs).map(line => typeof line === "string" ? line : val(line?.message, ""));
-  if (job.error) listed.push(typeof job.error === "string" ? job.error : val(job.error.message, ""));
-  return listed.filter(Boolean).join("\n");
-}
-
-function jobPanel(ctx) {
-  const {state} = ctx;
-  const jobs = state.jobs;
-  return e("section", {className:"panel section-gap"},
-    sectionTitle("本站发起的项目任务"),
-    jobs?.length ? jobs.map(job => e("article", {className:"job"},
-      e("div", {className:"head-line"}, e("h3", {}, JOB[job.type] ?? val(job.type)), status(job.state)),
-      e("dl", {className:"fact-list"}, fact("作业 ID", job.job_id, true), fact("开始时间", dateLabel(job.started_at)),
-        job.finished_at ? fact("结束时间", dateLabel(job.finished_at)) : null),
-      ["queued","running"].includes(job.progress?.status) ? e("p", {className:"muted"},
-        `已验证原作业：${job.progress.status === "queued" ? "在 ComfyUI 全局队列中等待" : "在 ComfyUI 中运行"}`,
-        Number.isInteger(job.progress.queue_position) ? ` · 全局位置 ${job.progress.queue_position}` : "") : null,
-      job.progress?.reason ? e("small", {}, val(job.progress.reason)) : null,
-      logs(job) ? details("任务日志与错误", logs(job), {open:job.state === "failed"}) : null,
-      job.result && Object.keys(record(job.result)).length ? details("任务结果", job.result) : null,
-    )) : empty(Array.isArray(jobs) ? "暂无本站任务记录" : "当前项目任务状态未知",
-      Array.isArray(jobs) ? "本站未记录任务；另看导演 Agent 原作业。" : "等待状态服务，或尝试手动更新。"));
 }
 
 function assetTask(ctx, task) {
@@ -156,9 +124,7 @@ export function renderMonitor(ctx) {
   const formal = record(state.snapshot.production);
   const tasks = taskRows(state.snapshot);
   return e("div", {className:"production-view"}, sectionTitle("生产监控"),
-    e("div",{className:"monitor-columns"},
-      monitorPanel(state.monitor, () => ctx.refreshNow()),
-      jobPanel(ctx)),
+    monitorPanel(state.monitor, () => ctx.refreshNow()),
     nativeJobPanel(state.snapshot),progressPanel(state.snapshot,state.snapshot.project?.production?.director?.phase),
     nextActions(ctx),
     shotGrid(ctx,formal),

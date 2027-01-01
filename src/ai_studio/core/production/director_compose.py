@@ -332,6 +332,8 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
                         original=adopted.get(item["shot_id"])
                         if original is None or any(original[key]!=item[key] for key in ("attempt_id","artifact","adoption")):
                             raise p.Blocked("adopted video evidence changed during composition")
+            from .layer_candidates import check_selected
+            check_selected(root, plan, shots)
             for item in shots:
                 p._artifact(root, item["artifact"])
 

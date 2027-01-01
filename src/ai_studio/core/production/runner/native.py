@@ -40,8 +40,12 @@ def _safe_retry(rows, action, key, value):
 
 
 def _submitted_visual_client():
+    from ai_studio.core.comfy.client import require_h3_attention
     from ai_studio.core.production.routing import LocalVisualClient
     class SubmitOnly(LocalVisualClient):
+        def preflight_runtime(self, graph):
+            require_h3_attention(graph, require_observed_success=True)
+
         def wait(self, job):
             # Native durable DispatchClient already recorded accepted job ID.
             raise TimeoutError("runner yields immediately after accepted job; resume uses original GET")
@@ -156,6 +160,7 @@ class Native:
         history_names=sorted(p.name for p in historical.iterdir()) if historical.exists() else []
         observed_receipts={}
         checked_artifacts=[]
+        observed_layers={}
         from ai_studio.core.production.video_adoption import adopted_candidates
         adopted=adopted_candidates(root,project,plan)
 
@@ -170,7 +175,7 @@ class Native:
         try:
             return self._observe_approved_shots(root, spec, rows, choice, project, cfg,
                                                 plan, contracts, read_receipts, history_names,
-                                                checked_artifacts, destination, adopted)
+                                                checked_artifacts, destination, adopted, observed_layers)
         finally:
             current=pipeline.plan_project(root)
             if current!=plan or storage.bounded(root,approval_path,4096)!=approval:
@@ -182,11 +187,20 @@ class Native:
             if current_names!=history_names or any(pipeline._receipts(root,p,s)!=r
                                                    for (p,s),r in observed_receipts.items()):
                 raise pipeline.Blocked("shot receipts changed during observation")
+            if observed_layers:
+                from ai_studio.core.production.layer_candidates import for_shot
+                for row in plan["shots"]:
+                    sid = row["shot_id"]
+                    if sid in observed_layers:
+                        invalid = []
+                        valid = for_shot(root, current, row, observed_receipts[pid, sid], invalid=invalid)
+                        if (valid, invalid) != observed_layers[sid]:
+                            raise pipeline.Blocked("layer candidates changed during observation")
             for artifact in checked_artifacts:
                 pipeline._artifact(root,artifact)
 
     def _observe_approved_shots(self,root,spec,rows,choice,project,cfg,plan,contracts,
-                                read_receipts,history_names,checked_artifacts,destination,adopted):
+                                read_receipts,history_names,checked_artifacts,destination,adopted,observed_layers):
         from ai_studio.core.production import pipeline
         kind=spec["kind"]
         pid=plan["plan_id"]
@@ -215,19 +229,26 @@ class Native:
             imported=adopted.get(sid)
             if str(sid) in plan.get("video_carry_forward",{}) and (imported is None or attempts):
                 return _block("explicit original video adoption required for approved carry-forward shot",shot_id=sid)
-            candidates=([imported] if imported else [])+attempts
+            native=([imported] if imported else [])+attempts
+            candidates=native
+            if kind == "comic" and cfg["phase"] == "video" and imported is None:
+                from ai_studio.core.production.layer_candidates import for_shot
+                invalid = []
+                valid = for_shot(root, plan, shot, attempts, invalid=invalid)
+                observed_layers[sid] = (valid, invalid)
+                candidates = native + valid
             for attempt in candidates:
                 if attempt["status"]!="rendered":
                     continue
                 if attempt["route_id"]!=shot["route"]["route_id"]:
                     return _block("shot receipt route differs from current plan",receipt=attempt)
-                qc=pipeline._inspect(root,project,shot,candidates,attempt,contracts.get(sid))
+                qc=pipeline._inspect(root,project,shot,native,attempt,contracts.get(sid))
                 if 'adoption' in attempt:
                     qc['adoption']=attempt['adoption']
                 if qc["status"] in ("pass","needs_review") and qc["metrics"]["objective_status"]=="pass":
                     checked_artifacts.append(attempt["artifact"])
                     eligible.append({"attempt_id":attempt["attempt_id"],"artifact":attempt["artifact"],"qc":qc,
-                                     **({'adoption':attempt['adoption']} if 'adoption' in attempt else {})})
+                                     **{k: attempt[k] for k in ("adoption", "layer") if k in attempt}})
             if eligible:
                 options[str(sid)]=eligible
                 if kind=="comic" and cfg["phase"]=="video":
@@ -256,7 +277,17 @@ class Native:
                     return _choice("new_take",shot_id=sid,reason="prior terminal attempt failed; Agent may choose an authorized retry")
                 if attempts[-1]["status"]=="rendered":
                     return _choice("new_take",shot_id=sid,reason="objective QC failed; no selection permitted")
-                return _block("unverified shot attempt",receipt=attempts[-1])
+                last = attempts[-1]
+                if (last["status"] == "blocked" and last.get("runtime_preflight") in
+                        {"h3_sage_observed_failed", "h3_sage_unknown"}
+                        and not last.get("job_id") and last.get("submission_protocol") == 1):
+                    from ai_studio.core.production.durable import read_dispatch
+                    prefix = (pipeline._attempt_dir(root, pid, sid) / last["attempt_id"]).relative_to(root).as_posix()
+                    initial = storage.document(root, prefix + "/started.json")
+                    if read_dispatch(root, prefix, initial) == (None, None):
+                        return _block("SageAttention 预检拦截且未提交；确认实例并重新预检后，经明确授权可用 production render 对本镜/本计划显式验证，再恢复 Runner。",
+                                      receipt=last)
+                return _block("unverified shot attempt",receipt=last)
         if missing:
             return _block("missing objective-pass candidates",shot_ids=missing)
         phase=cfg["phase"]
@@ -662,6 +693,9 @@ class Native:
                             if "adoption" in choice and any(originals[choice["shot_id"]][key]!=choice[key]
                                     for key in ("attempt_id","artifact","adoption")):
                                 return None
+                if any("layer" in item for item in b["selection"]):
+                    from ai_studio.core.production.layer_candidates import check_selected
+                    check_selected(root, pipeline.plan_project(root), b["selection"])
                 verified=export_record(root,export_id)
                 if (verified["relpath"]!=b["destination"] or verified["sha256"]!=manifest["sha256"]
                         or verified["production_plan_id"]!=b["production_plan_id"]):

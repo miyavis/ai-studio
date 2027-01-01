@@ -273,6 +273,9 @@ def selected_attempts(root, project, plan, selection, kind, contracts, *, partia
         candidate = next((c for c in attempts if c["attempt_id"] == aid and c["status"] == "rendered"), None)
         if candidate is None and imported is not None and imported['attempt_id']==aid:
             candidate=imported
+        if candidate is None and kind == "video" and imported is None:
+            from .layer_candidates import get
+            candidate = get(root, plan, row, attempts, aid)
         if (candidate is None or candidate.get("route_id") != row["route"]["route_id"]
                 or candidate["artifact"]["kind"] != kind):
             raise p.Blocked(f"镜 {sid} 的候选不属于当前已批准的 {kind} 路线")
@@ -294,7 +297,7 @@ def selected_attempts(root, project, plan, selection, kind, contracts, *, partia
                 raise p.Blocked(f"镜 {sid} 缺少正式视觉 GO：需实际双审且后期已完成")
             visual_proofs.append(proof)
         out.append({"shot_id": sid, "attempt_id": aid, "artifact": artifact,
-                    **({'adoption':candidate['adoption']} if 'adoption' in candidate else {})})
+                    **{k: candidate[k] for k in ("adoption", "layer") if k in candidate}})
     return out
 
 

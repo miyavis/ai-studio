@@ -33,6 +33,7 @@ def review_project(project_dir, pid, *, approve=False, decision_ref=None):
 
 def render_shot(project_dir, sid, pid, *, client=None, new_take=False, acknowledge_unconfirmed=None, acknowledge_prior_job=None):
     from .routing import execute_route, LocalVisualClient
+    from ai_studio.core.comfy.client import ComfyRuntimeDependencyError
     from . import durable
     from .shot_recovery import approved_context, lock_dir, same_effect_pending, inspect_job
     from ai_studio.core.asset_tasks.ledger import storage
@@ -124,9 +125,11 @@ def render_shot(project_dir, sid, pid, *, client=None, new_take=False, acknowled
                 _artifact(root, artifact)
                 receipt['artifact'] = artifact
             for key in ('workflow_id', 'render_id', 'prompt_id', 'job_id', 'gpu_seconds', 'actual_cost', 'currency',
-                        'blocked_reasons', 'reason', 'error'):
+                        'blocked_reasons', 'reason', 'error', 'runtime_preflight'):
                 if key in result:
                     receipt[key] = result[key]
+        except ComfyRuntimeDependencyError as exc:
+            receipt.update(status='blocked', error=str(exc), runtime_preflight=exc.code)
         except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
             receipt.update(status='failed', error=str(exc))
         receipt['wall_seconds'] = round(time.monotonic() - t0, 6)
@@ -222,13 +225,28 @@ def inspect_project(project_dir, sid=None, *, report=False, aid=None, finished_s
             if aid is not None or attempts:
                 raise Blocked('carried video requires its original adoption before inspection')
         candidates=([imported] if imported is not None else [])+attempts
-        latest = next((x for x in reversed(candidates) if x['status'] == 'rendered'
+        derived = []
+        if project['production'].get('kind') == 'comic' and plan.get('director_phase') == 'video' and imported is None:
+            from .layer_candidates import current_layer, for_shot, get
+            if aid is not None:
+                if not any(a['attempt_id'] == aid for a in attempts):
+                    chosen = get(root, plan, row, attempts, aid)
+                    if chosen is not None:
+                        derived = [chosen]
+            else:
+                invalid = []
+                valid = for_shot(root, plan, row, attempts, invalid=invalid)
+                preferred = current_layer(attempts, valid, invalid)
+                derived = [preferred] if preferred is not None else []
+        latest = next((x for x in reversed(candidates+derived) if x['status'] == 'rendered'
                        and (aid is None or x['attempt_id'] == aid)), None)
         if aid is not None and latest is None:
             raise Blocked('指定候选未成功渲染或不在当前计划中')
         result=_inspect(root, project, row, candidates, latest, contracts.get(row["shot_id"]))
         if latest is not None and 'adoption' in latest:
             result['adoption']=latest['adoption']
+        if latest is not None and 'layer' in latest:
+            result['layer'] = latest['layer']
         results.append(result)
     out = {'scope': ('current-plan-with-explicit-video-adoptions' if plan.get('director_phase')=='video' else 'current-plan-with-explicit-still-adoptions') if adopted else 'current-plan-only',
            'plan_id': plan['plan_id'], 'results': results, 'attempt_counts': counts}

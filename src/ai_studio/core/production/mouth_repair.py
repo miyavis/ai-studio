@@ -4,6 +4,7 @@ No model inference, automatic mouth localization, audio synthesis or audio outpu
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import copy
 import hashlib
 import json
@@ -252,10 +253,9 @@ def _compose(stage, plan, inputs):
     return composite_verified(stage, plan, inputs, _matte)
 
 
-def composite_verified(stage, plan, inputs, read_matte):
-    """Shared bounded RGB compositing engine. Each caller owns its own mask policy."""
-    src = plan["source"]
-    width, height, count, fps = _alignment(src)
+def composite_pixels(stage, plan, inputs, read_matte, *, merged=None):
+    """Recompute the exact edit pixels, optionally staging them for lossless encoding."""
+    width, height, count, _ = _alignment(plan["source"])
     frame_bytes = width * height * 3
     for i, path in enumerate(inputs[:2]):
         raw = stage / f"{i}.rgb"
@@ -266,10 +266,10 @@ def composite_verified(stage, plan, inputs, read_matte):
     matte, box = read_matte(inputs[2], (width, height))
     if box != plan["mask_bbox"]:
         raise ValueError("遮罩与已审核的位置不一致")
-    merged = stage / "comp.rgb"
     digest = hashlib.sha256()
     any_change = False
-    with (stage / "0.rgb").open("rb") as a, (stage / "1.rgb").open("rb") as b, merged.open("xb") as out:
+    target = merged.open("xb") if merged is not None else nullcontext()
+    with target as out, (stage / "0.rgb").open("rb") as a, (stage / "1.rgb").open("rb") as b:
         for i in range(count):
             base, fix = a.read(frame_bytes), b.read(frame_bytes)
             if plan["start_frame"] <= i < plan["end_frame"]:
@@ -280,16 +280,25 @@ def composite_verified(stage, plan, inputs, read_matte):
             else:
                 frame = base
             digest.update(frame)
-            out.write(frame)
+            if out is not None:
+                out.write(frame)
     if not any_change:
         raise ValueError("审核区域与帧区间内没有任何实际像素变化")
+    return digest.hexdigest()
+
+
+def composite_verified(stage, plan, inputs, read_matte):
+    """Encode the bounded RGB composition and verify its decoded bytes."""
+    src = plan["source"]
+    width, height, count, fps = _alignment(src)
+    merged = stage / "comp.rgb"
+    expected = composite_pixels(stage, plan, inputs, read_matte, merged=merged)
     result = stage / "verified.mkv"
     _run([ffmpeg_bin(), "-nostdin", "-v", "error", "-xerror", "-n", "-protocol_whitelist", "file",
           "-f", "rawvideo", "-pix_fmt", "rgb24", "-video_size", f"{width}x{height}", "-framerate", fps,
           "-i", str(merged), "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1",
           "-c:v", "ffv1", "-pix_fmt", "bgr0", "-threads", "1", "-f", "matroska", str(result)], timeout=120)
     out = _probe(result, silent=True)
-    expected = digest.hexdigest()
     decoded = _run([*_decode_args(result, count), "-f", "hash", "-hash", "sha256", "pipe:1"], timeout=120)
     if out["codec"] != "ffv1" or _alignment(out) != _alignment(src) or decoded.strip() != f"SHA256={expected}".encode():
         raise ValueError("无损输出未通过独立解码的逐像素或时序校验")

@@ -44,7 +44,7 @@ class CliLayoutTests(unittest.TestCase):
             "repair-plan", "lip-qc", "video-qc", "mouth-repair-plan", "mouth-repair-apply",
             "forecast-benchmark", "upscale-plan", "upscale-render", "upscale-recover",
             "upscale-qc", "upscale-finish", "finish", "animatic", "episode-qc",
-            "layer-plan", "layer-apply", "video-visual-review",
+            "layer-plan", "layer-apply", "layer-promote", "video-visual-review",
         )
         out = io.StringIO()
         with redirect_stdout(out), self.assertRaises(SystemExit) as run:

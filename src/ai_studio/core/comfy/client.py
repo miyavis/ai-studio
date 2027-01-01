@@ -162,7 +162,118 @@ def preflight_graph(wf: dict) -> dict:
     reasons = [f"缺节点 {name}" for name in report["missing_nodes"]]
     reasons.extend(f"缺模型/选项 {row['node']}.{row['field']}={row['value']}" for row in report["missing_models"])
     raise ValueError("ComfyUI 预检失败：" + "；".join(reasons))
+  require_h3_attention(wf)
   return report
+
+
+_H3_SAGE_NODE = "MiniMaxH3MemoryEfficientSageAttentionPatch"
+_H3_SAGE_ERROR = ("sageattention is not new enough version or could not determine CUDA architecture, "
+                  "cannot apply MiniMax H3 Memory Efficient Sage Attention Patch.")
+_H3_HISTORY_LIMIT = 64
+
+
+class ComfyRuntimeDependencyError(ValueError):
+  """Local runtime preflight stopped before dispatch."""
+  def __init__(self, status, hint):
+    super().__init__(hint)
+    self.code = "h3_sage_" + status
+
+
+def _saved_sage_video(graph, sage_nodes, outputs):
+  if not isinstance(outputs, dict):
+    return False
+  todo = [key for key, node in graph.items() if isinstance(node, dict) and node.get("class_type") == "SaveVideo"
+          and isinstance(outputs.get(key), dict) and outputs[key].get("images")]
+  visited = set()
+  while todo:
+    key = todo.pop()
+    if key in sage_nodes:
+      return True
+    if key in visited:
+      continue
+    visited.add(key)
+    node = graph.get(key)
+    fields = node.get("inputs") if isinstance(node, dict) else None
+    if isinstance(fields, dict):
+      todo.extend(link[0] for link in fields.values() if isinstance(link, list) and len(link) == 2
+                  and isinstance(link[0], str) and link[0] in graph and type(link[1]) is int)
+  return False
+
+
+def _h3_sage_history_status(history):
+  if not isinstance(history, dict) or len(history) > _H3_HISTORY_LIMIT:
+    return "unknown"
+  failure = success = 0
+  for job, item in history.items():
+    if not isinstance(item, dict):
+      continue
+    prompt, status = item.get("prompt"), item.get("status")
+    if (not isinstance(prompt, list) or len(prompt) < 3 or prompt[1] != job
+        or not isinstance(prompt[2], dict) or not isinstance(status, dict)):
+      continue
+    nodes = {key for key, node in prompt[2].items()
+             if isinstance(node, dict) and node.get("class_type") == _H3_SAGE_NODE}
+    messages = status.get("messages")
+    if not nodes or not isinstance(messages, list):
+      continue
+    for row in messages:
+      if not isinstance(row, list) or len(row) != 2 or not isinstance(row[1], dict):
+        continue
+      tag, event = row
+      stamp = event.get("timestamp")
+      if event.get("prompt_id") != job or type(stamp) is not int or stamp <= 0:
+        continue
+      if (tag == "execution_success" and status.get("status_str") == "success" and status.get("completed") is True
+          and _saved_sage_video(prompt[2], nodes, item.get("outputs"))):
+        success = max(success, stamp)
+      elif (tag == "execution_error" and status.get("status_str") == "error" and status.get("completed") is False
+            and event.get("node_type") == _H3_SAGE_NODE and isinstance(event.get("node_id"), str)
+            and event["node_id"] in nodes and event.get("exception_type") == "RuntimeError"
+            and isinstance(event.get("exception_message"), str) and event["exception_message"].strip() == _H3_SAGE_ERROR):
+        failure = max(failure, stamp)
+  if failure > success:
+    return "observed_failed"
+  return "observed_success" if success > failure else "unknown"
+
+
+def _h3_sage_runtime_status():
+  # ComfyUI retains this history in memory. A restarted service, an evicted
+  # receipt or an unknown launch environment isn't proof of a missing package.
+  from .environment import loopback
+  base = endpoint()
+  if not loopback(base):
+    return "unknown"
+  try:
+    req = urllib.request.Request(f"{base}/history?max_items={_H3_HISTORY_LIMIT}", method="GET")
+    raw = _read_response(req, 3, "检查本机 H3 SageAttention 原作业状态", max_bytes=4 << 20)
+    return _h3_sage_history_status(json.loads(raw))
+  except (ValueError, RuntimeError, OSError):
+    return "unknown"
+
+
+def inspect_h3_attention(wf, *, probe=None):
+  """Only the KJ MiniMax H3 Sage patch needs this extra read-only check."""
+  if not any(isinstance(node, dict) and node.get("class_type") == _H3_SAGE_NODE for node in wf.values()):
+    return None
+  status = (probe or _h3_sage_runtime_status)()
+  hints = {
+      "observed_failed": "已选本机 ComfyUI 的原作业证实 H3 SageAttention 节点初始化失败；未提交新作业。"
+                         "适用的竖屏 Pika 静音/画外旁白镜头可在审批前显式选已验证的 lowvram-8；"
+                         "冻结计划须重新审查，口型或其他路线不可盲切。",
+      "observed_success": "当前实例有实际通过 SageAttention 节点出片的记录，不保证其他图或 GPU 配置。",
+      "unknown": "所选 ComfyUI 的 SageAttention 尚无成功出片证据；自动 Runner 不提交。"
+                 "适用的竖屏 Pika 静音/画外旁白优先显式选已验证的 lowvram-8；"
+                 "其他路线只在明确授权后显式验证一次，不以节点注册代替验证。",
+  }
+  return {"node": _H3_SAGE_NODE, "status": status, "hint": hints[status]}
+
+
+def require_h3_attention(wf, *, require_observed_success=False):
+  dependency = inspect_h3_attention(wf)
+  if dependency is not None:
+    status = dependency["status"]
+    if status == "observed_failed" or (require_observed_success and status != "observed_success"):
+      raise ComfyRuntimeDependencyError(status, dependency["hint"])
 
 
 FPS = int(CFG.get("fps") or 24)
@@ -176,14 +287,19 @@ POLL_INTERVAL_MAX = 8.0
 
 
 
-def _read_response(req: urllib.request.Request, timeout: int, operation: str) -> bytes:
+def _read_response(req: urllib.request.Request, timeout: int, operation: str, *, max_bytes=None) -> bytes:
   """Read a response, classifying failures instead of relying on message parsing."""
+  def bounded(raw):
+    if max_bytes is not None and len(raw) > max_bytes:
+      raise ComfyRequestError(f"{operation}响应超出读取限制")
+    return raw
+
   scoped = _scoped_transport.get()
   if scoped is not None:
-    return scoped[1](req, timeout, operation)
+    return bounded(scoped[1](req, timeout, operation))
   try:
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-      return resp.read()
+      return bounded(resp.read() if max_bytes is None else resp.read(max_bytes + 1))
   except urllib.error.HTTPError as e:
     detail = ""
     try:

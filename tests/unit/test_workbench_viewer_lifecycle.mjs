@@ -117,6 +117,7 @@ let first=fixture("comic","Synthetic·静默七秒 Synthetic A",[
 ]);
 const second=fixture("mv","Synthetic B",[{path:"refs/still.png",name:"Second image",kind:"image",size:10,version:"1"}]);
 let projects=[{id,title:first.title,kind:"comic",status:"ready"},{id:mv,title:second.title,kind:"mv",status:"ready"}];
+let monitorReason="";
 let failed=false, delayedJobs=[], delayJobs=false, posted=0, delayProjects=false, pendingProjects=[], timeoutProjects=false;
 let projectReads=0,delaySnapshot=false,pendingSnapshots=[],monitorReads=0,checks=0,delayCheck=false,pendingChecks=[],observations=[],failedJobs=false;
 const response=(json,status=200)=>({ok:status <400,status,json:async()=>structuredClone(json)});
@@ -143,7 +144,7 @@ globalThis.fetch=async(url,config)=>{
    if(delaySnapshot) return new Promise(resolve=>pendingSnapshots.push(()=>resolve(data)));
    return data;
  }
- case "/api/monitor": monitorReads++;return response({status:"online",queue:{pending:0,running:null}});
+ case "/api/monitor": monitorReads++;return response({status:"online",queue:{pending:0,running:null},progress:{reason:monitorReason}});
  case "/api/jobs": return delayJobs ? new Promise(resolve=>delayedJobs.push(resolve)) : failedJobs ? response({error:"jobs unavailable"},500) : response({jobs:[]});
  default: throw Error(request.pathname);
  }
@@ -273,15 +274,16 @@ try {
  assert.equal(globalThis.scrollY,90,"B restores its own position");
  tab("monitor");
  await pause(30);
- delayJobs=true;
+ delayJobs=true; monitorReason="latest-monitor-marker";
  document.getElementById("refresh").click(); await waitUntil(()=>delayedJobs.length===1);
  document.getElementById("refresh").click(); await pause(30);
  assert.equal(delayedJobs.length,1,"monitor/jobs refresh is single flight");
  delayedJobs[0](response({jobs:[{type:"latest-marker",job_id:"newer",state:"running"}]}));
- await waitUntil(()=>host.textContent.includes("latest-marker"));
+ await waitUntil(()=>host.textContent.includes("latest-monitor-marker"));
+ assert.doesNotMatch(host.textContent,/latest-marker|本站发起的项目任务/);
  delayJobs=false;failedJobs=true;document.getElementById("refresh").click();
  await waitUntil(()=>summary.textContent.includes("监控记录可能过期"));
- assert.match(host.textContent,/latest-marker/,"failed jobs refresh keeps last valid data");
+ assert.match(host.textContent,/latest-monitor-marker/,"failed jobs refresh does not hide the global monitor");
  failedJobs=false;document.getElementById("refresh").click();
  await waitUntil(()=>!summary.textContent.includes("监控记录可能过期"));
  failed=true; document.getElementById("refresh").click();

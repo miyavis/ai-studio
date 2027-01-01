@@ -44,6 +44,8 @@ class LocalVisualClient:
                                       operation="ComfyUI /object_info", retries=0)
     def upload_image(self, path):
         return comfy_client.upload_image(path)
+    def preflight_runtime(self, graph):
+        comfy_client.require_h3_attention(graph)
     def submit(self, graph):
         prefix, = [n["inputs"].get("filename_prefix") for n in graph.values() if n["class_type"] in _OUTPUT]
         _need(isinstance(prefix, str) and re.fullmatch(r"production_[0-9a-f]{32}", prefix), "invalid output prefix")

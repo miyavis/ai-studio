@@ -328,7 +328,10 @@ try {
   ctx.state.snapshot=projected(finished);
   const monitor=renderMonitor(ctx);
   assert.match(monitor.textContent,/ComfyUI 全局队列/);
-  assert.match(monitor.textContent,/本站发起的项目任务/);
+  for (const jobs of [[], null, [{job_id:"legacy-site-job",type:"production_render",state:"running"}]]) {
+    const view=renderMonitor({...ctx,state:{...ctx.state,jobs}});
+    assert.doesNotMatch(view.textContent,/本站发起的项目任务|暂无本站任务记录|当前项目任务状态未知|legacy-site-job/);
+  }
   assert.match(monitor.textContent,/导演 Agent 原作业/);
   assert.match(monitor.textContent,/不推断 GPU 正在运行/);
   assert.match(monitor.textContent,/质检通过（GO） 36/);

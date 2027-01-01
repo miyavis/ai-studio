@@ -1,6 +1,7 @@
 """Current formal production review and immutable attempt receipts."""
 
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 import json
 import re
@@ -151,6 +152,103 @@ def _recorded_video_adoptions(root, plan, cards, pipeline):
             card.update(candidate_status="invalid_or_unchecked", candidate_reason="视频沿用记录缺失或与原候选不匹配")
 
 
+_LAYER_ROOT = "output/production/layer_candidates"
+_LAYER_MEDIA = re.compile(r"output/production/layers/([1-9][0-9]{0,17})/([a-f0-9]{64})/(?:candidate[.]mkv|preview[.]mp4)\Z")
+
+
+@lru_cache(maxsize=512)
+def _checked_layer_digest(root, rel, digest, version):
+    """Legacy or restored media only. Never reuse this cache in production."""
+    from ai_studio.core.production.layer_candidates import _pin
+    _pin(root, {"path": rel, "sha256": digest})
+    if paths._version(paths.checked(root, rel)[1]) != version:
+        raise paths.ReadBoundary("分层文件在读取期间变化")
+
+
+def _observe_pin(root, record, registered):
+    rel, digest = paths.relative(record["path"]), record["sha256"]
+    path, info = paths.checked(root, rel)
+    paths.reject_nested(root, rel)
+    if info.st_nlink != 1 or not _hash(digest) or not 0 < info.st_size <= 256 << 20:
+        raise paths.ReadBoundary("分层素材无效")
+    if registered != [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]:
+        _checked_layer_digest(root, rel, digest, paths._version(info))
+    return path, {"path": rel, "sha256": digest}
+
+
+def layer_observation(root, revision):
+    """Observe the pinned input files too; overlay/PNG edits invalidate cached GO."""
+    try:
+        paths.checked(root, _LAYER_ROOT, directory=True)
+    except FileNotFoundError:
+        return []
+    plan = saved_plan(root, revision)
+    if not plan or plan.get("director_phase") != "video":
+        return []
+    base = f"{_LAYER_ROOT}/{plan['plan_id']}"
+    try:
+        folder, _ = paths.checked(root, base, directory=True)
+    except FileNotFoundError:
+        return []
+    from ai_studio.core.production.layer_candidates import output_base
+    pins = set()
+    count = 0
+    for shot in paths.children(folder, limit=2048):
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", shot.name):
+            continue
+        sid = int(shot.name)
+        for record in paths.children(shot, limit=34):
+            if not re.fullmatch(r"[a-f0-9]{32}[.]json", record.name):
+                continue
+            count += 1
+            if count > 2048:
+                raise paths.ReadBoundary("分层登记超过观察上限")
+            try:
+                proof, _ = paths.document(root, f"{base}/{sid}/{record.name}", limit=64 << 10)
+                layer = output_base(sid, proof["layer_id"])
+                applied, sha = paths.document(root, f"{layer}/apply.json", limit=64 << 10)
+                if sha == proof["apply_sha256"]:
+                    pins.update(paths.relative(applied["recipe"][k]["path"]) for k in ("overlay", "mask"))
+            except _ERRORS:
+                # The production observation covers changes to the ledger itself.
+                # An invalid receipt cannot become a candidate in the projection.
+                continue
+    observed = []
+    for rel in sorted(pins):
+        try:
+            observed.extend(paths.check_evidence(root, [(rel, False)]))
+        except _ERRORS:
+            observed.append((rel, None))
+    if sum(version[4] for _, version in observed if version) > 3 << 30:
+        raise paths.ReadBoundary("分层证据超过工作台文件大小上限")
+    return observed
+
+
+def permit_layer_media(root, data, revision, relative, expected_sha):
+    """Never allow a draft, hashless request, or an unregistered/stale MKV."""
+    from ai_studio.core.production import pipeline
+    from ai_studio.core.production.director_phase import _approved_review
+    from ai_studio.core.production.layer_candidates import for_shot
+    match = _LAYER_MEDIA.fullmatch(relative)
+    if not match or not _hash(expected_sha):
+        raise paths.ReadBoundary("正式分层视频预览需要明确的候选 SHA-256")
+    try:
+        plan = saved_plan(root, revision)
+        sid = int(match[1])
+        if (not plan or plan.get("director_phase") != "video" or data["production"]["kind"] != "comic"
+                or _approved_review(root, plan["plan_id"]) != plan):
+            raise paths.ReadBoundary("分层视频不属于当前已批准计划")
+        _check_video_workflows(root, data["production"], plan)
+        row = pipeline._select(plan, sid)
+        attempts = pipeline._receipts(root, plan["plan_id"], sid)
+        valid = for_shot(root, plan, row, attempts, observe=_observe_pin, only_layer=match[2])
+        requested = {"path": relative, "sha256": expected_sha, "kind": "video"}
+        if not any(requested in (take["artifact"], take["layer"].get("preview")) for take in valid):
+            raise paths.ReadBoundary("分层视频尚未登记或材料证据已经改变")
+    except _ERRORS as exc:
+        raise paths.ReadBoundary("正式分层视频证据不可核验") from exc
+
+
 def _production_history(root, pid, sid, media, pipeline, current_pid):
     folder = pipeline._attempt_dir(root, pid, sid)
     if folder.is_dir():
@@ -265,6 +363,7 @@ def production_view(root, data, shots, media, flow, storyboard, frozen, problems
     cards = {row["shot_id"]: row for row in result["shots"]}
     pid = result["plan_id"]
     candidates = []
+    frozen_rows = {r["shot_id"]: r for r in frozen["shots"]} if frozen and pid else {}
     unresolved = []
     inspection_budget = 128
     attempt_counts = Counter()
@@ -323,6 +422,30 @@ def production_view(root, data, shots, media, flow, storyboard, frozen, problems
                         attempt_counts[row["status"]] += 1
                     shot["attempt_count"] = len(receipts)
                     latest = rows[-1] if rows else None
+                    if (result["approval_status"] == "approved" and spec.get("kind") == "comic"
+                            and frozen.get("director_phase") == "video"):
+                        from ai_studio.core.production.layer_candidates import current_layer, for_shot
+                        invalid = []
+                        derived = for_shot(root, frozen, frozen_rows[sid], receipts,
+                                           invalid=invalid, observe=_observe_pin)
+                        if invalid:
+                            shot["invalid_layers"] = invalid
+                        try:
+                            preferred = current_layer(receipts, derived, invalid)
+                        except _ERRORS:
+                            preferred = latest = None
+                            shot["layer_status"] = "invalid_or_unchecked"
+                        for take in derived:
+                            layer, artifact = take["layer"], take["artifact"]
+                            projected = {"type": "production", "id": take["attempt_id"], "stage": "video",
+                                         "attempt_id": take["attempt_id"], "shot_id": sid, "plan_id": pid,
+                                         "status": "needs_human_qc", "path": artifact["path"],
+                                         "sha256": artifact["sha256"], "route_id": take["route_id"], "layer": layer}
+                            rows.append(projected)
+                            if take is preferred:
+                                latest = projected
+                    if latest and "layer" in latest:
+                        shot["layer"] = latest["layer"]
                     if latest and latest["path"]:
                         shot.pop("adoption", None)
                         shot.update(attempt_id=latest["attempt_id"], candidate={
@@ -330,6 +453,9 @@ def production_view(root, data, shots, media, flow, storyboard, frozen, problems
                     shot["candidate_status"] = latest["status"] if latest else (
                         receipts[-1]["status"] if receipts else "not_generated"
                     )
+                    if shot.get("layer_status") == "invalid_or_unchecked":
+                        shot.update(candidate_status="invalid_or_unchecked",
+                                    candidate_reason="当前分层候选或来源证据已失效，请明确选择有效版本")
                     shot["recoverable"] = False
                     if receipts:
                         last = receipts[-1]
@@ -390,7 +516,7 @@ def production_view(root, data, shots, media, flow, storyboard, frozen, problems
                       candidate_count=sum(row["candidate_status"] == "needs_human_qc" for row in cards.values()))
         for row in visual["shots"]:
             card = cards[row["shot_id"]]
-            row.update({key: card[key] for key in ("attempt_id", "candidate", "adoption", "attempt_count",
+            row.update({key: card[key] for key in ("attempt_id", "candidate", "adoption", "layer", "attempt_count",
                         "candidate_status", "candidate_reason") if key in card})
         flow["status"] = result["status"]
     result["unresolved_attempts"] = unresolved

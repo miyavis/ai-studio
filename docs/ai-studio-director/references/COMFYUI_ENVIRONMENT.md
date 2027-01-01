@@ -1,6 +1,6 @@
 # ComfyUI 多环境检测与启动参数实测
 
-> 适用于 AI Studio 0.15.2
+> 适用于 AI Studio 0.15.3
 
 在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
 
@@ -18,6 +18,10 @@ python -m ai_studio.cli.comfy_doctor --workflow workflows/image/production_zimag
 默认展示所有 API 图；指定图时，只要有未验证依赖或缺失项就返回退出码 2。检测仅查询所选服务的 `/system_stats` / `/object_info`，不运行工作流或安装依赖。若某项为 `needs_check`，例如无法枚举的模型加载器，仍需单独核验。
 
 配置文件字段：`studio_python`（独立解释器）、`comfy_url`（所选实例地址）、`comfy_root`（实际含 main.py 的目录）、`comfy_input`、`comfy_output`（输入输出独立绝对路径）。当前 Windows 探测以实际监听进程为证据，多个服务时要求明确地址，不自动选择另一套安装。相对启动目录无法安全推断时请明确路径。已有 `aki_python` 继续有效。Desktop 允许共享模型但输入与输出可以分别指定，不应由模型目录或解释器反推。
+
+H3 工作流使用 `MiniMaxH3MemoryEfficientSageAttentionPatch` 时，节点出现在 `/object_info` 不等于 SageAttention 可运行。用 `comfy_doctor --workflow <待用 API 图>` 检查。当前本机实例的有限原作业历史若证实该节点初始化失败，正式生产会在写入提交意图和发送 GPU 作业前停止；无证据（例如重启后）报未知、当前本机工作流需检查（`needs_check`），自动 Runner 同样不派发 Sage，允许明确授权的单镜 `production render` 验证未知路线，不猜测包是否可用，也不会自动安装。已在实机验证 `lowvram-8` 的实例上，新竖屏 Pika 静音/画外旁白镜头应在审批前按[适配规则](DIRECTOR_REFERENCE.md)显式选 `pika_attention_backend: lowvram-8` 并预检实际图；冻结计划不静默改写，口型/其他路线不盲切。
+
+如果 Runner 报 SageAttention 预检拦截且无原作业，先核实实例：当前实例已明确失败则先修复环境并重新预检；仅未知时经明确授权可显式 `python -m ai_studio.cli.production <项目> render <镜号> <已审批计划 ID>`，再恢复 Runner。只写了本地预算预留的拦截不等于有 GPU 作业，核对 `job_id` 及原作业凭据。尚有已提交或未确认的原作业则先核对/恢复原作业，不能重发。
 
 ## FFmpeg：质检复现与成片编码分离
 
