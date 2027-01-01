@@ -1,6 +1,6 @@
 # AI Studio 当前项目命令及模型候选
 
-> 适用于 AI Studio 0.15.4
+> 适用于 AI Studio 0.15.5
 
 此文件是授权、音乐、声音及后期命令的唯一现行详细参考（仓库 README 仅导览），不包含软件。请使用包内 [制作 SKILL](../SKILL.md) 与实际所装版本 `--help`；旧版信息不代表新功能已部署或模型许可。
 
@@ -33,7 +33,7 @@ python -m ai_studio.cli.production PROJECT resume RUN_ID
 
 `layer-plan` 冻结原生候选、已批准图层/遮罩和实际帧窗；`layer-apply` 生成独立无损候选和凭据。用 `layer-promote SHOT ORIGINAL_ATTEMPT LAYER_ID --sha256 LAYER_SHA` 登记当期 Pika/I2V 候选，返回供 `episode-qc` 和选片使用的新 `attempt_id`；这不会创建远端作业或视觉 GO。仅审查返回的实际剪辑帧区间，用新 ID 和该文件 SHA 完成双审后才可正式合成。原生底片及历史审核原样保留，旧无合成凭据稿不能登记。
 
-### 漫剧完整编辑替换与整轨混音（开发中的新入口）
+### 漫剧完整编辑替换与整轨混音
 
 局部分层无法自然保留原机位或表现时，明确获得导演创作授权后可以登记独立完整编辑稿。原镜、计划、原生收据和其他镜头保持不变，不冒充原生 GPU 结果或固定遮罩修复。
 

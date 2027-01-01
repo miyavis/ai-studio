@@ -1,6 +1,6 @@
 # AI 漫剧 / 音乐 MV 导演生产工作室
 
-> 适用于 AI Studio 0.15.4
+> 适用于 AI Studio 0.15.5
 
 > 工作台仅供查看。MV、小短片和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。旧工作台写入及派发执行兼容已退役；历史工程及回执仅供读取，续作通过正式 CLI 核对并迁移原有证据，不重投未确认作业。
 
@@ -44,6 +44,7 @@ python -m ai_studio.cli.production <工程> status                # 正式导演
 3. 按文首制作 SKILL 策划音乐定稿、时间轴或台本与对白、素材依赖、创作分镜。完整作品获得真实有限授权后，由 Agent 使用 `production authorize --project-revision <SHA> --spec <完整授权JSON对象>`、`run <run_id>`、`run-status <run_id>`，按实际候选和证据 `decide`、`resume`。在授权与预算内连续推进，不需要用户逐镜操作；已提交但未确认的作业只由 `recover` 查询原 ID/确切历史，不盲重投，合格候选保留。
 4. `plan/review/approve/render/advance/compose` 及 `take-*` 是现有正式低层接口或明确的原作业核验手段；仅在实际 `--help`、计划与批准素材、音频 SHA/窗口、候选选择和授权满足时使用，不能绕过统一运行器的决策/身份门禁。目标为新文件。Pika H3 按实际批准图和明确声画条件生成，画内对白需绑定批准同源音频与发音窗口；MV 完整选定歌曲用于合成，镜头音频参考仅在确切批准的对应路线上有效，不默认注入全部歌曲切片。pi-H3 I2V/FL2VA 需显式选择，FL2VA 绑定批准真实尾帧；口型、画质仍须实机验收。
    - 漫剧正式成片需要当前候选实际双审、剪辑窗末态与冻结计划一致，并完成所需后期；未通过只能显式 `compose --draft` 产出无声草片，不记正式成片。MV 不强制新增双审。正式导出的字幕随精确选片绑定摘要；中断恢复只接纳原决策、选片、成片和字幕均可核验的证据，不重复渲染。
+   - 经明确授权可登记[完整编辑替换与整轨混音](docs/ai-studio-director/references/PROJECT_COMMANDS.md#漫剧完整编辑替换与整轨混音)，仍须通过当前证据和独立审片门禁，不自动批准。
 
 5. 已退役历史 MV/漫剧批处理及重复启动入口；新作和续作统一使用 `ai_studio.cli.production`，历史项目状态使用 `ai_studio.cli.workbench_status`。动画本地 Qwen3-TTS 或授权录音核听绑定见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#漫剧配音预阶段本地逐镜)，可选只读工作台见 [WORKBENCH](docs/ai-studio-director/references/WORKBENCH.md)。
 

@@ -3,7 +3,7 @@ name: ai-studio-director
 description: "Use when the user requests AI Studio creation or continuation of an original music MV, comic drama, animation short, or review of characters, shots, and final deliverables. 当用户要求制作或续作原创音乐 MV、漫剧、动画短片，或检查人物、分镜及成片时使用。Agent 负责完整创作与本地导演 CLI，按真实授权、候选证据和工程状态推进；工作台只读。"
 license: Apache-2.0
 metadata:
-  version: "0.15.4"
+  version: "0.15.5"
 ---
 
 # AI Studio 导演制作 Skill
@@ -72,7 +72,7 @@ MV、小短片和漫剧都按[共用美术与运镜规范](references/DIRECTOR_R
 
 漫剧新增步骤见[接戏、预演和审片](references/PRODUCTION_GUIDE.md#漫剧接戏预演和审片)。新工程对关键镜填写 `shot.production.drama`，分镜时按需在工作台试调 3D 站位。选定首帧后、`advance` 前用 `animatic` 核听对白节奏。视频候选可用 `episode-qc --partial` 增量审查，全部选片后再做整集审片；对问题镜按需用 `layer-plan`、`layer-apply` 生成独立修复稿；仅当前 Pika/I2V 原生视频可按实际 SHA 用 `layer-promote` 登记为待审候选，不自动采用。实际逐镜播放并独立复审通过后，总导演对确切候选登记 `video-visual-review`。自动漫剧运行器只在每镜有真实视觉 GO 后进入配乐和最终选片；技术通过、底片待后期和待修均不等同 GO。已冻结工程不为补填字段而改写。
 
-完整镜退回时，若真实局部修复无法满足原镜，先依据当前导演授权决定是否允许有意的编辑变化；只有已明确获准才使用 [完整编辑替换及整轨混音](references/PROJECT_COMMANDS.md#漫剧完整编辑替换与整轨混音开发中的新入口)。固定原计划与原作业，登记经过技术核验的真实素材与新候选，再由主审及独立角色实际检查准确版本。完整混音绑定全剧选片、已批准对白、原声来源和真实双审；未实际核听只能保留候选。
+完整镜退回时，若真实局部修复无法满足原镜，先依据当前导演授权决定是否允许有意的编辑变化；只有已明确获准才使用 [完整编辑替换及整轨混音](references/PROJECT_COMMANDS.md#漫剧完整编辑替换与整轨混音)。固定原计划与原作业，登记经过技术核验的真实素材与新候选，再由主审及独立角色实际检查准确版本。完整混音绑定全剧选片、已批准对白、原声来源和真实双审；未实际核听只能保留候选。
 
 ## 4. 授权一次，Agent 按证据推进
 
