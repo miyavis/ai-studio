@@ -8,10 +8,19 @@ from unittest.mock import patch
 import wave
 
 from ai_studio.core.media.utils import ffmpeg_bin, run_ffmpeg
-from ai_studio.core.production.audience_audio import analyze_audio
+from ai_studio.core.production.audience_audio import _intervals, analyze_audio
 
 
 class AudienceAudioTests(unittest.TestCase):
+    def test_filter_class_and_generated_instance_logs(self):
+        for prefix in ("silencedetect", "Parsed_silencedetect_3"):
+            with self.subTest(prefix=prefix):
+                log = (f"[{prefix} @ 0xabc] silence_start: 0\n"
+                       f"[{prefix} @ 0xabc] silence_end: 2 | silence_duration: 2\n")
+                self.assertEqual(_intervals(log, 2), [{"start": 0, "end": 2}])
+        with self.assertRaises(ValueError):
+            _intervals("[unknown @ 0xabc] silence_start: 0\n", 2)
+
     def test_unavailable_reports_fixed_reason_without_raw_error(self):
         for error, expected in [(FileNotFoundError("private path"), "ffmpeg_unavailable"),
                                 (TimeoutError("private path"), "audio_timeout"),

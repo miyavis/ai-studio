@@ -10,8 +10,9 @@ from ai_studio.core.media.utils import run_ffmpeg
 _MAX_DURATION = 3600  # The production delivery limit, in seconds.
 _MIN_SILENCE = 0.8
 _NOISE_DB = -50
+# FFmpeg builds log either the filter class or its generated instance name.
 _SILENCE_EVENT = re.compile(
-    r"^\[silencedetect@audience_silence @ [^\]\r\n]+\]\s*"
+    r"^\[(?:silencedetect|Parsed_silencedetect_\d+) @ [^\]\r\n]+\][ \t]*"
     r"silence_(start|end):\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b", re.M
 )
 _NO_STREAM = re.compile(r"Stream map ['\"](?:0:a:0)?['\"] matches no streams\.")
@@ -24,7 +25,10 @@ def _unavailable(reason: str) -> dict:
 def _intervals(log: str, duration: float) -> list[dict]:
     intervals = []
     start = None
-    for event, raw in _SILENCE_EVENT.findall(log):
+    events = _SILENCE_EVENT.findall(log)
+    if len(events) != len(re.findall(r"(?m)^\[.*?\]\s*silence_(?:start|end):", log)):
+        raise ValueError("Unrecognized silence event")
+    for event, raw in events:
         timestamp = min(duration, max(0.0, float(raw)))
         if event == "start":
             if start is not None:
@@ -56,7 +60,7 @@ def analyze_audio(path: Path, *, duration: float) -> dict:
     # all channels separate so a stereo mix with opposite phases stays audible.
     filters = (f"aresample=async=1:first_pts=0,apad=whole_dur={duration:.6f},"
                f"atrim=duration={duration:.6f},"
-               f"silencedetect@audience_silence=n={_NOISE_DB}dB:d={_MIN_SILENCE}")
+               f"silencedetect=n={_NOISE_DB}dB:d={_MIN_SILENCE}")
     try:
         result = run_ffmpeg([
             "-nostdin", "-hide_banner", "-nostats", "-v", "info", "-xerror",
