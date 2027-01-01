@@ -323,6 +323,7 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
                           and isinstance(audio_binding, dict) and audio_binding == music.get("selected")
                           and _hash(audio_binding.get("sha256")))
     rows = []
+    access_denied = False
     budget = [MAX_VERIFY_BYTES]
     for row in postprocess.get("exports", [])[:MAX_EXPORTS]:
         eid = row.get("export_id")
@@ -352,6 +353,9 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
                                           and record["soundtrack"] == audio_binding)
         except DeliveryLimit:
             item["verification"] = "verification_budget_exceeded"
+        except PermissionError:
+            item["verification"] = "permission_denied"
+            access_denied = True
         except ERRORS:
             item["verification"] = "recorded_export_unverified"
         rows.append(item)
@@ -377,6 +381,8 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
             issue, limit_reason = True, str(exc)
         except DeliveryLimit:
             issue, limit_reason = True, "独立交付证据超出单文件或总读取预算"
+        except PermissionError:
+            access_denied = issue = True
         except ERRORS:
             issue = True
     verified = any(row["verified"] for row in rows)
@@ -384,7 +390,8 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
             "formal_exports": rows, "independent": independent,
             "exports_truncated": len(postprocess.get("exports", [])) > MAX_EXPORTS,
             "independent_status": "verified" if independent else "blocked" if issue else "none",
-            "reason": (limit_reason or "独立交付证据不完整或发生变化") if issue else None}
+            "reason": "交付文件读取权限不足，请先恢复访问权限，无需重新生成。" if access_denied and not verified
+            else (limit_reason or "独立交付证据不完整或发生变化") if issue else None}
 
 
 def permit_independent_media(root, rel, expected_sha256):

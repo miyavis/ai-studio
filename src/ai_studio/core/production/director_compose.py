@@ -5,12 +5,12 @@ from contextlib import nullcontext
 from fractions import Fraction
 import json
 import math
-import os
 from pathlib import Path
 import subprocess
 import tempfile
 import wave
 
+from ai_studio.core.media.publication import publish_file
 from ai_studio.core.asset_tasks.ledger import storage
 from ai_studio.core.project import decision as delegation
 from ai_studio.core.director.dialogue import _AUDIO_FORMATS
@@ -363,8 +363,7 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
             _check_video(temp_output, total_frames, size, sound=sound)
             digest = p._file_sha(temp_output)
             if draft:
-                guard()
-                os.link(temp_output, storage.checked(root, rel))
+                publish_file(temp_output, storage.checked(root, rel), digest, guard=guard)
                 return {**binding, "status": "draft", "sha256": digest, "formal_delivery": False}
             if {name:p._sha(data) for name,data in documents.items()} != binding["sidecar_sha256"]:
                 raise p.Blocked("subtitle documents differ from approved delivery binding")
@@ -374,8 +373,7 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
             result = {**export_data, "status": "composed", "sha256": digest, "sidecars": document_paths}
             storage.publish(root, f"{export}/export.json",
                             p._bytes({k: v for k, v in result.items() if k != "status"}), guard=guard)
-            guard()
             # Publishing last makes a preexisting or concurrent destination fail
             # without overwriting. The manifest is not a claim that it exists.
-            os.link(temp_output, storage.checked(root, rel))
+            publish_file(temp_output, storage.checked(root, rel), digest, guard=guard)
         return {**result, "export_id": ident}

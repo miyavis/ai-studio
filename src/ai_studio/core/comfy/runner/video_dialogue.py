@@ -15,6 +15,7 @@ import wave
 from PIL import Image, ImageOps
 
 from ai_studio.core.asset_tasks.gate import _regular, _safe_image_path, load_project, require_legacy_asset_tasks_safe
+from ai_studio.core.media.publication import publish_tree
 from ai_studio.core.comfy.h3_grid import H3_MAX_FRAMES, snap_h3_frames
 from ai_studio.core.director.dialogue import _AUDIO_FORMATS, plan_dialogue
 from .video_graph import _pika_ref_item, _pika_audio_item
@@ -371,9 +372,10 @@ def _prepare_packet(root, relative, manifest, files):
         try:
             (staging/'input').mkdir()
             for name,data in files.items(): (staging/name).write_bytes(data)
-            _current(root,sid,ident)
-            _directory(root,Path(relative).parent)
-            try: staging.rename(dst)
+            def guard():
+                _current(root,sid,ident)
+                _directory(root,Path(relative).parent)
+            try: publish_tree(staging, dst, guard=guard)
             except OSError:
                 if not dst.is_dir(): raise
         finally:

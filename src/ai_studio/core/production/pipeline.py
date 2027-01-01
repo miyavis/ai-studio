@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from pathlib import Path
 import tempfile
 import time
 import uuid
 
+from ai_studio.core.media.publication import publish_file
 from .shot_pipeline.evidence import (
     Blocked, _ApprovedClient, _artifact, _attempt_dir, _bytes, _candidate_path, _file_sha,
     _id, _new, _path, _receipts, _sha, _shot_id,
@@ -365,18 +365,20 @@ def finish_candidate(project_dir, sid, aid, destination, *, accept_review=False,
             failures = [x['message'] for x in delivery_qc['checks']
                         if x['status'] in ('blocked', 'failed') or x.get('code') == 'sampling']
             raise Blocked('导出后的实际文件未通过技术质检，未发布：' + '；'.join(failures))
-        # Check the reviewed source and final bytes again before promoting the staged file.
-        _artifact(root, source)
-        _artifact(root, finished)
-        _, current_project, current = _context(root)
-        _match(current, plan['plan_id'])
-        _review(root, current, 'check')
-        if row['route']['media_type'] == 'video' and not row['route'].get('director_source'):
-            from ai_studio.core.review.quality import ensure_storyboard_review
-            ensure_storyboard_review(current_project, root)
         dst.parent.mkdir(parents=True, exist_ok=True)
         _path(root, destination)
-        os.link(temp_output, dst)
+        def guard():
+            # Check the reviewed source and final bytes again before promoting the staged file.
+            _artifact(root, source)
+            _artifact(root, finished)
+            _, current_project, current = _context(root)
+            _match(current, plan['plan_id'])
+            _review(root, current, 'check')
+            if row['route']['media_type'] == 'video' and not row['route'].get('director_source'):
+                from ai_studio.core.review.quality import ensure_storyboard_review
+                ensure_storyboard_review(current_project, root)
+            _path(root, destination)
+        publish_file(temp_output, dst, finished['sha256'], guard=guard)
         finished['path'] = dst.relative_to(root).as_posix()
     event = {'status': 'finished', 'delivery_objective_status': objective, 'attempt_id': aid, 'plan_id': plan['plan_id'], 'shot_id': sid,
              'finished_ns': time.time_ns(), 'human_review_acknowledged': accept_review, 'result': finished}

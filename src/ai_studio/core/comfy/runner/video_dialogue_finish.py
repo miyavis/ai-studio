@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from decimal import Decimal
 
+from ai_studio.core.media.publication import publish_tree
 from ai_studio.core.asset_tasks.gate import _regular, _safe_image_path
 from ai_studio.core.comfy import client
 from ai_studio.core.comfy.history_identity import graph_matches
@@ -208,8 +209,7 @@ def finish_take(root, sid, ident, job, video_sha256):
         _mux(original,clip,final,tmp,plan)
         record={**receipt,'candidate_sha256':_content(final)}
         (archive/'receipt.json').write_bytes(_json(record))
-        guard()
-        try: archive.rename(root/rel)
+        try: publish_tree(archive, root/rel, guard=guard)
         except OSError:
             if not (root/rel).is_dir(): raise
             return existing()

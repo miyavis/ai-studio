@@ -234,7 +234,9 @@ function deliveryStage(s,jobs,comic,videoReady) {
   if (liveJob(jobs,["director_compose","soundtrack_mix"])) return node("delivery",label,"running","本项目混音或合成作业进行中。");
   const proof=deliveryProof(s);
   if (proof.currentFormal || proof.currentFinal) return node("delivery",label,"complete","当前正式合成文件及选片凭据已核验；最终视觉交付另行确认。");
-  if (proof.blocked) return node("delivery",label,"blocked","当前交付证据未通过核验；历史版本仍可浏览。");
+  if (proof.blocked && list(s.delivery?.formal_exports).some(row=>row?.verification==="permission_denied"))
+    return node("delivery",label,"blocked","交付文件读取权限不足，请先恢复访问权限，无需重新生成。",false,"读取权限不足");
+  if (proof.blocked) return node("delivery",label,"blocked",reason(s.delivery,"当前交付证据未通过核验；历史版本仍可浏览。"));
   if ((proof.currentVisualFormal || proof.currentVisualFinal) && (!comic || videoReady))
     return node("delivery",label,"needs_review","当前音轨或时间轴与历史导出未匹配，需核对选片和定稿音轨后重新合成。",true,"待重新合成");
   if (proof.recorded || list(s.postprocess?.exports).length) return node("delivery",label,"needs_review","发现历史正式导出记录；须核对当前成片与实际媒体摘要。",true);

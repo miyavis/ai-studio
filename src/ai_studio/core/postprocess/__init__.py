@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-import os
 from pathlib import Path
 import tempfile
 
+from ai_studio.core.media.publication import publish_file
 from ai_studio.core.asset_tasks.ledger import storage
 from ai_studio.core.production.pipeline import _bytes, _sha
 from ai_studio.core.production.director_phase import PROJECT_CLAIM
@@ -159,8 +159,7 @@ def render(project_dir, export_id, *, profile="source", fps="source", method="la
                       "sha256":digest, "audio":current["audio"], "method":method, "profile":profile,
                       "requires_visual_review":True}
             storage.publish(root, f"{prefix}/result.json", _bytes(result), guard=guard)
-            guard()
-            os.link(candidate, storage.checked(root, expected["destination"]))
+            publish_file(candidate, storage.checked(root, expected["destination"]), digest, guard=guard)
         return result
 
 

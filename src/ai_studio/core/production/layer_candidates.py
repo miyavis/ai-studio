@@ -136,6 +136,8 @@ def get(root, plan, row, attempts, aid, *, observe=None, only_layer=None):
         return {"attempt_id": aid, "artifact": expected["artifact"], "status": "rendered",
                 "plan_id": expected["plan_id"], "shot_id": expected["shot_id"],
                 "route_id": expected["route_id"], "layer": proof}
+    except PermissionError as exc:
+        raise p.Blocked("分层文件权限不足，请先恢复项目访问权限，不要重新生成视频") from exc
     except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as exc:
         raise p.Blocked(f"正式分层候选证据无效：{exc}") from exc
 

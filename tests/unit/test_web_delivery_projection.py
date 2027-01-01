@@ -24,6 +24,11 @@ class DeliveryProjectionTest(unittest.TestCase):
             self.assertEqual(result["formal_exports"][0]["current_plan"],True)
             self.assertFalse(result["formal_exports"][0].get("visual_qc_go",False))
             self.assertEqual(result["independent"],[])
+            with patch("ai_studio.core.postprocess.evidence.export_record", side_effect=PermissionError):
+                denied = delivery_view(root, {"plan_id": H}, post)
+            self.assertEqual(denied["status"], "blocked")
+            self.assertEqual(denied["formal_exports"][0]["verification"], "permission_denied")
+            self.assertIn("读取权限不足", denied["reason"])
 
     def test_invalid_export_keeps_record_and_inflight_is_not_running(self):
         with tempfile.TemporaryDirectory() as tmp:

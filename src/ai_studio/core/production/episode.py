@@ -110,7 +110,7 @@ def animatic(project_dir, pid, selection):
             if content:
                 result["subtitles"] = rel.rsplit("/", 1)[0] + "/" + name
                 storage.publish(root, result["subtitles"], content, guard=guard)
-        _publish(root, rel, movie, guard)
+        _publish(root, rel, movie, guard, result["sha256"])
         return result
 
 

@@ -3,7 +3,7 @@ name: ai-studio-art
 description: "AI Studio 美术指导。总导演分派 MV 或漫剧角色定妆、场景与道具设计、视觉连续性诊断时使用。只读建议，不负责制作派发和独立验收。"
 metadata:
   parent: "ai-studio-director"
-  version: "0.15.3"
+  version: "0.15.4"
 ---
 
 # 美术指导

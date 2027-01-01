@@ -4,6 +4,7 @@ import shutil
 import tempfile
 from PIL import Image
 
+from ai_studio.core.media.publication import publish_tree
 from ai_studio.core.asset_tasks.ledger import storage
 from . import mouth_repair as rgb, pipeline as p
 from .video_commands import _approved_video
@@ -76,13 +77,15 @@ def _publish_bundle(root, base, result, preview, proof, guard):
     info = parent.stat()
     files = [f"{stage}/{name}" for name in ("candidate.mkv", "preview.mp4", "apply.json")]
     versions = [storage.version(root, rel) for rel in files]
-    guard()
-    now = storage.directory(root, parent_rel).stat()
-    if ((info.st_dev, info.st_ino) != (now.st_dev, now.st_ino)
-            or [storage.version(root, rel) for rel in files] != versions
-            or storage.directory(root, base).exists()):
-        raise p.Blocked("分层输出目录、暂存文件或登记已变更，不覆盖")
-    packaged.rename(destination)
+    def check_bundle():
+        guard()
+        now = storage.directory(root, parent_rel).stat()
+        if ((info.st_dev, info.st_ino) != (now.st_dev, now.st_ino)
+                or [storage.version(root, rel) for rel in files] != versions
+                or storage.directory(root, base).exists()):
+            raise p.Blocked("分层输出目录、暂存文件或登记已变更，不覆盖")
+
+    publish_tree(packaged, destination, guard=check_bundle)
 
 
 def layer(project_dir, sid, aid, overlay, mask, start, end, *, layer_id=None):

@@ -8,10 +8,10 @@ from __future__ import annotations
 import copy
 import io
 import json
-import os
 import tempfile
 import uuid
 from pathlib import Path
+from ai_studio.core.media.publication import publish_file
 from ai_studio.paths import REPO_ROOT
 
 from PIL import Image
@@ -281,9 +281,10 @@ def finish_upscale(project_dir,sid,aid,uid,destination,*,accept_review=False,wid
         contract={"canvas":[width or recipe["canvas"][0],height or recipe["canvas"][1]]}
         quality=inspect_shot(project,row["shot"],root,[delivered],route=row["route"],image_contract=contract)
         if quality["metrics"]["objective_status"]!="pass":raise p.Blocked("交付后技术 QC 未通过")
-        p._artifact(root,result["artifact"]);p._artifact(root,delivered);current()
-        storage.checked(root,destination)
-        os.link(temp,dst)
+        def guard():
+            p._artifact(root,result["artifact"]);p._artifact(root,delivered);current()
+            storage.checked(root,destination)
+        publish_file(temp, dst, delivered["sha256"], guard=guard)
     delivered["path"]=destination
     record={"status":"finished","upscale_id":uid,"parent_attempt_id":aid,"human_review_acknowledged":True,
             "result":delivered}

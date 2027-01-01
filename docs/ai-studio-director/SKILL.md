@@ -3,7 +3,7 @@ name: ai-studio-director
 description: "Use when the user requests AI Studio creation or continuation of an original music MV, comic drama, animation short, or review of characters, shots, and final deliverables. 当用户要求制作或续作原创音乐 MV、漫剧、动画短片，或检查人物、分镜及成片时使用。Agent 负责完整创作与本地导演 CLI，按真实授权、候选证据和工程状态推进；工作台只读。"
 license: Apache-2.0
 metadata:
-  version: "0.15.3"
+  version: "0.15.4"
 ---
 
 # AI Studio 导演制作 Skill

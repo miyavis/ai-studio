@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from ai_studio.core.media.publication import publish_file
 from ai_studio.core.media.utils import ffmpeg_bin
 from .qc import IMAGE_EXTENSIONS, IMAGE_MATTE, VIDEO_FORMATS, _file_version, _probe_video, project_path, sha256_file
 
@@ -135,7 +136,7 @@ def finish_visual(project_dir, source, destination, *, width=None, height=None,
         digest = sha256_file(tmp)
         # Link is atomic and fails when a concurrent exporter already used the
         # destination. Never silently downgrade to os.replace (which overwrites).
-        os.link(tmp, dst)
+        publish_file(tmp, dst, digest)
         return {"schema_version": 1, "status": "success", "path": label,
                 "kind": "video" if video else "image", "look": look, "sha256": digest, **result}
     finally:

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from ai_studio.core.media.publication import publish_file
 from ai_studio.core.media.utils import ffmpeg_bin, ffprobe_bin
 from .qc import VIDEO_FORMATS, _file_version, project_path, sha256_file
 
@@ -305,7 +306,7 @@ def composite_verified(stage, plan, inputs, read_matte):
     return result, expected
 
 
-def _publish(root, relative, result, guard):
+def _publish(root, relative, result, guard, digest):
     dst, _ = project_path(root, relative)
     current = root
     directories = []
@@ -332,11 +333,12 @@ def _publish(root, relative, result, guard):
             if fresh:
                 created.append(current)
         # Recheck after final directory preparation, not just before the lengthy hashes.
-        guard()
-        check_directories(directories)
-        # Hard-link publication is atomic and will fail, not overwrite, if dst exists.
+        def final_check():
+            guard()
+            check_directories(directories)
+
         try:
-            os.link(result, dst)
+            publish_file(result, dst, digest, guard=final_check)
         except FileExistsError as exc:
             raise ValueError("已存在此已验证的修复候选，拒绝覆盖") from exc
     except Exception:
@@ -405,7 +407,7 @@ def apply_mouth_repair(project_dir, candidate, patch, mask, *, expected_repair_i
                     raise ValueError("最终发布检查时批准素材发生变更")
 
             publication_guard()
-            _publish(root, relative, result, publication_guard)
+            _publish(root, relative, result, publication_guard, digest)
         outcome = {**plan, "artifact": {"path": relative, "sha256": digest, "kind": "video"},
                    "verification": {"decoded_rgb_sha256": decoded_sha, "outside_mask": "unchanged",
                                     "outside_interval": "unchanged", "audio_streams": 0}}

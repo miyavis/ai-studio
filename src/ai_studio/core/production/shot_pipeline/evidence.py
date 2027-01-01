@@ -124,9 +124,15 @@ def _candidate_path(root, sid, rid, artifact):
 
 
 def _artifact(root, record):
-    path = _path(root, record['path'])
-    if not path.is_file() or _file_sha(path) != record.get('sha256'):
-        raise Blocked('候选文件缺失或摘要不匹配，请检查原始产物')
+    try:
+        path = _path(root, record['path'])
+        path.stat()
+        if not path.is_file() or _file_sha(path) != record.get('sha256'):
+            raise Blocked('候选文件缺失或摘要不匹配，请检查原始产物')
+    except PermissionError as exc:
+        raise Blocked('候选文件权限不足，请先恢复项目访问权限，不要重新生成视频') from exc
+    except FileNotFoundError as exc:
+        raise Blocked('候选文件缺失或摘要不匹配，请检查原始产物') from exc
     return path
 
 

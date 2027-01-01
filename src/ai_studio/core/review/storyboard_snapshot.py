@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from ai_studio.core.media.publication import publish_tree
 from .storyboard_assets import _hash_file
 
 
@@ -118,7 +119,7 @@ class FormalStoryboard:
         for name, content in self.documents.items():
           _write_text(folder / name, content)
         try:
-          folder.rename(self.folder)
+          publish_tree(folder, self.folder)
         except OSError:
           # Another process may have published the identical revision.
           if not self.folder.is_dir():

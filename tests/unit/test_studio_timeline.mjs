@@ -264,6 +264,11 @@ try {
     assert.equal(deliveryProof(bad).currentFormal?.verified,true,"do not hide the verified export");
     assert.equal(status(bad,"post").state,"complete","finished delivery is independent of current progress");
   }
+  const deniedMaster=structuredClone(finished);
+  deniedMaster.delivery.status="blocked";
+  deniedMaster.delivery.formal_exports[0].verification="permission_denied";
+  deniedMaster.delivery.formal_exports[0].verified=false;
+  assert.equal(status(deniedMaster,"delivery").statusText,"读取权限不足");
   const blockedCurrent=structuredClone(finished);blockedCurrent.production.status="blocked";blockedCurrent.production.approval_status="unchecked";
   assert.equal(status(blockedCurrent,"video").state,"blocked");
   assert.notEqual(status(blockedCurrent,"delivery").state,"complete");
