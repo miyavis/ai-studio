@@ -60,7 +60,7 @@ def verify_sidecars(root, export_id, record):
             raise ValueError("subtitle differs from approved bytes")
 
 
-def export_record(root, export_id):
+def export_record(root, export_id, *, editorial_context=None, reserve=None):
     storage.ident(export_id, 64, "director export ID")
     record = storage.document(root, f"{EXPORTS}/{export_id}/export.json")
     body = {k: v for k,v in record.items() if k not in {"sha256", "sidecars", "status", "export_id"}}
@@ -99,6 +99,13 @@ def export_record(root, export_id):
         cursor = timing["end_frame"]
     if cursor != record["frames"] or not cuts:
         raise ValueError("冻结镜头总帧数与正式成片收据不符")
+    bound = record.get("soundtrack")
+    if isinstance(bound, dict):
+        from ai_studio.core.production import editorial_mix
+        if bound.get("kind") == editorial_mix.KIND:
+            editorial_mix.historical(root, plan, selected, record["visual_review_proofs"], bound, reserve=reserve)
+            if editorial_context is not None:
+                editorial_context["plan"] = plan
     # An approved historical master remains eligible after the user changes
     # the project. No newly chosen song or current unapproved clip is inferred.
     if fingerprint(root, rel) != digest:

@@ -263,12 +263,17 @@ def _observed(root, project, revision, *, _asset_versions=None):
     # Independent local delivery is observational only. Broken independent
     # evidence must never block or authorize the native production planner.
     states["local_delivery"] = paths.local_delivery_observation(root)
-    from .production import layer_observation
+    from .production import editorial_mix_observation, layer_observation
     try:
         states["layer_inputs"] = layer_observation(root, revision)
     except _ERRORS:
         states["layer_inputs"] = None
         problems["production"] = "分层输入证据无法安全观察"
+    try:
+        states["editorial_mix_inputs"] = editorial_mix_observation(root, revision)
+    except _ERRORS:
+        # Mix observation is a delivery concern, never a visual production block.
+        states["editorial_mix_inputs"] = None
     confirmation = _screenplay_confirmation(root, project)
     states["screenplay_confirmation"] = confirmation[1] if confirmation else None
     if (pika_templates := _pika_template_revisions(project)) is not None:
@@ -276,6 +281,7 @@ def _observed(root, project, revision, *, _asset_versions=None):
     if _asset_versions is not None:
         _asset_versions.update(asset_tasks=states["asset_tasks"], authored=states["authored"],
                                local_delivery=states["local_delivery"], layer_inputs=states["layer_inputs"],
+                               editorial_mix_inputs=states["editorial_mix_inputs"],
                                pika_templates=pika_templates,
                                screenplay_confirmation=confirmation)
     # The legacy quality reader falls back to repository-relative input or will
@@ -351,7 +357,7 @@ def open_media(project: Path, relative: str, *, expected_sha256=None):
         with paths.open_media_file(root, relative, {relative}, verified_delivery=True) as result:
             yield result
         return
-    if relative.startswith("output/production/layers/"):
+    if relative.casefold().startswith(("output/production/layers/", "output/production/editorials/")):
         from .production import permit_layer_media
         permit_layer_media(root, data, revision, relative, expected_sha256)
         declared = declared | {relative}
@@ -441,6 +447,8 @@ def project_snapshot(project: Path) -> dict:
     asset_versions = {}
     state, problems = _observed(root, data, revision, _asset_versions=asset_versions)
     warnings = [f"{key}：{problem}" for key, problem in sorted(problems.items())]
+    if asset_versions["editorial_mix_inputs"] is None:
+        warnings.append("完整混音来源无法安全观察")
     shots = _shots(data, warnings)
     declared = _declared(data)
     media, truncated, media_revision = paths.inventory(root, declared)
@@ -490,7 +498,8 @@ def project_snapshot(project: Path) -> dict:
     postprocess = postprocess_view(root, problems)
     from .delivery import delivery_view, progress_view
     delivery = delivery_view(root, formal, postprocess, project=data, music=music, soundtrack=soundtrack,
-                             music_timeline=music_timeline)
+                             music_timeline=music_timeline,
+                             editorial_observed=asset_versions["editorial_mix_inputs"] is not None)
     # Direct, proof-bound video only. The directory itself is never inventoried
     # as a trusted media namespace; unbound cover/other attachments stay private.
     for row in delivery["independent"]:
@@ -550,6 +559,10 @@ def project_snapshot(project: Path) -> dict:
         from .production import layer_observation
         if asset_versions["layer_inputs"] != layer_observation(root, revision):
             raise paths.ReadBoundary("分层输入证据在读取期间发生变化")
+    if asset_versions["editorial_mix_inputs"] is not None:
+        from .production import editorial_mix_observation
+        if asset_versions["editorial_mix_inputs"] != editorial_mix_observation(root, revision):
+            raise paths.ReadBoundary("完整混音来源证据在读取期间发生变化")
     if asset_versions["local_delivery"] != paths.local_delivery_observation(root):
         raise paths.ReadBoundary("独立交付证据在生成工作台快照期间发生变化，请刷新")
     if asset_versions["pika_templates"] != _pika_template_revisions(data):

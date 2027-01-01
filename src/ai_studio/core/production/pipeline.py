@@ -165,7 +165,8 @@ def _inspect(root, project, row, attempts, candidate, image_contract=None):
         metrics.pop('actual_cost', None)
     entry = [{**candidate['artifact'], **metrics}] if candidate else []
     route = row['route']
-    if route.get('render_mode') in ('h3-director-i2v', 'h3-director-fl2va', 'pika-dialogue-take'):
+    if (route.get('render_mode') in ('h3-director-i2v', 'h3-director-fl2va', 'pika-dialogue-take')
+            and (candidate or {}).get('layer', {}).get('kind') != 'editorial-replacement'):
         timing = route['timing']
         # This raw visual candidate uses H3's 17k+5 render length, not
         # the approved delivery cut. Composition trims it without retiming.

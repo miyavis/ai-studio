@@ -18,11 +18,16 @@ def _path(plan_id, sid, aid):
 
 def _binding(plan, row, candidate):
     route = row["route"]
+    layer = candidate.get("layer")
+    if layer is not None:
+        from .editorial_candidates import review_binding
+        layer = review_binding(layer)
+    generated = route["timing"]["frames"] if layer and layer.get("kind") == "editorial-replacement" else route["render_frames"]
     return {"plan_id": plan["plan_id"], "shot_id": row["shot_id"],
             "attempt_id": candidate["attempt_id"], "job_id": candidate.get("job_id"),
             "artifact": candidate["artifact"], "source_sha256": route["director_source"]["sha256"],
-            "generated_frames": route["render_frames"], "edit_frames": route["timing"]["frames"],
-            **({"layer": candidate["layer"]} if "layer" in candidate else {})}
+            "generated_frames": generated, "edit_frames": route["timing"]["frames"],
+            **({"layer": layer} if layer is not None else {})}
 
 
 def _note(value):

@@ -157,7 +157,8 @@ def _comic_track(root, project):
     return track
 
 
-def _comic_subtitle_documents(plan):
+def _comic_subtitle_documents(plan, mix=None):
+    delays = (mix or {}).get("dialogue_start_samples", {})
     rows = plan["shots"]
     cues = []
     for row in rows:
@@ -165,7 +166,8 @@ def _comic_subtitle_documents(plan):
         text = row["shot"].get("narration")
         windows = design.get("windows") or []
         if isinstance(text, str) and text.strip() and windows:
-            time = row["route"]["timing"]["start_frame"] / _FPS
+            time = (row["route"]["timing"]["start_frame"] / _FPS
+                    + delays.get(str(row.get("shot_id")), 0) / 48_000)
             subtitle = " ".join(text.splitlines()).strip()
             cues.extend([str(len(cues) // 4 + 1),
                          f"{srt_time(time + windows[0]['start_seconds'])} --> {srt_time(time + windows[-1]['end_seconds'])}",
@@ -175,7 +177,7 @@ def _comic_subtitle_documents(plan):
 
 def _comic_audio_and_subtitles(root, project, plan, work, total, *, approved_mix=None, track=None):
     rows = plan["shots"]
-    docs = _comic_subtitle_documents(plan)
+    docs = _comic_subtitle_documents(plan, approved_mix)
     # An explicit soundtrack mix already contains the approved dialogue and
     # cue buses exactly once. Never regenerate speech or add fallback BGM.
     if approved_mix is not None:
@@ -220,7 +222,7 @@ def _destination(root, rel, *, create=True, draft=False):
     return rel, path
 
 
-def _compose_contract(root, plan_id, selection, destination, *, draft=False):
+def _compose_contract(root, plan_id, selection, destination, *, draft=False, mix_id=None):
     from ai_studio.core.music_timeline import require_approved_timeline, subtitle_documents
     _, project, plan = p._context(root, _reuse_asset_snapshot=True)
     spec = settings(project)
@@ -229,6 +231,8 @@ def _compose_contract(root, plan_id, selection, destination, *, draft=False):
     p._match(plan, plan_id)
     p._review(root, plan, "check")
     kind = project["production"]["kind"]
+    if mix_id is not None and (kind != "comic" or draft):
+        raise p.Blocked("complete mix is available only for a formal comic export")
     proofs = [] if kind == "comic" and not draft else None
     shots = selected_attempts(root, project, plan, selection, "video", {}, visual_proofs=proofs)
     timeline = None
@@ -254,35 +258,41 @@ def _compose_contract(root, plan_id, selection, destination, *, draft=False):
     if kind == "comic" and not draft:
         from ai_studio.core import soundtrack
         if soundtrack.enabled(project):
+            if mix_id is not None:
+                raise p.Blocked("an enabled soundtrack must use its own approved mix")
             approved_mix = soundtrack.require_mix(root)
             if approved_mix["duration_seconds"] != total_seconds:
                 raise p.Blocked("当前批准的声音混音与正式镜头帧数不一致")
         else:
             track = _comic_track(root, project)
+            if mix_id is not None:
+                from .editorial_mix import require
+                approved_mix = require(root, plan, shots, proofs, mix_id, track)
     rel, dst = _destination(root, destination, create=False, draft=draft)
     export_data = {"production_plan_id": plan_id, "selection": shots, "destination": rel,
                    "size": list(size),
                    "frames": total_frames, "fps": _FPS,
                    "soundtrack": None if draft else timeline["audio"] if timeline is not None else
+                                 approved_mix if mix_id is not None else
                                  ({"kind":"approved-soundtrack-mix",**{key:approved_mix[key] for key in
                                    ("plan_id","path","sha256","duration_seconds","approval_id")}}
                                   if approved_mix is not None else
                                   track)}
     if not draft:
-        docs = subtitle_documents(timeline, project.get("title", root.name)) if timeline is not None else _comic_subtitle_documents(plan)
+        docs = subtitle_documents(timeline, project.get("title", root.name)) if timeline is not None else _comic_subtitle_documents(plan, approved_mix)
         export_data["sidecar_sha256"] = {name:p._sha(data) for name,data in docs.items()}
     if proofs is not None:
         export_data["visual_review_proofs"] = proofs
     return project, plan, shots, timeline, approved_mix, size, total_frames, export_data
 
 
-def compose_binding(project_dir, plan_id, selection, destination):
+def compose_binding(project_dir, plan_id, selection, destination, *, mix_id=None):
     """Read-only exact selected clips, output and currently authorized audio binding."""
     root = storage.root_path(project_dir)
-    return _compose_contract(root, plan_id, selection, destination)[-1]
+    return _compose_contract(root, plan_id, selection, destination, mix_id=mix_id)[-1]
 
 
-def compose(project_dir, plan_id, selection, destination, *, _project_claim_held=False, guard_external=None, decision_ref=None, draft=False):
+def compose(project_dir, plan_id, selection, destination, *, _project_claim_held=False, guard_external=None, decision_ref=None, draft=False, mix_id=None):
     """Explicit selection of each reviewed clip; assemble and publish a new MP4."""
     from ai_studio.core.music_timeline import subtitle_documents
 
@@ -296,7 +306,7 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
         if guard_external is not None:
             guard_external()
         project, plan, shots, timeline, approved_mix, size, total_frames, binding = _compose_contract(
-            root, plan_id, selection, destination, draft=draft)
+            root, plan_id, selection, destination, draft=draft, mix_id=mix_id)
         rows = plan["shots"]
         total_seconds = total_frames / _FPS
         rel, dst = _destination(root, binding["destination"], draft=draft)
@@ -318,7 +328,11 @@ def compose(project_dir, plan_id, selection, destination, *, _project_claim_held
             if "visual_review_proofs" in binding:
                 from .visual_review import check_proofs
                 check_proofs(root, binding["visual_review_proofs"])
-            if approved_mix is not None:
+            if mix_id is not None:
+                from .editorial_mix import require
+                if require(root, plan, shots, binding["visual_review_proofs"], mix_id, _comic_track(root, project)) != approved_mix:
+                    raise p.Blocked("editorial mix approval changed during composition")
+            elif approved_mix is not None:
                 from ai_studio.core import soundtrack
                 if soundtrack.require_mix(root) != approved_mix:
                     raise p.Blocked("合成期间批准的声音混音已变化，未交付")

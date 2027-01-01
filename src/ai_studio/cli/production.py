@@ -23,6 +23,7 @@ def main(argv=None):
               mouth-repair-plan mouth-repair-apply
   对白候选：take-plan take-prepare take-stage take-review take-import
   漫剧后期：animatic episode-qc layer-plan layer-apply layer-promote
+             editorial-register mix-register
   静帧增强：upscale-plan upscale-render upscale-recover upscale-qc upscale-finish
   研究/交付：forecast-benchmark finish compose
 
@@ -68,6 +69,7 @@ Agent 续作先读取 workbench_status PROJECT status --summary；不重复提�
         if mode == 'compose':
             sub.add_argument('--destination', required=True, help='工程 output 下新 MP4 路径')
             sub.add_argument('--draft', action='store_true', help='草片仅存 output/drafts，不登记正式交付')
+            sub.add_argument('--mix-id', help='明确选择当前计划、全部选片及双人核听绑定的正式整轨混音 ID')
     reopen = commands.add_parser('reopen', description='显式返回首帧阶段，保留历史候选与审批')
     reopen.add_argument('--project-revision', required=True)
     for mode in ('take-plan', 'take-prepare', 'take-stage', 'take-review', 'take-import'):
@@ -180,6 +182,15 @@ Agent 续作先读取 workbench_status PROJECT status --summary；不重复提�
     promote.add_argument("attempt_id", help="当前计划原生底片尝试 ID")
     promote.add_argument("layer_id")
     promote.add_argument("--sha256", required=True, help="layer-apply 输出视频的 SHA-256")
+    editorial = commands.add_parser("editorial-register", description="登记明确授权的完整编辑替换镜，保留原生候选，仍需正式视觉双审")
+    editorial.add_argument("shot_id", type=int)
+    editorial.add_argument("attempt_id", help="当前批准计划的原生底片尝试 ID")
+    editorial.add_argument("plan_id")
+    editorial.add_argument("--spec", required=True, help="完整替换镜授权、编辑说明、素材及产物 SHA JSON 对象")
+    mix = commands.add_parser("mix-register", description="登记当前镜头选片绑定、实际核听通过的完整立体声混音")
+    mix.add_argument("plan_id")
+    mix.add_argument("--selection", required=True, help="全部正式视觉 GO 的镜号到尝试 ID 映射")
+    mix.add_argument("--spec", required=True, help="整轨、对白、原创/授权声音来源、时间窗及双人核听 JSON")
     visual = commands.add_parser("video-visual-review", description="实际观看并独立复审后登记准确候选的视觉GO")
     visual.add_argument("shot_id", type=int)
     visual.add_argument("attempt_id")
@@ -212,6 +223,12 @@ Agent 续作先读取 workbench_status PROJECT status --summary；不重复提�
         elif args.command == 'layer-promote':
             from ai_studio.core.production.layer_candidates import promote
             res = promote(args.project, args.shot_id, args.attempt_id, args.layer_id, args.sha256)
+        elif args.command == "editorial-register":
+            from ai_studio.core.production.editorial_candidates import register
+            res = register(args.project, args.shot_id, args.attempt_id, args.plan_id, json.loads(args.spec))
+        elif args.command == "mix-register":
+            from ai_studio.core.production.editorial_mix import register
+            res = register(args.project, args.plan_id, json.loads(args.selection), json.loads(args.spec))
         elif args.command == 'authorize':
             from ai_studio.core.project.decision import create_run_authorization
             res=create_run_authorization(args.project,json.loads(args.spec),expected_revision=args.project_revision)
@@ -242,7 +259,8 @@ Agent 续作先读取 workbench_status PROJECT status --summary；不重复提�
             if args.command == 'advance':
                 res = director_job.advance(args.project, args.plan_id, json.loads(args.selection))
             elif args.command == 'compose':
-                res = director_job.compose(args.project, args.plan_id, json.loads(args.selection), args.destination, draft=args.draft)
+                res = director_job.compose(args.project, args.plan_id, json.loads(args.selection), args.destination,
+                                           draft=args.draft, **({'mix_id': args.mix_id} if args.mix_id else {}))
             else:
                 res = director_job.reopen(args.project, args.project_revision)
         elif args.command.startswith('take-'):

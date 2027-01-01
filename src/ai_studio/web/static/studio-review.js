@@ -84,7 +84,8 @@ function candidateCard(ctx, row, group, label, selectedId, choose, reservedId) {
     const description=item.type==="asset"?
       {registered:"正式登记",current:status(item.status).textContent,historical:"历史候选"}[assetMediaState(task,item,item.path)]:
       item.type==="production"&&candidateScope(snapshot,item)==="historical"?(exportedSelection(snapshot,item)?"曾正式导出选择":"历史计划"):candidateStatus(item,snapshot).textContent;
-    return [item.id,"候选 "+(index+1)+" · "+description];
+    const editorial=item.candidate_kind==="editorial-replacement"?" · 整镜返工":"";
+    return [item.id,"候选 "+(index+1)+editorial+" · "+description];
   }).filter(([id])=>id!==reservedId)];
   const keyboardLabel = `${label}选择候选`;
   const player = row ? media(projectId, row, {preload:rows.length===1?"metadata":"none"}) : null;
@@ -101,6 +102,7 @@ function candidateCard(ctx, row, group, label, selectedId, choose, reservedId) {
           {registered:"正式登记",current:"当前候选",historical:"历史候选"}[asset]):
           row.type==="production"&&row.plan_id!==snapshot.production?.plan_id?
             e("span",{className:"pill","data-tone":"neutral"},exportedSelection(snapshot,row)?"曾正式导出选择（历史）":"历史计划候选"):candidateStatus(row,snapshot),
+        row.candidate_kind==="editorial-replacement" ? e("span",{className:"pill","data-tone":"neutral"},"整镜返工候选") : null,
         scope==="selected" && qcLabel(proof) ? e("span",{className:"pill","data-tone":proof.qc_status==="pass"?"good":"warn"},qcLabel(proof)) : null,
         asset==="current"?status(row.status):null, imageZoom(ctx,row,player,group.label)),
       e("details", {className:"raw-details"}, e("summary", {}, "技术详情"), rowFacts(row), row.type==="asset"?e("p",{},"原记录状态："+val(row.status)):null,e("p", {className:"path-label"}, val(row.path))),

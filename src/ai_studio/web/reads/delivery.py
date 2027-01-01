@@ -307,7 +307,7 @@ def _current_comic_soundtrack(project, music, soundtrack):
         return False, None
 
 
-def delivery_view(root, formal, postprocess, *, project=None, music=None, soundtrack=None, music_timeline=None):
+def delivery_view(root, formal, postprocess, *, project=None, music=None, soundtrack=None, music_timeline=None, editorial_observed=True):
     """Verify existing historical native exports separately from current picture and audio."""
 
     from ai_studio.core.postprocess.evidence import EXPORTS, export_record
@@ -324,7 +324,9 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
                           and _hash(audio_binding.get("sha256")))
     rows = []
     access_denied = False
+    from ai_studio.core.production import editorial_mix
     budget = [MAX_VERIFY_BYTES]
+    editorial_budget = [editorial_mix.VIEW_BUDGET]
     for row in postprocess.get("exports", [])[:MAX_EXPORTS]:
         eid = row.get("export_id")
         if not _hash(eid):
@@ -339,7 +341,14 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
             if len(source.split("/")) != 2 or not source.startswith("output/") or Path(source).suffix.casefold() != ".mp4":
                 raise ValueError("unexpected formal export path")
             _reserve(root, source, budget)
-            proof = export_record(root, eid)
+            context = {}
+            def reserve(rel, size):
+                if _reserve(root, rel, editorial_budget, maximum=size) != size:
+                    raise DeliveryLimit("editorial mix evidence changed size")
+            if isinstance(record.get("soundtrack"), dict) and record["soundtrack"].get("kind") == editorial_mix.KIND:
+                proof = export_record(root, eid, editorial_context=context, reserve=reserve)
+            else:
+                proof = export_record(root, eid)
             if _record(root, f"{EXPORTS}/{eid}/export.json", budget)[1] != digest:
                 raise ValueError("formal export record changed")
             if proof["relpath"] != source or proof["sha256"] != record["sha256"]:
@@ -351,6 +360,20 @@ def delivery_view(root, formal, postprocess, *, project=None, music=None, soundt
                         verified=True, verification="director_export_record_and_media_verified")
             item["current_soundtrack"] = (approved_audio and "soundtrack" in record
                                           and record["soundtrack"] == audio_binding)
+            bound = record.get("soundtrack")
+            if comic and approved_audio and item["current_plan"] and isinstance(bound, dict):
+                from ai_studio.core.soundtrack import enabled
+                if editorial_observed and bound.get("kind") == editorial_mix.KIND and not enabled(project):
+                    plan = context["plan"]
+                    try:
+                        current = editorial_mix.require(root, plan, record["selection"], record["visual_review_proofs"],
+                                                        bound["mix_id"], audio_binding, reserve=reserve,
+                                                        media_digest=lambda rel,size: paths.file_digest(root,rel,limit=size))
+                    except DeliveryLimit:
+                        raise
+                    except ERRORS:
+                        current = None  # Valid historical picture; current mix files/approval are not verified.
+                    item["current_soundtrack"] = current == bound
         except DeliveryLimit:
             item["verification"] = "verification_budget_exceeded"
         except PermissionError:

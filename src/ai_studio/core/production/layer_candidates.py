@@ -114,6 +114,9 @@ def get(root, plan, row, attempts, aid, *, observe=None, only_layer=None):
     try:
         raw = _document(root, rel)
         proof = json.loads(raw)
+        if proof.get("kind") == "editorial-replacement":
+            from .editorial_candidates import read
+            return read(root, plan, row, attempts, aid, raw, proof, observe=observe, only_layer=only_layer)
         parent_id = p._id(proof["parent_attempt_id"], 32, "original attempt_id")
         if only_layer is not None and proof["layer_id"] != only_layer:
             return None

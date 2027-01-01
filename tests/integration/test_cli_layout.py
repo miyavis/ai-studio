@@ -45,6 +45,7 @@ class CliLayoutTests(unittest.TestCase):
             "forecast-benchmark", "upscale-plan", "upscale-render", "upscale-recover",
             "upscale-qc", "upscale-finish", "finish", "animatic", "episode-qc",
             "layer-plan", "layer-apply", "layer-promote", "video-visual-review",
+            "editorial-register", "mix-register",
         )
         out = io.StringIO()
         with redirect_stdout(out), self.assertRaises(SystemExit) as run:
@@ -63,6 +64,43 @@ class CliLayoutTests(unittest.TestCase):
                     main(["not-a-real-project", command, "--help"])
                 self.assertEqual(run.exception.code, 0)
                 self.assertIn(command, detail.getvalue())
+    def test_editorial_and_mix_cli_dispatch_preserve_exact_arguments(self):
+        import json
+        import types
+        from unittest.mock import Mock, patch
+        from ai_studio.cli.production import main
+
+        visual = Mock(return_value={"status": "registered"})
+        mix = Mock(return_value={"status": "registered"})
+        selection = {"6": "a" * 32}
+        spec = {"example": "value"}
+        modules = {
+            "ai_studio.core.production.editorial_candidates": types.SimpleNamespace(register=visual),
+            "ai_studio.core.production.editorial_mix": types.SimpleNamespace(register=mix),
+        }
+        with patch.dict(sys.modules, modules), redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["project", "editorial-register", "6", "parent", "plan",
+                                   "--spec", json.dumps(spec)]), 0)
+            self.assertEqual(main(["project", "mix-register", "plan", "--selection", json.dumps(selection),
+                                   "--spec", json.dumps(spec)]), 0)
+            self.assertEqual(main(["project", "mix-register", "plan", "--selection", "{",
+                                   "--spec", json.dumps(spec)]), 2)
+        visual.assert_called_once_with("project", 6, "parent", "plan", spec)
+        mix.assert_called_once_with("project", "plan", selection, spec)
+
+    def test_compose_mix_id_is_explicit_and_legacy_compose_unchanged(self):
+        import json
+        from unittest.mock import patch
+        from ai_studio.cli.production import main
+        args = ["project", "compose", "plan", "--selection", json.dumps({"1": "attempt"}),
+                "--destination", "output/new.mp4"]
+        with patch("ai_studio.core.production.director_job.compose", return_value={"status":"composed"}) as compose:
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(args), 0)
+                self.assertEqual(main(args + ["--mix-id", "newmix"]), 0)
+            self.assertEqual(compose.call_args_list[0].kwargs, {"draft": False})
+            self.assertEqual(compose.call_args_list[1].kwargs, {"draft": False, "mix_id":"newmix"})
+
 
 class RetiredEntrypointsTests(unittest.TestCase):
     def test_old_execution_entrypoints_and_archived_code_are_absent(self):

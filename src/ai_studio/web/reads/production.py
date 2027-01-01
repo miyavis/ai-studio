@@ -155,6 +155,9 @@ def _recorded_video_adoptions(root, plan, cards, pipeline):
 _LAYER_ROOT = "output/production/layer_candidates"
 _LAYER_MEDIA = re.compile(r"output/production/layers/([1-9][0-9]{0,17})/([a-f0-9]{64})/(?:candidate[.]mkv|preview[.]mp4)\Z")
 
+_EDITORIAL_KIND = "editorial-replacement"
+_EDITORIAL_MEDIA = re.compile(r"output/production/editorials/([1-9][0-9]{0,17})/([a-f0-9]{64})/candidate[.]mp4\Z")
+
 
 @lru_cache(maxsize=512)
 def _checked_layer_digest(root, rel, digest, version):
@@ -176,8 +179,30 @@ def _observe_pin(root, record, registered):
     return path, {"path": rel, "sha256": digest}
 
 
+def _derived_view(layer):
+    # A public projection is not an author manifest. In particular, do not
+    # expose editorial source paths, local job history, or authorization text.
+    if layer.get("kind") == _EDITORIAL_KIND:
+        from ai_studio.core.production.editorial_candidates import review_binding
+        return review_binding(layer)
+    return layer
+
+
+def _editorial_inputs(proof, approved):
+    spec = proof["spec"]
+    sources = spec["sources"]
+    if not isinstance(sources, list) or not 1 <= len(sources) <= 16:
+        raise paths.ReadBoundary("整镜返工来源结构无效")
+    pins = set()
+    for pin in [spec["artifact"], *sources]:
+        rel = paths.relative(pin["path"])
+        if rel.startswith("source/") or (rel, pin.get("sha256")) in approved:
+            pins.add(rel)
+    return pins
+
+
 def layer_observation(root, revision):
-    """Observe the pinned input files too; overlay/PNG edits invalidate cached GO."""
+    """Observe authored inputs so changes invalidate the cached GO readback."""
     try:
         paths.checked(root, _LAYER_ROOT, directory=True)
     except FileNotFoundError:
@@ -192,6 +217,7 @@ def layer_observation(root, revision):
         return []
     from ai_studio.core.production.layer_candidates import output_base
     pins = set()
+    approved = None
     count = 0
     for shot in paths.children(folder, limit=2048):
         if not re.fullmatch(r"[1-9][0-9]{0,17}", shot.name):
@@ -205,6 +231,13 @@ def layer_observation(root, revision):
                 raise paths.ReadBoundary("分层登记超过观察上限")
             try:
                 proof, _ = paths.document(root, f"{base}/{sid}/{record.name}", limit=64 << 10)
+                if proof.get("kind") == _EDITORIAL_KIND:
+                    if proof["plan_id"] == plan["plan_id"] and proof["shot_id"] == sid:
+                        if approved is None:
+                            from ai_studio.core.production.editorial_candidates import _approved_sources
+                            approved = _approved_sources(plan)
+                        pins.update(_editorial_inputs(proof, approved))
+                    continue
                 layer = output_base(sid, proof["layer_id"])
                 applied, sha = paths.document(root, f"{layer}/apply.json", limit=64 << 10)
                 if sha == proof["apply_sha256"]:
@@ -213,6 +246,12 @@ def layer_observation(root, revision):
                 # The production observation covers changes to the ledger itself.
                 # An invalid receipt cannot become a candidate in the projection.
                 continue
+    return _input_versions(root, pins)
+
+
+def _input_versions(root, pins):
+    if len(pins) > 4096:
+        raise paths.ReadBoundary("剪辑或混音来源超过工作台观察上限")
     observed = []
     for rel in sorted(pins):
         try:
@@ -220,16 +259,55 @@ def layer_observation(root, revision):
         except _ERRORS:
             observed.append((rel, None))
     if sum(version[4] for _, version in observed if version) > 3 << 30:
-        raise paths.ReadBoundary("分层证据超过工作台文件大小上限")
+        raise paths.ReadBoundary("剪辑或混音证据超过工作台文件大小上限")
     return observed
 
 
+def editorial_mix_observation(root, revision):
+    """Observe pins in bounded canonical receipts; this does not approve a mix."""
+    base = "output/production/director/editorial_mixes"
+    try:
+        paths.checked(root, base, directory=True)
+    except FileNotFoundError:
+        return []
+    plan = saved_plan(root, revision)
+    if not plan or plan.get("director_phase") != "video":
+        return []
+    pid = plan["plan_id"]
+    try:
+        folder, _ = paths.checked(root, f"{base}/{pid}", directory=True)
+    except FileNotFoundError:
+        return []
+    from ai_studio.core.production import editorial_mix, pipeline
+    pins = set()
+    for member in paths.children(folder, limit=64):
+        if member.suffix != ".json" or not _hash(member.stem):
+            continue
+        try:
+            record, digest = paths.document(root, f"{base}/{pid}/{member.name}", limit=256 << 10)
+            if (digest != member.stem or pipeline._sha(pipeline._bytes(record)) != digest
+                    or record.get("kind") != editorial_mix.KIND or record.get("plan_id") != pid):
+                continue
+            spec = record["spec"]
+            cues, dialogue, picture = spec["cues"], record["approved_dialogue"], record.get("picture_files", [])
+            if any(not isinstance(group, list) for group in (cues, dialogue, picture)):
+                continue
+            pins.update(paths.relative(pin["path"]) for pin in [spec["mix"], *cues, *dialogue, *picture]
+                        if _hash(pin.get("sha256")))
+        except _ERRORS:
+            # Malformed receipts cannot become verified mixes. The existing
+            # production observer notices changes to their files themselves.
+            continue
+    return _input_versions(root, pins)
+
+
 def permit_layer_media(root, data, revision, relative, expected_sha):
-    """Never allow a draft, hashless request, or an unregistered/stale MKV."""
+    """Open only exact, current registered derived candidate media."""
     from ai_studio.core.production import pipeline
     from ai_studio.core.production.director_phase import _approved_review
     from ai_studio.core.production.layer_candidates import for_shot
-    match = _LAYER_MEDIA.fullmatch(relative)
+    editorial = _EDITORIAL_MEDIA.fullmatch(relative)
+    match = editorial or _LAYER_MEDIA.fullmatch(relative)
     if not match or not _hash(expected_sha):
         raise paths.ReadBoundary("正式分层视频预览需要明确的候选 SHA-256")
     try:
@@ -243,7 +321,8 @@ def permit_layer_media(root, data, revision, relative, expected_sha):
         attempts = pipeline._receipts(root, plan["plan_id"], sid)
         valid = for_shot(root, plan, row, attempts, observe=_observe_pin, only_layer=match[2])
         requested = {"path": relative, "sha256": expected_sha, "kind": "video"}
-        if not any(requested in (take["artifact"], take["layer"].get("preview")) for take in valid):
+        if not any((take["layer"].get("kind") == _EDITORIAL_KIND) == bool(editorial)
+                   and requested in (take["artifact"], take["layer"].get("preview")) for take in valid):
             raise paths.ReadBoundary("分层视频尚未登记或材料证据已经改变")
     except _ERRORS as exc:
         raise paths.ReadBoundary("正式分层视频证据不可核验") from exc
@@ -440,12 +519,17 @@ def production_view(root, data, shots, media, flow, storyboard, frozen, problems
                             projected = {"type": "production", "id": take["attempt_id"], "stage": "video",
                                          "attempt_id": take["attempt_id"], "shot_id": sid, "plan_id": pid,
                                          "status": "needs_human_qc", "path": artifact["path"],
-                                         "sha256": artifact["sha256"], "route_id": take["route_id"], "layer": layer}
+                                         "sha256": artifact["sha256"], "route_id": take["route_id"],
+                                         "layer": _derived_view(layer)}
+                            if layer.get("kind") == _EDITORIAL_KIND:
+                                projected["candidate_kind"] = _EDITORIAL_KIND
                             rows.append(projected)
                             if take is preferred:
                                 latest = projected
                     if latest and "layer" in latest:
                         shot["layer"] = latest["layer"]
+                        if latest.get("candidate_kind") == _EDITORIAL_KIND:
+                            shot["candidate_kind"] = _EDITORIAL_KIND
                     if latest and latest["path"]:
                         shot.pop("adoption", None)
                         shot.update(attempt_id=latest["attempt_id"], candidate={
@@ -517,7 +601,7 @@ def production_view(root, data, shots, media, flow, storyboard, frozen, problems
         for row in visual["shots"]:
             card = cards[row["shot_id"]]
             row.update({key: card[key] for key in ("attempt_id", "candidate", "adoption", "layer", "attempt_count",
-                        "candidate_status", "candidate_reason") if key in card})
+                        "candidate_status", "candidate_reason", "candidate_kind") if key in card})
         flow["status"] = result["status"]
     result["unresolved_attempts"] = unresolved
     for item in unresolved:

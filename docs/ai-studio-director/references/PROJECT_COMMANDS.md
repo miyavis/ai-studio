@@ -33,6 +33,21 @@ python -m ai_studio.cli.production PROJECT resume RUN_ID
 
 `layer-plan` 冻结原生候选、已批准图层/遮罩和实际帧窗；`layer-apply` 生成独立无损候选和凭据。用 `layer-promote SHOT ORIGINAL_ATTEMPT LAYER_ID --sha256 LAYER_SHA` 登记当期 Pika/I2V 候选，返回供 `episode-qc` 和选片使用的新 `attempt_id`；这不会创建远端作业或视觉 GO。仅审查返回的实际剪辑帧区间，用新 ID 和该文件 SHA 完成双审后才可正式合成。原生底片及历史审核原样保留，旧无合成凭据稿不能登记。
 
+### 漫剧完整编辑替换与整轨混音（开发中的新入口）
+
+局部分层无法自然保留原机位或表现时，明确获得导演创作授权后可以登记独立完整编辑稿。原镜、计划、原生收据和其他镜头保持不变，不冒充原生 GPU 结果或固定遮罩修复。
+
+```shell
+python -m ai_studio.cli.production PROJECT editorial-register SHOT ORIGINAL_ATTEMPT PLAN_ID --spec EDITORIAL_JSON
+python -m ai_studio.cli.production PROJECT video-visual-review SHOT EDITORIAL_ATTEMPT --sha256 EDITORIAL_SHA --notes MAIN_OBSERVATION --independent-notes INDEPENDENT_OBSERVATION
+python -m ai_studio.cli.production PROJECT mix-register PLAN_ID --selection SELECTION_JSON --spec MIX_JSON
+python -m ai_studio.cli.production PROJECT compose PLAN_ID --selection SELECTION_JSON --mix-id MIX_ID --destination output/新的正式成片.mp4
+```
+
+- `EDITORIAL_JSON` 指明具体改动及偏离原摄影计划之处（reason）、真实创作授权说明（authorization）、独立新视频（artifact: path/sha256）及显式来源（sources，每项 role/path/sha256；role 为 source-media、edit-recipe 或 job-history）。来源均为工程内真实可核对文件；本地留存的原作业记录不等同现行原生作业或远端实时校验。候选精确达到当前镜头保留帧数、画幅和24fps，静音且完整解码；登记后仍待实际逐镜和独立视觉复审，不自动 GO，也不替代口型、连贯或整集质检。
+- `MIX_JSON` 记录工程内实际 48kHz 双声道 PCM WAV（mix: path/sha256）、原创/授权音乐与音效时间窗（cues: kind/path/sha256/rights/start_frame/end_frame）、当前逐镜批准对白来源（dialogue: shot_id/sha256/start_sample/pan，start_sample 相对于本镜；pan 为 stereo、left 或 right），以及真实主审核和独立听审（review: listened/reviewer/notes/independent_listener/independent_notes）。须已选齐全部视觉 GO，使用实际批准的器乐（如工程要求），共同核对对白、音效、声像、静默、混音峰值及精确时长；人工来源申明不是机器重新混音的证明，禁止虚构试听。混音登记与当前计划及准确选片绑定，不修改冻结 project.json。
+- 合成显式提供返回的 MIX_ID。非草片结果仅使用一次所选完整混音，不重复叠入对白或曲目；已启用原有正式分轨配乐的工程不得绕过原音轨门禁。任何素材、选片或计划改变均须重新核验。旧流程仍可按原入口运行，工作台保持只读。
+
 ### 独立终验记录
 
 `workbench_status PROJECT status --summary` 与导演台使用同一份工程快照。`category` 区分 `mv`、`short`、`comic`。小短片保持 `kind=mv`。`delivery.formal_status` 分为 `none`、`historical`、`blocked`、`needs_recompose`、`composed` 和 `accepted`。只有当前正式合成与独立 GO 绑定才为 `accepted`。`preview_status` 只描述样片文件，`independent_status` 描述独立记录核验，两者均不能单独证明当前作品已交付。
