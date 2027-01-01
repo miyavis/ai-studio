@@ -9,6 +9,7 @@ from ai_studio.core.asset_tasks.flows.intent import flow_intent
 from ai_studio.core.music import selected_track
 from ai_studio.core.music.storage import sha_object
 from ai_studio.core.production.director_phase import settings
+from ai_studio.core.comfy.h3_grid import DIRECTOR_MIN_EDIT_SECONDS, uses_director_h3_timing
 from ai_studio.core.project.director_init import _read, _parse
 from . import library
 
@@ -61,13 +62,14 @@ def _shot_windows(project):
                  and all(isinstance(s,dict) and type(s.get("shot_id")) is int and s["shot_id"]>0 for s in shots),
                  "声音时间轴需要 1～150 个明确正整数镜号；长片按集拆分")
     rows = {}
+    minimum = DIRECTOR_MIN_EDIT_SECONDS if uses_director_h3_timing(project) else 4
     position = Decimal(0)
     def tick(t):
         return int((t*FPS).to_integral_value(rounding=ROUND_HALF_UP))* (RATE//FPS)
     for shot in sorted(shots,key=lambda s:s["shot_id"]):
         sid = shot["shot_id"]
         duration = _time(shot.get("duration"),f"镜 {sid} 时长")
-        storage.fail(sid not in rows and 4<=duration<=15,"声音时间轴须镜号唯一、每镜 4～15 秒")
+        storage.fail(sid not in rows and minimum<=duration<=15,f"声音时间轴须镜号唯一、每镜 {minimum}～15 秒")
         begin,end = tick(position),tick(position+duration)
         rows[sid] = {"shot_id":sid,"start_sample":begin,"end_sample":end}
         position += duration

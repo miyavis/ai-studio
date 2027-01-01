@@ -25,7 +25,7 @@ def main(argv=None):
   漫剧后期：animatic episode-qc layer-plan layer-apply layer-promote
              editorial-register mix-register
   静帧增强：upscale-plan upscale-render upscale-recover upscale-qc upscale-finish
-  研究/交付：forecast-benchmark finish compose
+  研究/交付：forecast-benchmark finish compose audience-review
 
 查看精确参数：python -m ai_studio.cli.production PROJECT COMMAND --help
 Agent 续作先读取 workbench_status PROJECT status --summary；不重复提交。
@@ -198,9 +198,14 @@ Agent 续作先读取 workbench_status PROJECT status --summary；不重复提�
     visual.add_argument("--notes", required=True, help="主审核实际观察")
     visual.add_argument("--independent-notes", required=True, help="独立复审实际观察")
     visual.add_argument("--exit-state", help="可选，实际剪出帧的接戏状态 JSON 对象")
+    audience = commands.add_parser("audience-review", description="只读定位整片节奏和声音复看点，不写入验收")
+    audience.add_argument("--export-id", help="指定当前工程对应的正式母版收据 ID；省略时只读分镜")
     args = parser.parse_args(argv)
     try:
-        if args.command == "video-visual-review":
+        if args.command == "audience-review":
+            from ai_studio.core.production.audience import review
+            res = review(args.project, args.export_id)
+        elif args.command == "video-visual-review":
             from ai_studio.core.production.visual_review import record_go
             observed = json.loads(args.exit_state) if args.exit_state is not None else None
             if args.exit_state is not None and not isinstance(observed, dict):

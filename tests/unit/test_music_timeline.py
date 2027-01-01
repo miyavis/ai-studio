@@ -98,6 +98,7 @@ class MusicTimelineModelTests(unittest.TestCase):
         p = _project()
         p["music"]["duration"] = 90
         self.assertEqual(15, compile_timeline(p, _track())["duration_seconds"])
+
         p["music"]["source_file"] = "output/old-song.flac"
         with self.assertRaisesRegex(TimelineError, "source_file"):
             compile_timeline(p, _track())
@@ -108,6 +109,21 @@ class MusicTimelineModelTests(unittest.TestCase):
         self.assertEqual(15, compile_timeline(p, _track())["duration_seconds"])
         with self.assertRaisesRegex(TimelineError, "flow.audio"):
             compile_timeline(p, {**_track(), "sha256": "d" * 64})
+
+    def test_short_director_shots_keep_exact_music_cuts(self):
+        p = _project()
+        baseline = compile_timeline(p, _track())
+        p["production"]["director"] = {"schema_version": 1, "phase": "stills",
+                                         "video_workflow": "h3-director-i2v"}
+        self.assertEqual(compile_timeline(p, _track()), baseline)
+        for shot, seconds in zip(p["shots"], (10.5, 1.5, 3)):
+            shot["duration"] = seconds
+        result = compile_timeline(p, _track())
+        self.assertEqual([36, 72, 252], [shot["frames"] for shot in result["shots"]])
+        self.assertEqual([0, 36, 108], [shot["start_frame"] for shot in result["shots"]])
+        p["shots"][1]["duration"] = 1.49
+        with self.assertRaisesRegex(TimelineError, "1.5"):
+            compile_timeline(p, _track())
 
     def test_legacy_audio_mirror_requires_explicit_identical_approved_full_window(self):
         p = _project()

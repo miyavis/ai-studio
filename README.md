@@ -1,6 +1,6 @@
 # AI 漫剧 / 音乐 MV 导演生产工作室
 
-> 适用于 AI Studio 0.15.5
+> 适用于 AI Studio 0.15.6
 
 > 工作台仅供查看。MV、小短片和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。旧工作台写入及派发执行兼容已退役；历史工程及回执仅供读取，续作通过正式 CLI 核对并迁移原有证据，不重投未确认作业。
 
@@ -8,7 +8,9 @@
 
 MV、小短片和漫剧共用[表演和跨镜状态](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#表演和跨镜状态)。关键镜可对齐歌曲标记、安排同一时刻的主动作与听者反应。续作直接核对已有质检凭据里的剪出帧观察，不增加制作阶段。
 
-MV 与漫剧共享带节拍标记的表演和跨镜状态；漫剧正式视觉与交付、跨计划复用、字幕和中断恢复仍须真实证据。历史版本、测试数量及未实测范围见 [CHANGELOG.md](CHANGELOG.md)，不把旧版本实测当成当前成片验收。
+**按成片节奏拆镜。** 正式导演 H3 流程支持 24 fps 下 1.5–15 秒剪辑时槽。例如一个 1.5 秒的反应镜只保留 36 帧，模型仍生成 107 帧。I2V 和 Pika 把关键动作安排在保留段，FL2VA 在整段取样并保留首尾帧。短切不会等比例降低推理成本，台词和演唱必须放得进剪辑时槽。
+
+**独立看完整片，再定位问题。** Agent 可用只读 `audience-review` 检查分镜，或指定正式母版复核切点和近静音区间。漫剧重点看冲突与人物反应，MV 核对乐句和画面变化，小短片关注微动、转场与留白。对白空档不等于静音，后期换轨版需另行核听。报告不修改生产进度或代替人工验收。详见[整片审片与剪辑](docs/ai-studio-director/references/PROJECT_COMMANDS.md#整片审片与剪辑)和 [CHANGELOG.md](CHANGELOG.md)。
 
 先读 [制作 SKILL](docs/ai-studio-director/SKILL.md)（[安装说明](docs/ai-studio-director/README.md)）。常用授权及各领域命令只在 [项目命令参考](docs/ai-studio-director/references/PROJECT_COMMANDS.md) 维护；详细审批、模型和恢复门禁参见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)，参数见 [导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md)。
 
@@ -164,6 +166,7 @@ python scripts/test_suite.py full --timings        # 全部测试与模块耗时
 无 GPU / ComfyUI 的环境会跳过依赖真实服务的用例。
 
 - 制作 SKILL（文首）：`docs/ai-studio-director/` 是完整可安装目录，涵盖 MV 与漫剧主线、用户授权、验收与交付、按需 references/examples 及许可。现行主技能及按需参考只在该目录中维护。
+- [整片审片与剪辑](docs/ai-studio-director/references/PROJECT_COMMANDS.md#整片审片与剪辑)：漫剧检查表演与冲突，MV 对照真实乐句，小短片复看微动与留白。导演流程支持短切，审片建议不改变生产状态。
 - [技能安装与使用](docs/ai-studio-director/README.md)：独立技能安装、真实运行前提及按需参考。
 - [后续方案](docs/ROADMAP.md)：仓库唯一权威研发规划；技能中的后续方案是便携节选。
 - [视觉导演工作流](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)：正式导演环境、对白、资产、路由、审批、质检、恢复、超分及实机验收范围。

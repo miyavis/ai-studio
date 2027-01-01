@@ -1,8 +1,14 @@
 # AI Studio 当前项目命令及模型候选
 
-> 适用于 AI Studio 0.15.5
+> 适用于 AI Studio 0.15.6
 
 此文件是授权、音乐、声音及后期命令的唯一现行详细参考（仓库 README 仅导览），不包含软件。请使用包内 [制作 SKILL](../SKILL.md) 与实际所装版本 `--help`；旧版信息不代表新功能已部署或模型许可。
+
+## 整片审片与剪辑
+
+- 分镜阶段运行 `python -m ai_studio.cli.production PROJECT audience-review`。只读当前工程，不重建生产计划。时间以秒计，帧窗左闭右开。首尾镜、连续至少四个等长镜、漫剧连续五镜同场或至少十秒的对白窗空档、MV 镜内音乐标记、小短片相邻切点均为复看建议，允许有意重复和静默。对白窗缺失时不推断停顿。
+- 整片先独立盲看，再加 `--export-id 完整导出ID`。核对冻结计划、当前工程摘要、选片和母版文件后，用本地 FFmpeg 检查母版第一音轨，标出全声道低于 −50 dBFS 持续至少 0.8 秒的区间。`unavailable` 表示未测成，`advisory` 仅供定位。后期换轨版、预览和平台上传版需按具体文件另行核听。命令不登记 GO、不触发生成，工作台不自动执行。
+- 显式启用导演 I2V、FL2VA 或 Pika 工作流时，24 fps 下可安排 1.5–15 秒的剪辑时槽。例：2 秒反应镜留 48 帧，按至少 96 帧请求并对齐至 107 帧。I2V/Pika 把关键动作放在保留段内；FL2VA 保留首尾并在全段取样，复看短切是否过快。对白、口型、演唱、动作节拍必须在实际保留段成立。短切不节约生成成本，不能用超出的生成帧填补对白。修改已冻结的镜长须走既有重新规划和审批流程。
 
 ## 统一 Agent 委托生产
 
@@ -94,7 +100,7 @@ python -m ai_studio.cli.music <工程> status
 
 ### 音乐时间轴
 
-`production.timeline.mode = "music"`，工程有固定歌曲定稿后用 `production.flow.sections` 划分歌曲段落；`production.timeline.markers` 用于节拍/小节/乐句标记，`phrases`、`captions` 单独声明，歌词与镜头不强制一对一。按实际定稿的时长编排 shots；24fps、当前 H3 镜头 4–15s，按半开帧区间统一计算切点，不自动变速或补全音轨。可使用下面的受控本地分析生成待核听的节拍/歌词草案，不自动批准。
+`production.timeline.mode = "music"`，工程有固定歌曲定稿后用 `production.flow.sections` 划分歌曲段落；`production.timeline.markers` 用于节拍/小节/乐句标记，`phrases`、`captions` 单独声明，歌词与镜头不强制一对一。按实际定稿的时长编排 shots；24fps、正式导演 H3 剪辑时槽 1.5–15s，其他 H3 入口 4–15s，按半开帧区间统一计算切点，不自动变速或补全音轨。可使用下面的受控本地分析生成待核听的节拍/歌词草案，不自动批准。
 
 ```powershell
 python -m ai_studio.cli.mv_timeline <工程> plan

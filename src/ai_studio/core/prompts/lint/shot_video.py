@@ -1,7 +1,7 @@
 """Check assembled video prompts against the selected backend and supplied references."""
 from __future__ import annotations
 
-from ai_studio.core.comfy.h3_grid import snap_h3_frames
+from ai_studio.core.comfy.h3_grid import director_render_frames, snap_h3_frames, uses_director_h3_timing
 from ai_studio.core.prompts.h3 import (
     _timeline_body,
     build_fl2va_prompt,
@@ -39,9 +39,12 @@ def check_h3_prompt(findings, ctx, item):
         and str(ctx.video_mode or "").lower() != "i2va"
     )
     comp = first_frame_clause(item.keyframe)
+    director = uses_director_h3_timing(ctx.raw)
     if fl2va:
         clip_duration = float(item.raw.get("duration") or H3_MIN_SEC)
-        prompt_frames = snap_h3_frames(round(clip_duration * ctx.fps))
+        requested_frames = ctx.edit_frames.get(item.sid, round(clip_duration * ctx.fps))
+        prompt_frames = (director_render_frames(requested_frames) if director
+                         else snap_h3_frames(requested_frames))
         visual_only = ctx.production_kind == "mv" and ctx.raw.get("mv_frame_mode") == "fl2va"
         assembled_h3 = build_fl2va_prompt(
             shot_motion,
@@ -84,6 +87,10 @@ def check_h3_prompt(findings, ctx, item):
                 "缺少从首帧到尾帧的连续动作 / 运镜描述",
             )
     elif pika_ref2va:
+        clip_duration = float(item.raw.get("duration") or H3_MIN_SEC)
+        if director:
+            edit_frames = ctx.edit_frames.get(item.sid, round(clip_duration * ctx.fps))
+            clip_duration = director_render_frames(edit_frames) / ctx.fps
         assembled_h3 = build_pika_ref2va_prompt(
             shot_motion,
             shot_project,
@@ -95,7 +102,7 @@ def check_h3_prompt(findings, ctx, item):
             onscreen_speaker=onscreen_spk,
             subject_visible=subject_visible,
             composition=comp,
-            duration=float(item.raw.get("duration") or H3_MIN_SEC),
+            duration=clip_duration,
             **pika_audio,
         )
         ref2va_sections = re.findall(

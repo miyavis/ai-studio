@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from ai_studio.core.comfy.h3_grid import director_edit_frames
 from ai_studio.core.prompts.h3 import (DEFAULT_MUSIC, DEFAULT_SOUNDSCAPE, ShotCast, pika_planned_relations,
                          resolve_shot_cast)
 from .text import song_timed_lines
@@ -16,6 +17,7 @@ class ProjectContext:
     soundscape: str
     music_desc: str
     plans: dict
+    edit_frames: dict
     measured: dict
     sung_lines: set[str]
     fps: int
@@ -29,6 +31,7 @@ class ProjectContext:
                      voice_presets, language):
         return cls(
             raw=project,
+            edit_frames=director_edit_frames(project, fps),
             style=str(project.get("style_suffix") or ""),
             negative=str(project.get("negative_prompt") or ""),
             anchor=str(project.get("character_anchor") or ""),

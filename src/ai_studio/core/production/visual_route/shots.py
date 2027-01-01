@@ -6,6 +6,7 @@ import math
 from pathlib import PureWindowsPath
 import re
 
+from ai_studio.core.comfy.h3_grid import DIRECTOR_MIN_EDIT_SECONDS, uses_director_h3_timing
 from .graph import _CONTROL_SCALARS
 from .inputs import _canonical, _contained, _need, _number, _obj, _text
 
@@ -51,6 +52,9 @@ def _timing(project, shot, prod, settings):
         return int((t * Decimal(str(fps))).to_integral_value(rounding=ROUND_HALF_UP))
     begin, end = frame(start), frame(start + Decimal(str(duration)))
     _need(end > begin, "shot shorter than one frame at project fps")
+    if uses_director_h3_timing(project):
+        _need(duration >= DIRECTOR_MIN_EDIT_SECONDS and end - begin >= DIRECTOR_MIN_EDIT_SECONDS * fps,
+              "导演 H3 剪辑时槽不得短于 1.5 秒")
     result = {"duration": duration, "fps": fps, "start_frame": begin, "end_frame": end, "frames": end - begin}
     # Only annotate supplied editorial points. Never infer beats or open a soundtrack.
     markers = _obj(prod.get("timeline", {}), "production.timeline").get("markers", [])

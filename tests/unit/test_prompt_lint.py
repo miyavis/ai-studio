@@ -106,6 +106,27 @@ class ParameterGateTests(unittest.TestCase):
         p = project(shots=[shot(1, duration=3.0)])
         self.assertIn("h3_duration_out_of_range", ids(lint_project(p)))
 
+    def test_director_short_cut_is_distinct_from_the_generation_limit(self):
+        production = {"enabled": True, "kind": "comic", "director": {
+            "schema_version": 1, "phase": "stills", "video_workflow": "pika-dialogue-take"}}
+        for seconds in (1.5, 3):
+            p = project(shots=[shot(1, duration=seconds)], production=production)
+            self.assertNotIn("h3_duration_out_of_range", ids(lint_project(p)))
+        for seconds in (1.49, 15.1):
+            p = project(shots=[shot(1, duration=seconds)], production=production)
+            self.assertIn("h3_duration_out_of_range", ids(lint_project(p)))
+
+    def test_director_short_music_slice_is_only_partial_pika_reference(self):
+        from ai_studio.core.prompts.h3.pika_intent import pika_planned_relations
+        p = project(shots=[shot(1, duration=39 / 24), shot(2, duration=5)])
+        self.assertEqual(pika_planned_relations(p, "mv")[1], "fully_copy")
+        p["production"] = {"enabled": True, "kind": "mv", "director": {
+            "schema_version": 1, "phase": "stills", "video_workflow": "pika-dialogue-take"}}
+        self.assertEqual(pika_planned_relations(p, "mv")[1], "partially_copy")
+        # 36.4 + 107.4 rounds to 144. The second slot uses 108 frames, not 107.
+        p["shots"] = [shot(1, duration=36.4 / 24), shot(2, duration=107.4 / 24)]
+        self.assertEqual(pika_planned_relations(p, "mv")[2], "partially_copy")
+
     def test_shot_above_official_h3_maximum_is_rejected(self):
         p = project(shots=[shot(1, duration=16.0)])
         self.assertIn("h3_duration_out_of_range", ids(lint_project(p)))

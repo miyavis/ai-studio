@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ai_studio.core.asset_tasks.ledger import storage
+from ai_studio.core.comfy.h3_grid import DIRECTOR_MIN_EDIT_SECONDS, uses_director_h3_timing
 from ai_studio.core.director.dialogue import normalize_dialogue, _verify_audio
 from ai_studio.core.music import comfy_api, storage as audio_store
 from ai_studio.core.music.graphs import validate_live
@@ -51,7 +52,8 @@ def _context(project_dir, sid):
                      "画内对白 speaker 必须是本镜可见 cast")
     voice_graph.text(shot.get("narration"), "narration")
     length = shot.get("duration")
-    storage.fail(type(length) in (int, float) and 4 <= length <= 15, "对白镜头时长须在 4～15 秒")
+    minimum = DIRECTOR_MIN_EDIT_SECONDS if uses_director_h3_timing(project) else 4
+    storage.fail(type(length) in (int, float) and minimum <= length <= 15, f"对白镜头时长须在 {minimum}～15 秒")
     return root, raw, project, shot, draft
 
 

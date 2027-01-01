@@ -16,7 +16,7 @@ from PIL import Image, ImageOps
 
 from ai_studio.core.asset_tasks.gate import _regular, _safe_image_path, load_project, require_legacy_asset_tasks_safe
 from ai_studio.core.media.publication import publish_tree
-from ai_studio.core.comfy.h3_grid import H3_MAX_FRAMES, snap_h3_frames
+from ai_studio.core.comfy.h3_grid import H3_MAX_FRAMES, director_render_frames, snap_h3_frames
 from ai_studio.core.director.dialogue import _AUDIO_FORMATS, plan_dialogue
 from .video_graph import _pika_ref_item, _pika_audio_item
 
@@ -280,7 +280,8 @@ def _build_packet(root, project, project_sha256, sid, editor, route):
     frames=Decimal(editor['timing']['frames']) if editor is not None else duration*FPS
     _require(frames==frames.to_integral_value() and 2<=frames<=H3_MAX_FRAMES,
              '镜头时长须落在 24 fps 的整帧，且在 H3 机位上限内')
-    rendered=snap_h3_frames(int(frames))
+    rendered=director_render_frames(int(frames)) if editor is not None else snap_h3_frames(int(frames))
+    _require(editor is None or rendered == route['render_frames'], '渲染帧数与批准的导演路线不一致')
     _require(rendered<=H3_MAX_FRAMES,'该长度不能在 H3 帧格内完整渲染')
     image_rel = editor['source']['path'] if editor is not None else 'keyframes/%03d.png'%sid
     image_path=root/_safe_image_path(root,image_rel)

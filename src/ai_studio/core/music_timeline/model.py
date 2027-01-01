@@ -5,7 +5,7 @@ from bisect import bisect_left, bisect_right
 from decimal import Decimal, ROUND_HALF_UP
 
 from ai_studio.core.asset_tasks.ledger import storage
-from ai_studio.core.comfy.h3_grid import H3_MAX_FRAMES
+from ai_studio.core.comfy.h3_grid import DIRECTOR_MIN_EDIT_SECONDS, H3_MAX_FRAMES, uses_director_h3_timing
 
 
 _MAX_SECONDS = 86400
@@ -104,15 +104,16 @@ def _shots(project, fps, total_frames):
           and len(set(ids)) == len(ids), "镜号必须为唯一的正整数")
     time = Decimal(0)
     windows, draft = [], []
+    minimum = DIRECTOR_MIN_EDIT_SECONDS if uses_director_h3_timing(project) else 4
     for shot in sorted(shots, key=lambda row: row["shot_id"]):
         sid = shot["shot_id"]
         duration = _seconds(shot.get("duration"), f"镜头 {sid} 时长", positive=True)
-        _need(4 <= duration <= 15, f"镜头 {sid} 的 H3 导演时槽须在 4～15 秒")
+        _need(minimum <= duration <= 15, f"镜头 {sid} 的 H3 导演剪辑时槽须在 {minimum:g}～15 秒")
         begin = _ticks(time, fps)
         time += duration
         end = _ticks(time, fps)
-        _need(fps * 4 <= end - begin <= min(H3_MAX_FRAMES, fps * 15),
-              f"镜头 {sid} 的帧时槽超出此帧率的 H3 生成范围")
+        _need(fps * minimum <= end - begin <= min(H3_MAX_FRAMES, fps * 15),
+              f"镜头 {sid} 的帧时槽超出此帧率的 H3 剪辑范围")
         windows.append({"shot_id": sid, **_window(begin, end, fps)})
         draft.append({"shot_id": sid, "duration_seconds": float(duration)})
     _need(windows[-1]["end_frame"] == total_frames,

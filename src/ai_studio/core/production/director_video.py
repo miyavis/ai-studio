@@ -7,7 +7,9 @@ import json
 from pathlib import Path
 from ai_studio.paths import REPO_ROOT
 
-from ai_studio.core.comfy.h3_grid import H3_MAX_FRAMES, snap_h3_frames
+from ai_studio.core.comfy.h3_grid import (
+    DIRECTOR_MIN_EDIT_SECONDS, H3_MAX_FRAMES, H3_MIN_GENERATION_FRAMES, director_render_frames,
+)
 from ai_studio.core.media.metadata import measured
 
 WORKFLOW_ID = "h3-director-i2v"
@@ -45,9 +47,9 @@ def compile_graph(data, spec, asset, shot, prod, timing, seed, *, tail=None):
     graph = json.loads(data)
     target_frames = timing["frames"]
     fps = timing["fps"]
-    frames = snap_h3_frames(target_frames)
-    _need(fps == 24 and 4 * fps <= target_frames <= 15 * fps and frames <= H3_MAX_FRAMES,
-          "导演 H3 需要 24fps、4–15 秒镜头，并满足 17k+5 生成帧格")
+    frames = director_render_frames(target_frames)
+    _need(fps == 24 and DIRECTOR_MIN_EDIT_SECONDS * fps <= target_frames <= 15 * fps and frames <= H3_MAX_FRAMES,
+          "导演 H3 需要 24fps、1.5–15 秒剪辑时槽，并满足 4–15 秒请求时长及 17k+5 生成帧格")
     width, height = asset["width"], asset["height"]
     _need(256 <= min(width, height) <= max(width, height) <= 1536
           and width % 32 == height % 32 == 0 and width * height <= 1_100_000,
@@ -108,9 +110,11 @@ def prepare_route(root, project, shot, st, settings, plan, source, camera, caps,
     backend = select_h3_backend(project)[0] if project.get("h3_backend") else None
     wid = settings["video_workflow"]
     pika_selected = wid == "pika-dialogue-take"
-    if prod["kind"] in ("comic", "mv") and not pika_selected and "drama" in st:
+    direct_motion = "drama" in st or timing["frames"] < H3_MIN_GENERATION_FRAMES
+    if prod["kind"] in ("comic", "mv") and not pika_selected and direct_motion:
         from ai_studio.core.director.drama import motion_prompt
-        shot = {**shot, "h3_motion_prompt": motion_prompt(shot, shot.get("h3_motion_prompt"), timing=timing)}
+        shot = {**shot, "h3_motion_prompt": motion_prompt(
+            shot, shot.get("h3_motion_prompt"), timing=timing, endpoints=wid == FL2VA_ID)}
     if backend is not None:
         r._need((backend == "pika_h3_ref2va") == pika_selected
                 and not (backend == "pi_h3_fl2va" and prod["kind"] == "comic" and wid != FL2VA_ID),
@@ -142,8 +146,8 @@ def prepare_route(root, project, shot, st, settings, plan, source, camera, caps,
         r._need(pika_selected, "当前路线不消费已批准口型参考；请明确选择 Pika 或设计画外音")
     if audio_guided or pika_selected:
         from ai_studio.core.comfy.runner import video_dialogue as take
-        r._need(timing["fps"] == 24 and 96 <= timing["frames"] <= 360,
-                "严格口型路线需要 24fps、4–15 秒镜头")
+        r._need(timing["fps"] == 24 and DIRECTOR_MIN_EDIT_SECONDS * 24 <= timing["frames"] <= 360,
+                "严格口型路线需要 24fps、1.5–15 秒剪辑时槽，仍按 H3 生成下限渲染")
         r._need(source["format"] == "PNG", "严格口型路线需审核通过的 PNG 首帧")
         if audio_guided:
             raw_path = design["audio"]["path"]
@@ -182,14 +186,14 @@ def prepare_route(root, project, shot, st, settings, plan, source, camera, caps,
         plan.update(status="ready", capability_status="manual_packet_preflight",
                     workflow_id="pika-dialogue-take", workflow_type="video", media_type="video",
                     workflow_sha256=template_sha, workflow_version="director-strict-take-lowvram8-v1" if lowvram else "director-strict-take-v1",
-                    render_mode="pika-dialogue-take", render_frames=snap_h3_frames(timing["frames"]),
+                    render_mode="pika-dialogue-take", render_frames=director_render_frames(timing["frames"]),
                     director_source=source, audio_guide=design if audio_guided else None,
                     opening_binding="approved-image-reference-not-pixel-exact",
                     next_step="批准视觉计划后显式 render；也可准备 Pika 包并核验人工运行的原作业")
         override = settings.get("video_overrides", {}).get(str(shot["shot_id"]), _carry_recipe)
         if override is not None:
             plan["pika_recipe_override"] = override
-        if "drama" in st:
+        if direct_motion:
             from ai_studio.core.director.drama import motion_prompt
             motion_prompt(shot, (override or {}).get("motion", shot.get("h3_motion_prompt")), timing=timing)
         # Manual packet generation and verification dispatch no unreviewed

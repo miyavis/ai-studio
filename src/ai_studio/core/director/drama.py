@@ -4,6 +4,7 @@ Checks discrete declarations and approved reference pins, never biometric identi
 """
 from __future__ import annotations
 
+from ai_studio.core.comfy.h3_grid import H3_MIN_GENERATION_FRAMES, director_render_frames
 from .continuity import _object, _text
 
 _FIELDS = {"group", "looks", "entry", "exit", "beats", "changes", "expected_cut"}
@@ -65,7 +66,7 @@ def _cue_offset(label, timing):
     return offsets[0]
 
 
-def direction(shot, *, motion=False, timing=None):
+def direction(shot, *, motion=False, timing=None, phase_frames=None):
     d = parse(shot)
     if not d:
         return ""
@@ -84,7 +85,7 @@ def direction(shot, *, motion=False, timing=None):
                 if offset <= previous or (i and offset == 0):
                     raise ValueError("表演标记须按时间递增，同步反应请用 also")
                 # Keep precise frames in route.timing. H3 takes natural motion cues.
-                phase = offset * len(phases) // timing["frames"]
+                phase = offset * len(phases) // (phase_frames or timing["frames"])
                 if phase != last_phase:
                     prefix = phases[phase] + ", "
                 previous, last_phase = offset, phase
@@ -112,8 +113,23 @@ def direction(shot, *, motion=False, timing=None):
     return result
 
 
-def motion_prompt(shot, base, *, timing=None):
-    extra = direction(shot, motion=True, timing=timing)
+def motion_prompt(shot, base, *, timing=None, endpoints=False):
+    cue = ""
+    rendered = None
+    if timing and timing.get("fps") == 24 and timing.get("frames", H3_MIN_GENERATION_FRAMES) < H3_MIN_GENERATION_FRAMES:
+        # FL2VA is sampled across the whole take. Other routes retain a prefix.
+        if endpoints:
+            cue = ("Use one smooth, economical movement from the first frame to the last. "
+                   "Avoid extra action or a second camera move during this short transition.")
+        else:
+            rendered = director_render_frames(timing["frames"])
+            portion = timing["frames"] / rendered
+            window = "opening third" if portion < .5 else "first half" if portion < 2/3 else "first two thirds"
+            cue = (f"Make the key visual beat readable in the {window}. "
+                   "Continue naturally afterward without a new action.")
+    extra = direction(shot, motion=True, timing=timing, phase_frames=rendered)
+    if cue:
+        extra = (cue + " " + extra).strip()
     if not extra:
         return base
     if not isinstance(base, str) or not base.strip() or len(base) + len(extra) + 1 > 8192:

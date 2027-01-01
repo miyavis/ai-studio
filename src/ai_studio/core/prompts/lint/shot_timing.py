@@ -1,7 +1,8 @@
 """Check shot timing, frame alignment and existing dialogue durations."""
 from __future__ import annotations
 
-from ai_studio.core.comfy.h3_grid import snap_h3_frames, snap_h3_frames_nearest
+from ai_studio.core.comfy.h3_grid import (DIRECTOR_MIN_EDIT_SECONDS, director_render_frames,
+                                        snap_h3_frames, snap_h3_frames_nearest, uses_director_h3_timing)
 from .diagnostics import _add
 from .rules import H3_MAX_SEC, H3_MIN_SEC, LINE_TAIL_TOLERANCE_SEC, SLOW_RATE_RE
 from .text import _estimate_speech_seconds, normalize_speaker_label, speaker_native_language
@@ -10,15 +11,20 @@ from .text import _estimate_speech_seconds, normalize_speaker_label, speaker_nat
 def check_timing(findings, ctx, item, ceil_timing):
     if "duration" in item.raw and item.raw["duration"] is not None:
         dur = float(item.raw["duration"])
-        if dur < H3_MIN_SEC or dur > H3_MAX_SEC:
+        director = uses_director_h3_timing(ctx.raw)
+        minimum = DIRECTOR_MIN_EDIT_SECONDS if director else H3_MIN_SEC
+        if dur < minimum or dur > H3_MAX_SEC:
             _add(
                 findings,
                 "h3_duration_out_of_range",
                 f"shots[{item.sid}].duration",
-                f"{dur:.2f}s 超出官方 {H3_MIN_SEC:.0f}-{H3_MAX_SEC:.0f}s",
+                (f"{dur:.2f}s 超出导演剪辑时槽 {minimum:g}-{H3_MAX_SEC:g}s" if director else
+                 f"{dur:.2f}s 超出官方 {H3_MIN_SEC:.0f}-{H3_MAX_SEC:.0f}s"),
             )
-        requested = int(round(dur * ctx.fps))
-        if ceil_timing:
+        requested = ctx.edit_frames.get(item.sid, round(dur * ctx.fps))
+        if director:
+            snapped = director_render_frames(requested)
+        elif ceil_timing:
             snapped = snap_h3_frames(requested)  # 画内原生对白与 FL2VA 使用向上吸附
         else:
             snapped = snap_h3_frames_nearest(requested)

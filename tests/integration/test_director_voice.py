@@ -76,6 +76,20 @@ class VoiceTests(unittest.TestCase):
         self.api.capabilities.return_value = caps()
         self.audio = silence()
 
+    def test_director_short_reaction_shares_voice_and_mix_edit_window(self):
+        from ai_studio.core.soundtrack.timeline import _shot_windows
+        data = json.loads(self.project.read_bytes())
+        data["shots"][0]["duration"] = 1.5
+        self.project.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(voice._context(self.root, 1)[3]["duration"], 1.5)
+        self.assertEqual(_shot_windows(data)[2], 72000)
+        data["shots"][0]["duration"] = 1.49
+        self.project.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            voice._context(self.root, 1)
+        with self.assertRaises(ValueError):
+            _shot_windows(data)
+
     def config(self, mode):
         (self.model / "config.json").write_text(json.dumps({
             "model_type": "qwen3_tts", "tts_model_size": "1b7", "tts_model_type": mode}))

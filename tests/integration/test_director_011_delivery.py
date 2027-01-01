@@ -469,6 +469,40 @@ class DirectorEndToEnd(unittest.TestCase):
                  "--destination", "output/not-published.mp4", success=False)
         self.assertFalse((self.root / "output/not-published.mp4").exists())
 
+    def test_mv_short_cuts_render_full_h3_minimum_and_compose_exact_frames(self):
+        self.init("mv", {"title":"Short cuts", "music":{"lyrics":"[Instrumental]","duration":4.5},
+                         "production":{"flow":{"sections":[{"id":"a","start_seconds":0,"end_seconds":4.5}]}},
+                         "shots":[self.shot(1) | {"duration":1.5}, self.shot(2) | {"duration":3}]})
+        self.audio("music.wav", 4.5, mode="instrumental")
+        timeline = plan_timeline(self.root)
+        approve_timeline(self.root, timeline["timeline_id"])
+        self.render_stills_then_advance()
+        plan, picks = self.render_videos()
+        routes = [row["route"] for row in plan["shots"]]
+        self.assertEqual([36, 72], [route["timing"]["frames"] for route in routes])
+        self.assertEqual([107, 107], [route["render_frames"] for route in routes])
+        out = self.cli("compose", plan["plan_id"], "--selection", dump(picks), "--destination", "output/short-cuts.mp4")
+        self.assertEqual(out["frames"], 108)
+        report = self.cli("audience-review", "--export-id", out["export_id"])
+        self.assertEqual(report["status"], "advisory")
+        self.assertEqual([c["planned_render_frames"] for c in report["cuts"]], [107, 107])
+        self.assertEqual([c["edit_frames"] for c in report["cuts"]], [36, 72])
+
+    def test_comic_short_fl2va_keeps_both_endpoints(self):
+        tail = self.root / "tail.png"
+        Image.new("RGB", (320, 256), "#cf4f69").save(tail)
+        shot = self.shot(1) | {"duration":1.5, "production":{"tail_frame":{
+            "path":tail.name,"approved":True,"sha256":bytes_sha(tail)}}}
+        self.init("comic", {"title":"Short endpoint", "h3_backend":"fl2va",
+                            "production":{"flow":{"scenes":[{"id":"s","shot_ids":[1]}]}}, "shots":[shot]})
+        self.render_stills_then_advance()
+        plan, picks = self.render_videos()
+        route = plan["shots"][0]["route"]
+        self.assertEqual((route["timing"]["frames"], route["render_frames"]), (36, 107))
+        self.approve_visuals(plan, picks)
+        out = self.cli("compose", plan["plan_id"], "--selection", dump(picks), "--destination", "output/short-fl2va.mp4")
+        self.assertEqual(out["frames"], 36)
+
     def test_formal_comic_requires_visual_go_but_draft_is_not_delivery(self):
         self.init("comic", {"title": "Visual gate", "music":{"duration":4,"lyrics":"[Instrumental]"}, "production": {"flow": {"scenes": [{"id": "s", "shot_ids": [1]}]}},
                             "shots": [self.shot(1)]})
@@ -617,3 +651,21 @@ class DirectorEndToEnd(unittest.TestCase):
         take_plan = self.cli("take-plan", 1)
         self.assertEqual(take_plan["mode"], "none")
         self.assertIsNone(take_plan["mouth_audio_input"])
+
+    def test_short_pika_packet_uses_approved_render_frames(self):
+        self.init("comic", {"title":"Short Pika", "h3_backend":"pika_h3_ref2va",
+                            "production":{"flow":{"scenes":[{"id":"s","shot_ids":[1]}]}},
+                            "shots":[self.shot(1) | {"duration":1.5}]})
+        self.render_stills_then_advance()
+        plan = self.plan_and_approve()
+        route = plan["shots"][0]["route"]
+        packet = self.cli("take-plan", 1)
+        self.assertEqual((packet["shot_frames"], packet["render_frames"]), (36, 107))
+        self.assertEqual(packet["render_frames"], route["render_frames"])
+        prepared = self.cli("take-prepare", 1, "--take-plan-id", packet["plan_id"])
+        graph = json.loads((self.root / prepared["bundle"] / "graph_api.json").read_text(encoding="utf-8"))
+        timeline = json.loads(graph["12"]["inputs"]["timeline_data"])
+        self.assertEqual(graph["12"]["inputs"]["total_frames"], 107)
+        self.assertEqual(timeline["totalFrames"], 107)
+        self.assertEqual(timeline["segments"][0]["frameCount"], 107)
+        self.assertIn("opening third", timeline["segments"][0]["prompt"])

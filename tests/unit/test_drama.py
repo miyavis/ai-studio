@@ -65,6 +65,17 @@ class DramaTests(unittest.TestCase):
             beat["also"] = {actor: "blinks"}
             self.assertRaises(ValueError, drama.parse, shot)
 
+    def test_short_cut_motion_respects_retained_range_and_endpoints(self):
+        shot = self.actor(1, beats=[{"actor": "lin", "action": "turns", "marker": "turn"}])["shot"]
+        timing = {"fps": 24, "frames": 36, "markers": [{"label": "turn", "offset_frame": 32}]}
+        prefix = drama.motion_prompt(shot, "Room.", timing=timing)
+        self.assertIn("opening third", prefix)
+        self.assertIn("Early in the shot", prefix)
+        full = drama.motion_prompt(shot, "Room.", timing=timing, endpoints=True)
+        self.assertIn("first frame to the last", full)
+        self.assertIn("As the shot ends", full)
+        self.assertEqual(timing["frames"], 36)
+
     def test_marker_must_be_unique_in_range_and_ordered(self):
         for offsets in ([], [96], [-1], [36, 36], [48, 24], [12, 12]):
             with self.subTest(offsets=offsets):

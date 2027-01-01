@@ -23,6 +23,13 @@ class SnapTests(unittest.TestCase):
 
 
 class DurationTests(unittest.TestCase):
+    def test_director_short_cuts_keep_the_generation_floor(self):
+        for frames in (36, 48, 72, 96):
+            self.assertEqual(grid.director_render_frames(frames), 107)
+        for frames in range(96, 361):
+            self.assertEqual(grid.director_render_frames(frames), grid.snap_h3_frames(frames))
+        self.assertEqual(grid.snap_h3_frames(36), 39)
+
     def test_duration_maps_to_grid_frames(self):
         self.assertEqual(grid.h3_frames_for_duration(4.0, 24), 107)
         self.assertEqual(grid.h3_frames_for_duration(5.0, 24), 124)

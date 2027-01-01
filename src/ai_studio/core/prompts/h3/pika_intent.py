@@ -1,7 +1,7 @@
 """Determine the relation of an existing clip to the shot interval."""
 from __future__ import annotations
 
-from ai_studio.core.comfy.h3_grid import h3_frames_for_duration
+from ai_studio.core.comfy.h3_grid import director_edit_frames, director_render_frames, h3_frames_for_duration
 from .casting import has_song_vocals
 from math import isclose
 
@@ -47,7 +47,12 @@ def pika_planned_relations(project: dict, production_kind: str | None, fps: int 
   rows = [s for s in project.get("shots", []) if isinstance(s, dict) and type(s.get("shot_id")) is int]
   rows.sort(key=lambda shot: shot["shot_id"])
   try:
-    return pika_mv_audio_relations(rows, [float(s.get("duration", 4)) for s in rows], fps)
+    durations = [float(s.get("duration", 4)) for s in rows]
+    slots = director_edit_frames(project, fps)
+    if slots:
+      return {sid: "fully_copy" if frames == director_render_frames(frames) else "partially_copy"
+              for sid, frames in slots.items()}
+    return pika_mv_audio_relations(rows, durations, fps)
   except (TypeError, ValueError, OverflowError):
     return {}  # The structural validator reports invalid durations separately.
 
