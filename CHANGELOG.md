@@ -13,7 +13,7 @@
 - 修复 Windows 下审查输出路径只检查符号链接、漏检目录联接（junction）等重解析点的问题，拒绝向工程外目录写入。
 - 新增 `ai-studio-director`、`ai-studio-status`、`ai-studio-doctor` 命令及 `web`、`asr`、`visual-qc`、`test` 可选依赖组。
 - CI 增加 Windows 和 Linux 下的 Python 3.10、3.12 回归矩阵。推送到 `main` 仅校验版本并运行测试，不再自动同步文档或创建标签。推送版本标签或手动指定已有标签后，全部测试通过才发布。
-- 修复视觉完整性集成测试在 Python 3.10 下使用 `TestCase.enterContext` 导致的 7 项错误，改为兼容 3.10 的补丁启动和清理。CI 回归步骤启用 Python UTF-8 模式并使用规范临时目录，避免 Windows 默认 cp1252 编码和 8.3 短路径在离线回归中产生误报。
+- 修复视觉完整性集成测试在 Python 3.10 下使用 `TestCase.enterContext` 导致的 7 项错误，改为兼容 3.10 的补丁启动和清理。CI 回归步骤启用 Python UTF-8 模式并使用规范临时目录，避免 Windows 默认 cp1252 编码和 8.3 短路径在离线回归中产生误报。Windows 3.10 跳过一项依赖 CPython 3.12 变更时间语义的等长篡改断言（该运行时 `st_ctime_ns` 为创建时间，其余篡改检测及 3.12 全部保留）。
 - Windows 本地使用 Python 3.13 完成 1071 项离线回归，全部通过。未运行真实 GPU 推理。
 
 ## [0.15.7] - 2027-01-02

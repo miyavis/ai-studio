@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -71,6 +72,8 @@ class VerifiedFileTests(unittest.TestCase):
                     os.fsync(writer.fileno())
 
     def test_same_length_mutation_with_restored_mtime_is_rejected(self):
+        if os.name == "nt" and sys.version_info < (3, 12):
+            self.skipTest("Windows CPython <3.12 reports creation time as st_ctime_ns; change-time detection requires 3.12+")
         p = self.root / "data.json"
         p.write_bytes(b'{"a":1}')
         original = p.stat()
