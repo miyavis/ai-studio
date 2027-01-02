@@ -125,6 +125,21 @@ export function renderScreenplay(ctx) {
   const {snapshot} = ctx.state;
   const script = record(snapshot.project?.screenplay);
   const rows = list(script.shots).filter(item => item && typeof item === "object");
+  if (!rows.length && typeof script.text === "string" && script.text.trim()) {
+    const confirmed = ["confirmed","approved"].includes(script.status);
+    const target = Number.isFinite(script.target_seconds) ? ` · 目标 ${script.target_seconds} 秒` : "";
+    const parts = script.text.trim().split(/\r?\n\s*\r?\n/);
+    const title = parts[0].startsWith("# ") ? parts.shift().slice(2) : val(script.title ?? snapshot.title);
+    const draft = /^剧本审阅稿[^\n]*$/.test(parts[0] ?? "") ? parts.shift() : null;
+    return e("div", {}, sectionTitle("本集剧本", (confirmed ? "剧本已确认" : "剧本待确认") + target),
+      e("article", {className:"panel"},
+        e("h3", {}, title),
+        script.source ? e("p",{className:"muted"}, "来源：" + script.source) : null,
+        details("原台本版本", [draft,script.source_sha256 ?? script.sha256].filter(Boolean).join("\n")),
+        parts.map(part =>
+          /^#{1,3} /.test(part) ? e("h3",{},part.replace(/^#{1,3} /,"")) :
+          e("p",{className:"script-note"},scriptInline(part)))));
+  }
   if (!rows.length) return e("div", {}, sectionTitle("本集剧本", "当前本集剧本与镜头顺序记录。"),
     empty("尚未登记剧本", "由创作 Agent 在本集工程登记 screenplay，之后可在这里阅读。"));
   const planned = new Map(list(snapshot.shots).filter(shot=>Number.isInteger(shot?.shot_id) && shot.shot_id>0)

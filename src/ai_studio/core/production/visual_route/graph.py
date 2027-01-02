@@ -26,6 +26,7 @@ InpaintModelConditioning Canny WanImageToVideo WanFirstLastFrameToVideo
 CreateVideo SaveVideo
 """.split())
 _VISUAL.update(CONTROL_NODES)
+_PRUNA_NODES = {"ManualSigmas", "KSamplerSelect", "SamplerCustom"}
 _LOAD = {"LoadImage", "LoadImageMask"}
 _OUTPUT = {"SaveImage": ("image", {"images"}), "SaveVideo": ("video", {"videos","images","gifs"})}
 _CONTROL_SCALARS = {"control_strength": "strength", "control_start_percent": "start_percent",
@@ -109,7 +110,7 @@ def _video_start_checks(graph, sink, assets, binds):
           failure)
 
 
-def _graph_checks(graph, out, binds, assets):
+def _graph_checks(graph, out, binds, assets, *, pruna=False):
     _need(graph and len(graph) <= 1024, "empty or oversized API graph")
     sink = _text(out.get("node"), "output.node")
     kind = _text(out.get("media_type"), "output.media_type")
@@ -120,7 +121,7 @@ def _graph_checks(graph, out, binds, assets):
     for nid, node in graph.items():
         _text(nid, "node id")
         cls = _obj(node, "node").get("class_type")
-        _need(isinstance(cls, str) and cls in _VISUAL, f"unsupported non-local or non-visual node: {cls}")
+        _need(isinstance(cls, str) and (cls in _VISUAL or pruna and cls in _PRUNA_NODES), f"unsupported non-local or non-visual node: {cls}")
         classes.add(cls)
         fields = _obj(node.get("inputs"), "node inputs")
         _need(not any(re.search(r"audio|speech|soundtrack", k, re.I) for k in fields), "non-visual input")

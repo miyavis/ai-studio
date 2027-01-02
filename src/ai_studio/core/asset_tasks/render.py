@@ -124,7 +124,7 @@ def _compile(root, project, task, specs, max_attempts):
     storage.fail(compiled is not None, "; ".join(route["blocked_reasons"]) or "asset graph is blocked")
 
     _, graph, binds, _, output = compiled
-    samplers = {"KSampler", "KSamplerAdvanced"}
+    samplers = {"KSampler", "KSamplerAdvanced", "SamplerCustom"}
     canvases = {"EmptyLatentImage", "EmptySD3LatentImage"}
     classes = [node["class_type"] for node in graph.values()]
     storage.fail(sum(cls in samplers for cls in classes) == 1
@@ -153,6 +153,8 @@ def _compile(root, project, task, specs, max_attempts):
        and routing._independent_camera_negative(graph, sampler.get("negative"), encoder),
        "asset prompt must directly drive positive sampling with independent negative conditioning")
     width, height, steps = latent.get("width"), latent.get("height"), sampler.get("steps")
+    if "SamplerCustom" in classes:
+        steps = len(from_node(sampler.get("sigmas"), {"ManualSigmas"})["sigmas"].split(",")) - 1
     storage.fail(type(width) is int and type(height) is int and 1 <= width <= 2048 and 1 <= height <= 2048
                  and type(latent.get("batch_size")) is int and latent["batch_size"] == 1
                  and type(steps) is int and 1 <= steps <= 100,

@@ -258,6 +258,34 @@ class DirectorInit(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "硬链接"):
             self.preview()
 
+    def test_pruna_asset_planning_across_project_categories(self):
+        from ai_studio.core.asset_tasks.dag import plan_asset_dag
+        from ai_studio.core.asset_tasks.render import plan_asset_render
+        name = "qwen-still-6step-research"
+        for category in ("mv", "short", "comic"):
+            with self.subTest(category=category):
+                root = self.root / category / "pilot"
+                root.mkdir(parents=True)
+                kind = "comic" if category == "comic" else "mv"
+                path = root / "project.json"
+                requirement = {"kind":"prop", "asset_id":"cup", "variant":{"view":"front"},
+                               "prompt":"A cup", "workflow":name}
+                path.write_text(json.dumps({"title":"Pilot", "shots":[{"shot_id":1,"duration":4}],
+                    "production":{"asset_tasks":{"requirements":[requirement]}}}), encoding="utf8")
+                initialize(root, kind, project_revision=initialize(root, kind)["project_revision"])
+                project = json.loads(path.read_bytes())
+                prod = project["production"]
+                self.assertEqual(prod["routes"]["default"], "zimage-still")
+                self.assertIn("qwen-still-research", prod["workflows"])
+                self.assertNotIn("qwen-ref-4-6step-research", prod["workflows"])
+                tid = plan_asset_dag(project)["tasks"][0]["task_id"]
+                self.assertEqual(plan_asset_render(root, tid)["status"], "blocked")
+                prod["director"]["qwen_research_only"] = True
+                path.write_text(json.dumps(project), encoding="utf8")
+                result = plan_asset_render(root, tid)
+                self.assertEqual(result["status"], "ready", result)
+                self.assertEqual(result["steps"], 6)
+
     def test_asset_tasks_require_explicit_qwen_research_before_any_post(self):
         from ai_studio.core.asset_tasks.dag import plan_asset_dag
         from ai_studio.core.asset_tasks.render import plan_asset_render, render_asset

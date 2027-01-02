@@ -27,7 +27,7 @@ def expected_canvas(graph, out, binds, asset_sizes):
     # an unknown VAE encode/crop/scale must not inherit some reachable latent.
     ports = {"ImageInvert":"image", "ImageFromBatch":"image", "ImageBlend":"image1",
              "ImageCompositeMasked":"destination", "VAEDecode":"samples", "VAEDecodeTiled":"samples",
-             "KSampler":"latent_image","KSamplerAdvanced":"latent_image",
+             "KSampler":"latent_image","KSamplerAdvanced":"latent_image","SamplerCustom":"latent_image",
              "RepeatLatentBatch":"samples","SetLatentNoiseMask":"samples","LatentCompositeMasked":"destination"}
     seen = set()
     while isinstance(link, list) and len(link) == 2 and link[1] == 0:

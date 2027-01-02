@@ -397,6 +397,26 @@ def _role(rel):
     return "source"
 
 
+def _voice_previews(root, data, shots, media):
+    from ai_studio.core.project.director_voice import _candidate_id, _speech_intent
+    by_id = {s["shot_id"]: s for s in shots if type(s.get("shot_id")) is int}
+    for row in media:
+        match = re.fullmatch(r"output/tts/director/records/([a-f0-9]{64})/candidate\.(flac|wav|mp3)", row["path"])
+        if not match:
+            continue
+        try:
+            receipt, _ = paths.document(root, row["path"].rsplit(".", 1)[0] + ".json", limit=65536)
+            sid = receipt["shot_id"]
+            meta = receipt["audio"]
+            if (type(sid) is int and sid in by_id and receipt.pop("path") == row["path"]
+                    and receipt.pop("candidate_id") == match[1] == _candidate_id(receipt)
+                    and meta["size"] == row["size"] and re.fullmatch("[0-9a-f]{64}", meta["sha256"])
+                    and receipt["speech_intent_sha256"] == _speech_intent(data, by_id[sid])):
+                row["voice_preview"] = {"shot_id": sid, "sha256": meta["sha256"], "duration": meta["duration"]}
+        except _ERRORS:
+            continue
+
+
 def _shots(data, warnings):
     rows = data.get("shots", [])
     if not isinstance(rows, list):
@@ -456,6 +476,8 @@ def project_snapshot(project: Path) -> dict:
         warnings.append("媒体清单已达到工作台枚举上限")
     for row in media:
         row["role"] = _role(row["path"])
+    if any(row["role"] == "voice" for row in media):
+        _voice_previews(root, data, shots, media)
     media_paths = {row["path"] for row in media}
     production = data.get("production")
     flow_spec = production.get("flow") if isinstance(production, dict) else None

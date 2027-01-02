@@ -1,6 +1,6 @@
 # AI Studio 统一导演生产指南
 
-> 适用于 AI Studio 0.15.6
+> 适用于 AI Studio 0.15.7
 
 在实际 AI Studio Python 中先从仓库根目录执行 `python -m pip install -e . --no-deps`；Windows scripts 启动器自动定位源码。
 
@@ -148,6 +148,23 @@ python -m ai_studio.cli.production <项目> upscale-finish <镜号> <原候选 a
 - 本机 RTX 5070 12GB 先用 `Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors`（2.02 GB）放入 ComfyUI `models/model_patches/`；[官方 Fun 权重](https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1)；SHA256 `3ea098db9bd145be525c7e2366920b6d76c5ffd46b3d7aa8169bbc943fdaee35`。全尺寸 2602 也有对应模型族校验，但未实机安装/验证。禁止混用 Qwen Fun、VAE 或编码器。
 - 本机已下载并核对 Lite 权重官方 SHA，真实节点预检及 432×768 实机对照、控制和遮罩重绘已验证（详见下方实测）。并不宣称模型已实现角色一致性或任意高分辨率可用。
 - Z-Image-Turbo 与 Fun 2602 官方模型卡为 Apache-2.0；Qwen Image 2.1 + Fun 为研究备用，多参考图/依赖资产的路径只在明确选择且非商业研究时使用，商用须另行取得许可。不存在隐式失败回退。已有项目、旧 Qwen 图及其审核摘要不变。主力示例已登记 `*-research` 的 Qwen 备用图，按镜显式选择后重新规划审批。以下第 1 节起的 Qwen 例子均为原有研究备用示例，而非新项目主力。正式商业项目中缺少等效参考约束时停止并人工选择可商用的经过验证的替代路线。
+
+### Qwen 六步研究路线
+
+MV、漫剧和小短片共用静帧工作流。小短片沿用 MV 类型。仅在明确选择研究用途后启用 `production.director.qwen_research_only=true`，对每个镜头指定 `shots[].production.workflow`，素材任务用该任务的 `workflow`。Z-Image 仍是默认路线，缺权重或能力不符时停止，不自动切换。
+
+| 已批准参考图数 | PrunaAI v0.2 标准六步 | 原版 40 步 |
+|---|---|---|
+| 0 | `qwen-still-6step-research` | `qwen-still-research` |
+| 1 | `qwen-ref-1-6step-research` | `qwen-ref-1-research` |
+| 2 | `qwen-ref-2-6step-research` | `qwen-ref-2-research` |
+| 3 | `qwen-ref-3-6step-research` | `qwen-ref-3-research` |
+| 4 | 不支持 | `qwen-ref-4-research` |
+
+1. 从 [PrunaAI ComfyUI 发布页](https://huggingface.co/PrunaAI/P-Q-Image-2.1-Comfy) 核对许可和权重，将 `p_q_image_2.1_6_steps_v0.2_comfyui_bf16.safetensors` 放入 ComfyUI 的 `models/loras/` 根目录。使用普通版，不混用 upsampled 或旧版。沿用原 Qwen 2.1 BF16、Qwen3VL 8B INT8 ConvRot 与 Qwen 2.1 VAE。程序不下载模型，运行时按服务器节点和文件名列表检查，未验证磁盘权重内容。
+2. 新工程由导演 `init` 一并登记。已有工程先预览 `init` 差异，确认未冻结且获准后按原修订号应用。不要在视频阶段改写已冻结计划。保留旧图及收据，换工作流后重新计划和审批。镜头已有角色和场景选择器时只改工作流字段，保留原图顺序。例如双人加场景用 `qwen-ref-3-6step-research`。
+3. 采用 `LoraLoaderModelOnly` 权重 1.0，`SamplerCustom` 的 `noise_seed` 绑定镜头种子，Euler、CFG 1、空负面词。若项目有负面词，显式将本镜 `production.negative_prompt` 设为空字符串。ManualSigmas 固定为 `1.0, 0.961054, 0.918949, 0.769302, 0.545554, 0.222292, 0`。仅放行内置图和对应绑定，不用普通 Simple 调度近似。Fun 控制、遮罩修复和 ForecastCache 不叠加。
+4. [模型卡](https://huggingface.co/PrunaAI/P-Q-Image-2.1)的训练覆盖为 1K、最多三张参考。不得删掉第四张图来迁就六步。后续实机对照固定输入、种子、尺寸和正向提示，分别记录冷启动与热运行，核对脸、手、服饰、环境及镜间连续性。六步通过离线编译不代表实机质量或加速倍数。
 
 ### Krea 2 Turbo 美术分支
 

@@ -32,6 +32,24 @@ def _image(file, digest, version, *, qwen=False, negative=False,
             "output": {"node": "8", "key": "images", "media_type": "image"}}
 
 
+def pruna_registrations():
+    """PrunaAI v0.2 standard adapter, restricted to the reviewed 0–3 input graphs."""
+    pins = (
+        "d910f218c947d5fbcecdde2bf34f213af57af78a58679244fccfa07155630390",
+        "7f31b90ad3ccaecc97dfba4b002caf6ef7e7e0640d7990947d7602b593aaa621",
+        "270f833b1c275bbe046c0bc35070974c85f6fb0f97a642a25cc0bbf4242a65af",
+        "8f4de8f02b87d681121bb1c8afb80273f6e65246142cf38b23ffad34e7b2dc46",
+    )
+    routes = {}
+    for count, pin in enumerate(pins):
+        name = f"ref-{count}" if count else "still"
+        recipe = _image(f"production_qwen_pruna_6step_ref_{count}_api", pin, "pruna-v0.2-6step",
+                        qwen=True, images={f"ref_{i}": 8+i for i in range(1, count+1)})
+        recipe["bindings"]["seed"] = _binding(6, "noise_seed")
+        routes[f"qwen-{name}-6step-research"] = recipe
+    return routes
+
+
 def still_registrations():
     # Existing example IDs retain precisely the reviewed 0.8 recipe bindings
     # and pins, so initializing an authored director example does not re-pin it.
@@ -82,4 +100,5 @@ def still_registrations():
                 f"production_qwen_fun_ref_{count}_api", digest, "director-0.11.0",
                 qwen=True, negative=True, control=11,
                 images={name: 9, **{f"ref_{i}":11+i for i in range(1,count+1)}})
+    routes.update(pruna_registrations())
     return routes

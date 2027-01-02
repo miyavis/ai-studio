@@ -634,6 +634,142 @@
           "key": "images",
           "media_type": "image"
         }
+      },
+      "qwen-still-6step-research": {
+        "version": "pruna-v0.2-6step",
+        "path": "workflows/production_qwen_pruna_6step_ref_0_api.json",
+        "sha256": "d910f218c947d5fbcecdde2bf34f213af57af78a58679244fccfa07155630390",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "noise_seed"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-ref-1-6step-research": {
+        "version": "pruna-v0.2-6step",
+        "path": "workflows/production_qwen_pruna_6step_ref_1_api.json",
+        "sha256": "7f31b90ad3ccaecc97dfba4b002caf6ef7e7e0640d7990947d7602b593aaa621",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "noise_seed"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-ref-2-6step-research": {
+        "version": "pruna-v0.2-6step",
+        "path": "workflows/production_qwen_pruna_6step_ref_2_api.json",
+        "sha256": "270f833b1c275bbe046c0bc35070974c85f6fb0f97a642a25cc0bbf4242a65af",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "noise_seed"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "10",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
+      },
+      "qwen-ref-3-6step-research": {
+        "version": "pruna-v0.2-6step",
+        "path": "workflows/production_qwen_pruna_6step_ref_3_api.json",
+        "sha256": "8f4de8f02b87d681121bb1c8afb80273f6e65246142cf38b23ffad34e7b2dc46",
+        "bindings": {
+          "prompt": {
+            "node": "4",
+            "input": "prompt"
+          },
+          "width": {
+            "node": "5",
+            "input": "width"
+          },
+          "height": {
+            "node": "5",
+            "input": "height"
+          },
+          "seed": {
+            "node": "6",
+            "input": "noise_seed"
+          },
+          "ref_1": {
+            "node": "9",
+            "input": "image"
+          },
+          "ref_2": {
+            "node": "10",
+            "input": "image"
+          },
+          "ref_3": {
+            "node": "11",
+            "input": "image"
+          }
+        },
+        "output": {
+          "node": "8",
+          "key": "images",
+          "media_type": "image"
+        }
       }
     },
     "routes": {

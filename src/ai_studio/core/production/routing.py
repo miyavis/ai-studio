@@ -130,7 +130,15 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
                 _need(any(item.get("asset_id") in (shot.get("cast") or []) for item in asset_plan.get("refs", [])),
                       "旧全局定妆/人物锚点不会隐式使用；请登记批准的角色参考并明确 cast，空镜用 no_anchor:true")
         _qwen_groups(graph)
-        classes = _graph_checks(graph, out, binds, assets)
+        # Custom sampling is restricted to the reviewed, SHA-pinned six-step recipes.
+        from ai_studio.core.project.director_workflows import pruna_registrations
+        recipe = pruna_registrations().get(wid)
+        pruna = recipe is not None
+        if pruna:
+            _need(st.get("workflow") == wid,
+                  "Pruna Qwen requires an explicit research workflow")
+            _need(wf == recipe, "Pruna Qwen requires the original six-step graph and bindings")
+        classes = _graph_checks(graph, out, binds, assets, pruna=pruna)
         masked_repair = out["media_type"] == "image" and {"source", "mask"} <= assets.keys()
         sizes = {}
         for label, record in assets.items():
@@ -147,7 +155,7 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
                 fields = graph[loc["node"]]["inputs"]
                 fields[loc["input"]] = _scalar(label, project, shot, st, plan["timing"], fields[loc["input"]])
         if out["media_type"] == "image":
-            apply_still_prompts(graph, binds, project, shot, st, turbo=is_z_image_graph(graph) or is_krea_graph(graph))
+            apply_still_prompts(graph, binds, project, shot, st, turbo=pruna or is_z_image_graph(graph) or is_krea_graph(graph))
         camera_suffix = ""
         if camera is not None:
             camera_suffix = still_direction(st["camera"]) if out["media_type"] == "image" else ""
@@ -159,7 +167,7 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
             cls = graph[nid]["class_type"]
             _need((cls, field) in {("TextEncodeQwenImage21", "prompt"), ("CLIPTextEncode", "text")},
                   "director still prompt must bind a supported positive text encoder")
-            samplers = [n["inputs"] for n in graph.values() if n["class_type"] in {"KSampler", "KSamplerAdvanced"}]
+            samplers = [n["inputs"] for n in graph.values() if n["class_type"] in {"KSampler", "KSamplerAdvanced", "SamplerCustom"}]
             _need(samplers and all(s.get("positive") == [nid, 0] for s in samplers),
                   "director still prompt must drive positive sampling")
             _need(all(_independent_camera_negative(graph, s.get("negative"), nid) for s in samplers),
@@ -168,7 +176,7 @@ def _prepare(project, shot, project_dir, asset_plan, capabilities, *, _flow_snap
             graph[nid]["inputs"][field] += "\n" + "\n".join(filter(None, (camera_suffix, continuity_suffix)))
         prove_refs = task_gate is not None and bool(task_gate.get("reference_task_ids"))
         qwen_visual.configure(graph, binds, assets, out, continuity=continuity is not None,
-                              require_all_refs=prove_refs)
+                              require_all_refs=prove_refs or pruna, pruna=pruna)
         if prove_refs:
             prompt = binds["prompt"]
             plan["asset_task_gate"]["approved_reference_prompt"] = graph[prompt["node"]]["inputs"][prompt["input"]]

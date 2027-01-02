@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {renderShots} from "../../src/ai_studio/web/static/studio-views.js";
+import {renderShots,renderScreenplay} from "../../src/ai_studio/web/static/studio-views.js";
 
 class NodeMock {
   constructor(tag, text = "") { Object.assign(this, {tag, text, children:[], attrs:{}, handlers:{}}); }
@@ -12,6 +12,12 @@ class NodeMock {
 }
 globalThis.document = {createElement:tag => new NodeMock(tag), createTextNode:text => new NodeMock("#text", text)};
 let copied, page;
+const proseView=renderScreenplay({state:{snapshot:{project:{screenplay:{
+  status:"confirmed",title:"夜班",target_seconds:150,text:"## 第一场\n\n**林见** <img src=x>"
+}}}}});
+assert.match(proseView.textContent,/剧本已确认.*150 秒.*第一场.*林见/);
+assert.equal(proseView.all("img").length,0);
+assert.equal(proseView.all("strong").length,1);
 Object.defineProperty(globalThis, "navigator", {value:{clipboard:{writeText:text => { copied = text; }}}});
 const shot = id => ({shot_id:id, duration:5, keyframe_t2i_prompt:"frame " + id, h3_motion_prompt:"motion " + id});
 const snapshot = {

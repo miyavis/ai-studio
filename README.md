@@ -1,6 +1,6 @@
 # AI 漫剧 / 音乐 MV 导演生产工作室
 
-> 适用于 AI Studio 0.15.6
+> 适用于 AI Studio 0.15.7
 
 > 工作台仅供查看。MV、小短片和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。旧工作台写入及派发执行兼容已退役；历史工程及回执仅供读取，续作通过正式 CLI 核对并迁移原有证据，不重投未确认作业。
 
@@ -61,6 +61,8 @@ MV、漫剧、小短片共用[美术风格库与运镜卡](docs/ai-studio-direct
 正式单镜 `render` 重复调用复用候选或报告已提交状态，明确 `new-take` 才重抽；`recover` 只查已记录的原作业 ID。新静帧超分通过 `upscale-plan → upscale-render → upscale-qc → upscale-finish` 派生候选，显式 Kandinsky 2× 原生图（INT8 ConvRot + FLUX VAE，先安装并核对官方权重），不改变已批准的源帧或三模型默认。ForecastCache 仅提供 `forecast-benchmark` Qwen 研究对照计划，不接入正式路由，不保证提速。详见 [生产指南](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 
 ### 生图模型策略
+
+MV、漫剧和小短片均可在已授权的 Qwen Image 2.1 研究路线中选用 [PrunaAI 六步工作流](docs/ai-studio-director/references/PRODUCTION_GUIDE.md#qwen-六步研究路线)。支持文生图与 1–3 张参考图，保留原版 40 步供对照。默认仍为 Z-Image。六步参考图工作流已用于漫剧首帧实测，选片时请逐镜核对人物、手部与道具位置，并检查画面边缘是否有色块或重影。
 
 新建正式视觉项目默认采用 **Z-Image-Turbo + Fun 2602**，优先使用已安装的 Lite 8 步权重（12GB 显存）；文生图、已批准 pose/depth/canny 控制和原生遮罩修复都使用 Z-Image。新项目从 [主力模板](examples/production-zimage/project.json) 起步，素材任务示例的独立任务亦采用该文生图。多参考图/身份锁定尚无等效 Z-Image 路由，Qwen Image 2.1 + Fun 明确作为研究备用，需独立注册和批准；不得因为主力失败自动回退或牺牲已批准的参考图。 Qwen 身份参考研究优先每位角色单张原始参考，C 多视图仅作疑难候选；影视侧角与严格正交标准、真实 A/B/C 试点结论见正式[导演参考](docs/ai-studio-director/references/DIRECTOR_REFERENCE.md#图片提示词与首帧示例)。**Krea 2 Turbo FP8 美术路线已接入**：新工程的示例镜头 5 明确选 `krea-art`；MV/动画独立素材任务可以选择 `asset-art`，用于概念、封面、氛围和风格探索。Krea 不替换主力，不自动回退，不支持未验证的多参考图或结构控制；商业使用须满足社区许可条件。旧项目数据及已固定 SHA 的历史凭据保留，正式生产统一使用当前导演入口；旧工作流不静默替代新路线。Z-Image 和 Fun 2602 官方标注 Apache-2.0；Qwen 2.1 研究许可不自动允许商用，实际使用的全部权重、素材和模型另核验。**实机（RTX 5070 12GB，432×768）**：三模型文生图均成功，Z-Image 12.0s、Krea 8.0s、Qwen 38.6s；Fun 控制和遮罩修复均能输出，但高强度深度/姿态出现人脸缺陷，需逐镜视觉验收。精准遮罩修复黑区像素完全不变。参见 [模型接入说明及实测记录](docs/ai-studio-director/references/PRODUCTION_GUIDE.md)。
 

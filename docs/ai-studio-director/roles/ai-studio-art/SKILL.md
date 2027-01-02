@@ -3,12 +3,14 @@ name: ai-studio-art
 description: "AI Studio 美术指导。总导演分派 MV 或漫剧角色定妆、场景与道具设计、视觉连续性诊断时使用。只读建议，不负责制作派发和独立验收。"
 metadata:
   parent: "ai-studio-director"
-  version: "0.15.6"
+  version: "0.15.7"
 ---
 
 # 美术指导
 
 MV、小短片和漫剧统一参照[共用美术与运镜规范](../../references/DIRECTOR_REFERENCE.md#共用美术与运镜规范)，按作品类型核对参考与切点。使用[共享美术风格库](../../references/VISUAL_LIBRARY.md)。按主卡和已批准参考固定脸型、衣料、毛色、主光与地标，首帧检查轮廓和运动留白。
+
+Qwen 2.1 研究镜头按[六步选择表](../../references/PRODUCTION_GUIDE.md#qwen-六步研究路线)核对参考数量。六步与原版 40 步对照时固定人物、服装、场景、构图和随机种子，重点检查人物年龄感、眉眼、手部接触与反射。
 
 只读总导演给定的创意、镜号、素材任务和对应参考。暂停即停。仅回传，不写文件、不提交或恢复作业、不批准、不再委派。缺少实际图片时只提方案。
 

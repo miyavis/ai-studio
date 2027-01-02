@@ -229,6 +229,12 @@ function dialogueOverview(ctx) {
     const speaker = val(dialogue.speaker ?? shot.speaker,"未标说话人");
     const bound = bindings.get(shot.shot_id), audio = bound?.audio;
     const recording = voiceRecording(ctx.state.projectId,files.get(audio?.path),audio);
+    const takes = [...files.values()].filter(file=>file.voice_preview?.shot_id===shot.shot_id &&
+      file.role==="voice" && SHA.test(file.voice_preview?.sha256??""))
+      .sort((a,b)=>String(b.version).localeCompare(String(a.version)));
+    const preview = (file,index)=>e("div",{},
+      e("small",{},index===0?"待试听 · 最新候选":"历史候选",` · ${file.voice_preview.duration} 秒`),
+      media(ctx.state.projectId,file,{preload:"none",sha256:file.voice_preview.sha256}));
     const windows = list(bound?.windows).map(w=>`${w.start_seconds}–${w.end_seconds} 秒`);
     const mode = {voiceover:"画外音",dialogue:"对白",singing:"演唱"}[dialogue.mode];
     const label="镜 "+String(shot.shot_id).padStart(2,"0");
@@ -239,8 +245,11 @@ function dialogueOverview(ctx) {
         e("small",{},[mode,lines(shot.emotion),shot.duration>0?`镜长 ${shot.duration} 秒`:null,
           audio?.approved && audio.duration_seconds>0 ? `录音片段 ${audio.duration_seconds} 秒` : null].filter(Boolean).join(" · ")),
         windows.length ? e("small",{},"已记录发声时窗 · ",windows.join("、")) : null),
-      recording || e("small",{},audio?"录音未核验":"暂无录音"));
-    return {node,speaker,recording};
+      recording || (audio ? e("small",{},"录音未核验") : takes.length ?
+        e("div",{},preview(takes[0],0),takes.length>1 ? e("details",{},
+          e("summary",{},`其他候选（${takes.length-1}）`),...takes.slice(1).map(file=>preview(file,1))) : null)
+        : e("small",{},"暂无录音")));
+    return {node,speaker,recording,pending:!audio && takes.length>0};
   });
   const speakers = [...new Set(cards.map(row=>row.speaker))];
   const current=speakers.length>1 && speakers.includes(ctx.state.speaker) ? ctx.state.speaker : null;
@@ -250,12 +259,12 @@ function dialogueOverview(ctx) {
     filters.forEach((btn,i)=>btn.setAttribute("aria-pressed",String(i===index)));
     for (const row of cards) {
       row.node.hidden = speaker!==null && row.speaker!==speaker;
-      if (row.node.hidden) row.node.querySelector?.("audio")?.pause();
+      if (row.node.hidden) row.node.querySelectorAll?.("audio").forEach(player=>player.pause());
     }
   },{"aria-pressed":String(speaker===current)}));
   return e("section",{className:"panel song-view"},
     sectionTitle("对白与配音",null,cards.length ? e("span",{className:"muted"},
-      `${speakers.length} 位说话人 · ${cards.length} 镜`,` · 录音绑定 ${cards.filter(row=>row.recording).length} 镜`) : null),
+      `${speakers.length} 位说话人 · ${cards.length} 镜`,` · 待试听 ${cards.filter(row=>row.pending).length} 镜 · 录音绑定 ${cards.filter(row=>row.recording).length} 镜`) : null),
     speakers.length>1 ? e("div",{className:"song-switch",role:"group","aria-label":"按说话人筛选"},filters) : null,
     cards.length ? cards.map(row=>row.node) : e("p", {className:"muted"}, "当前没有需要配音的已登记镜头。"));
 }

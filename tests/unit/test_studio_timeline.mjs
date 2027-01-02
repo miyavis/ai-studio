@@ -45,6 +45,15 @@ try {
   Object.assign(candidate,{attempt_id:attemptId,approval_id:approval,fingerprint:hash,path,sha256:hash,evidence:{complete:true,facts}});
   const status=(s,id,jobs)=>deriveTimeline(s,jobs).stages.find(row=>row.id===id);
   assert.equal(deriveTimeline(comic).next.id,"script");
+  const prose = structuredClone(comic);
+  prose.project.screenplay = {status:"confirmed",text:"第一场  雨夜"};
+  prose.shots = [];
+  assert.equal(status(prose,"script").state,"complete");
+  assert.equal(deriveTimeline(prose).next.id,"media");
+  prose.project.screenplay.status="review_required";
+  assert.equal(status(prose,"script").state,"needs_review");
+  prose.project.screenplay.text="  ";
+  assert.equal(status(prose,"script").state,"pending");
   assert.equal(deriveTimeline(comic,[{type:"asset_render",state:"running"}]).next.id,"media");
   assert.equal(status(comic,"script").state,"needs_review");
   assert.equal(status(comic,"media").state,"needs_review");
@@ -67,7 +76,8 @@ try {
   assert.notEqual(status({...comic,postprocess:{exports:[{verification:"recorded_manifest_only"}]}},"delivery").state,"complete");
   const unfrozen=structuredClone(comic);
   delete unfrozen.candidates[0].approval_id; delete unfrozen.candidates[0].evidence;
-  assert.match(status(unfrozen,"media").note,/1 个待审，0 个待登记/);
+  assert.match(status(unfrozen,"media").note,/1 张候选图，尚未正式登记素材/);
+  assert.equal(status(unfrozen,"media").statusText,"1 张候选");
   const current=structuredClone(comic);
   current.candidates[0].status="approved";
   current.asset_tasks.tasks[0].history.approvals=[{attempt_id:attemptId,approval_id:approval,candidate:{path,sha256:hash},promoted:false}];

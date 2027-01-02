@@ -55,10 +55,11 @@ const progressText = p => [
 function scriptStage(s) {
   const script = s.project?.screenplay;
   const count = list(script?.shots).length;
-  if (!count) return node("script","剧本","pending","请由导演 Agent 整理并登记本集台本。",true);
+  if (!count && !text(script?.text)) return node("script","剧本","pending","请由导演 Agent 整理并登记本集台本。",true);
+  const format = count ? `${count} 镜` : "全文剧本";
   if (["confirmed","approved"].includes(script.status))
-    return node("script","剧本","complete",`${count} 镜 · 作者已记录确认；非正式生产批准。`);
-  return node("script","剧本","needs_review",`${count} 镜 · ${Number.isFinite(script.duration_seconds) ? script.duration_seconds+" 秒 · " : ""}请核对原台本并明确回复 Agent。`,true,"待确认");
+    return node("script","剧本","complete",`${format} · 工程已记录剧本确认。`);
+  return node("script","剧本","needs_review",`${format} · ${Number.isFinite(script.duration_seconds) ? script.duration_seconds+" 秒 · " : ""}请核对原台本并明确回复 Agent。`,true,"待确认");
 }
 
 function conceptStage(s) {
@@ -106,8 +107,10 @@ function assetStage(s,jobs,comic) {
     return node("media",label,"complete","已核验当前素材任务图，无需独立素材；首帧仍按正式计划审核。",false,"无需独立素材");
   if (tasks.length && assets.enabled === true && assets.status !== "blocked" && assets.all_approved === true && approved === tasks.length)
     return node("media",label,"complete",count+" · 当前依赖已验证。");
+  if (pending && !approved && !toRegister)
+    return node("media",label,"needs_review",`已有 ${pending} 张候选图，尚未正式登记素材。`,true,`${pending} 张候选`);
   if (pending || toRegister) return node("media",label,"needs_review",count+` · ${pending} 个待审，${toRegister} 个待登记。`,true,
-    `已登记 ${approved}/${tasks.length}`);
+    approved ? `已登记 ${approved}/${tasks.length}` : `待登记 ${toRegister} 项`);
   if (assets.status === "blocked" || (tasks.length && blocked === tasks.length))
     return node("media",label,"blocked",reason(assets,"素材依赖尚未满足。"));
   if (!tasks.length && assets.enabled !== true) return node("media",label,"unknown","尚未登记统一素材任务；历史参考不代表批准。",true);

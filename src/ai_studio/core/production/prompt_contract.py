@@ -3,7 +3,7 @@
 import math
 
 
-_SAMPLERS = {"KSampler", "KSamplerAdvanced"}
+_SAMPLERS = {"KSampler", "KSamplerAdvanced", "SamplerCustom"}
 _ENCODERS = {
     "CLIPTextEncode": {"positive": ("text", 0), "negative": ("text", 0)},
     "TextEncodeQwenImage21": {"positive": ("prompt", 0), "negative": ("negative_prompt", 1)},

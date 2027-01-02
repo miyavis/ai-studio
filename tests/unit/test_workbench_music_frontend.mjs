@@ -155,6 +155,14 @@ try {
   await voicePage.findButton("全部").click();
   assert.equal(lines[0].hidden,false);
   readOnly(voicePage);
+  dialogueSnapshot.media.push({path:"output/tts/director/records/test/candidate.flac",role:"voice",kind:"audio",
+    voice_preview:{shot_id:2,sha256:hash,duration:1.5}});
+  const audition=renderDialogueStage(voiceCtx);
+  assert.match(audition.textContent,/待试听 1 镜 · 录音绑定 0 镜/);
+  assert.equal(audition.all("audio").length,1);
+  assert.match(audition.all("audio")[0].attrs.src,new RegExp("sha256="+hash));
+  assert.equal(audition.all("audio")[0].attrs.preload,"none");
+  readOnly(audition);
 
   // An already authorized series copy plays only its registered episode path and digest.
   const {renderSoundtrackStage}=await import(pathToFileURL(join(tmp,"studio-music.js")));

@@ -3,7 +3,7 @@ name: ai-studio-director
 description: "Use when the user requests AI Studio creation or continuation of an original music MV, comic drama, animation short, or review of characters, shots, and final deliverables. 当用户要求制作或续作原创音乐 MV、漫剧、动画短片，或检查人物、分镜及成片时使用。Agent 负责完整创作与本地导演 CLI，按真实授权、候选证据和工程状态推进；工作台只读。"
 license: Apache-2.0
 metadata:
-  version: "0.15.6"
+  version: "0.15.7"
 ---
 
 # AI Studio 导演制作 Skill
@@ -117,6 +117,8 @@ python -m ai_studio.cli.production <工程> resume <run_id> --decision-ref <实�
 
 - **模型默认**。Z-Image-Turbo + Fun 2602 Lite 是视觉主力，Krea 2 Turbo 显式美术候选，Qwen Image 2.1 仅明确研究路线。不静默换模型、删必要输入、放宽许可。Z-Image 的 8 步 CFG 1 正向有效，负面词为空/未设置。按已实测的美术方向选择精简写法：真人与手绘分别在前部固定画风，成年女主的精致自然/时尚性感程度服从本片审美；先审好定妆再锁角色卡和真实参考输入，勿将长提示词或文本重复当成身份锁定。Z-Image 为高颜值写实女主首选候选，Krea 保留自然成熟演员质感备选。按[图片提示词与首帧示例](references/DIRECTOR_REFERENCE.md#图片提示词与首帧示例)写定妆和剧情画面，再按[导演参考](references/DIRECTOR_REFERENCE.md#模型提示词与镜头写法)单独写 H3 运动。
 - **计划绑定**：项目、实际模板/权重、引用文件/源图、候选、输出、审批与 SHA/ID 相匹配。改动影响结果时重新规划审批；不得用旧 GO/旧审核冒充新计划，不删除既有素材或覆盖用户选定版本，不能把仅技术通过当成视觉或声音合格。
+- **Qwen 加速选择**。MV、漫剧和小短片在明确授权研究路线后，可按[六步选择表](references/PRODUCTION_GUIDE.md#qwen-六步研究路线)为文生图或 1–3 张批准参考选择 PrunaAI v0.2 标准版，保留 40 步对照。四图、控制、修复使用已有专用流程，不删参考、不自动切换。
+
 - **人物参考策略**：参照[已验证侧角与参考策略](references/DIRECTOR_REFERENCE.md#图片提示词与首帧示例)，普通影视侧角不强求鞋尖重合；已授权且真实支持身份参考的路线，优先每位角色一张原始身份参考，只有必要时再增加多视图并验证收益，不以静帧推断视频一致性。
 - **视频真实条件**：当前 H3/Pika 参考图、音频与真实绑定按所选路线核对；导演 H3 剪辑时槽 1.5–15 秒，生成请求下限仍为 4 秒，按帧网格向上对齐、实际帧数和音轨时窗以计划为准，不能凭字数猜时长或伪造精确口型。pi-H3 FL2VA 仅在明确路径和批准尾帧时使用。静帧参考不等于持续姿态或身份锁定。
 - **单镜/原作业**：已发作业以确切原 ID、历史或唯一可核验记录 `recover`，不能盲目重投；不确定先查实际队列/历史。重试仅对缺陷镜及受影响下游，复用合格结果必须走实际支持的证据绑定选择/收养入口，而不是复制旧批准，保留原文件与收据。独立技术命令详见 [按需导演参考](references/DIRECTOR_REFERENCE.md#当前命令与阶段契约)。

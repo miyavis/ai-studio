@@ -30,7 +30,8 @@ export function assetName(task,snapshot) {
   const explicit=[req?.label,req?.name,req?.title,card?.label,card?.name,card?.title,task?.label,task?.name,task?.title]
     .find(x=>typeof x==="string"&&x.trim());
   const base=explicit??val(task?.asset_id,"素材");
-  const variant=record(task?.variant), views={front:"正面定妆",side:"侧面",back:"背面",wide:"全景",three_quarter:"45°视角"};
+  const variant=record(task?.variant), views={front:"正面定妆",side:"侧面",back:"背面",wide:"全景",three_quarter:"45°视角",
+    turnaround:"三视图",portrait:"肖像",closeup:"特写",master:"主场景",clean:"空景",hero:"主视图",detail:"细节",rolling:"滚动姿态",desk:"桌面",tip:"尖端特写"};
   const label=views[variant.view]??variant.view??variant.expression??variant.outfit??
     (variant.state==="reference"?"参考图":variant.state)??variant.version;
   return [base,label].filter(Boolean).join(" · ");

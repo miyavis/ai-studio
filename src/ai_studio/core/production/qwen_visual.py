@@ -67,7 +67,7 @@ def _check_model_path(graph, encoder, sampler, decoder):
              "Qwen Image 2.1 encoder and output decoder must share the supported Qwen VAE")
 
 
-def configure(graph, binds, assets, out, *, continuity=False, require_all_refs=False):
+def configure(graph, binds, assets, out, *, continuity=False, require_all_refs=False, pruna=False):
     """Bind reference roles to the actual positive encoder, not just any reachable loader."""
     refs = [r for key,r in assets.items() if "reference_role" in r
             or (require_all_refs and key.startswith("ref_"))]
@@ -114,7 +114,10 @@ def configure(graph, binds, assets, out, *, continuity=False, require_all_refs=F
         enc["prompt"] = "Reference roles (in input order):\n" + "\n".join(roles) + "\nShot: " + enc["prompt"]
     _require(enc["images"] == expected, "Qwen image indices must match approved bindings in order")
     decoder = upstream(sink, "VAEDecode")
-    sampler = upstream(decoder.get("samples"), "KSampler")
+    sampler = upstream(decoder.get("samples"), "SamplerCustom" if pruna else "KSampler")
+    if pruna:
+        lora = upstream(sampler.get("model"), "LoraLoaderModelOnly")
+        sampler = {**sampler, "model": lora.get("model")}
     _require(sampler.get("positive") == [enc_id,0] and sampler.get("negative") == [enc_id,1],
              "Qwen references must condition the candidate sampler")
     _check_model_path(graph, enc, sampler, decoder)

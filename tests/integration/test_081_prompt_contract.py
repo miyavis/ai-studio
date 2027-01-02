@@ -166,6 +166,63 @@ class StillPromptContractTests(unittest.TestCase):
                 self.shot["production"]["negative_prompt"] = ""
                 self.compiled(model)
 
+    def test_pruna_six_step_routes_and_reference_order(self):
+        from ai_studio.core.production.image_contract import expected_canvas
+        self.project["style_suffix"] = "soft rim lighting"
+        self.shot["production"].update(seed=412, camera={"shot_size": "wide"})
+        library = self.project["visual_assets"] = {"characters": {}}
+        self.shot["cast"] = []
+        for count in range(4):
+            if count:
+                hero = f"hero{count}"
+                path = self.root / f"{hero}.png"
+                Image.new("RGB", (64, 96), (count, 0, 0)).save(path)
+                library["characters"][hero] = {"references": [{"path": path.name, "approved": True,
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}]}
+                self.shot["cast"].append(hero)
+            stem = f"qwen-ref-{count}" if count else "qwen-still"
+            name = stem + "-6step-research"
+            desc, _ = self.install(name)
+            plan, graph = self.compiled(name)
+            self.assertEqual(expected_canvas(graph, desc["output"], desc["bindings"], {}), (384, 640))
+            sampler = graph["6"]["inputs"]
+            self.assertEqual((sampler["noise_seed"], sampler["cfg"], sampler["model"]), (412, 1., ["12", 0]))
+            self.assertEqual(graph["13"]["inputs"]["sampler_name"], "euler")
+            self.assertEqual(graph["14"]["inputs"]["sigmas"], "1.0, 0.961054, 0.918949, 0.769302, 0.545554, 0.222292, 0")
+            self.assertEqual(graph["12"]["inputs"]["strength_model"], 1.)
+            encoder = graph["4"]["inputs"]
+            self.assertEqual(encoder["negative_prompt"], "")
+            self.assertIn("soft rim lighting", encoder["prompt"])
+            self.assertEqual(encoder["images"], {f"image_{i}": [str(8+i), 0] for i in range(1,count+1)})
+            self.install(stem + "-research")
+            original, baseline = self.compiled(stem + "-research")
+            self.assertEqual(baseline["6"]["inputs"]["steps"], 40)
+            self.assertNotEqual(plan["route_id"], original["route_id"])
+
+    def test_pruna_requires_installed_adapter_in_server_options(self):
+        _, graph = self.install("qwen-still-6step-research")
+        loader = graph["12"]
+        caps = {"UNETLoader": {"output":["MODEL"]}, "LoraLoaderModelOnly": {"input":{"required":{
+            "model":["MODEL"], "strength_model":["FLOAT"], "lora_name":["COMBO", {"options":[]}]}}}}
+        with self.assertRaisesRegex(ValueError, "not installed"):
+            routing._live_checks(caps, {"12":loader, "1":{"class_type":"UNETLoader", "inputs":{}}})
+        caps["UNETLoader"]["input"] = {}
+        caps["LoraLoaderModelOnly"]["input"]["required"]["lora_name"][1]["options"].append(
+            "p_q_image_2.1_6_steps_v0.2_comfyui_bf16.safetensors")
+        routing._live_checks(caps, {"12":loader, "1":{"class_type":"UNETLoader", "inputs":{}}})
+
+    def test_pruna_rejects_negative_and_modified_schedule_even_when_repinned(self):
+        name = "qwen-still-6step-research"
+        desc, graph = self.install(name)
+        self.shot["negative_prompt"] = "blur"
+        self.assertIn("CFG 1", str(self.prepare(name)[0]["blocked_reasons"]))
+        del self.shot["negative_prompt"]
+        graph["14"]["inputs"]["sigmas"] = "1,0"
+        raw = json.dumps(graph).encode()
+        (self.root / desc["path"]).write_bytes(raw)
+        desc["sha256"] = hashlib.sha256(raw).hexdigest()
+        self.assertIn("original six-step", str(self.prepare(name)[0]["blocked_reasons"]))
+
     def test_asset_task_prompt_does_not_inherit_project_still_style(self):
         project = json.loads((ROOT / "examples/asset-flow-animation/project.json").read_bytes())
         project["style_suffix"] = "shot-only style guidance"
