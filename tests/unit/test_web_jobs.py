@@ -41,7 +41,7 @@ class MonitorTests(unittest.TestCase):
                 self.end_headers()
                 try:
                     self.wfile.write(data)
-                except BrokenPipeError:
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
                     pass
 
             def log_message(self, *_):
