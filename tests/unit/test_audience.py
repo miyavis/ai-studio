@@ -65,6 +65,45 @@ class AudienceTests(unittest.TestCase):
         self.assertEqual([c["edit_frames"] for c in report["cuts"]], [97, 96])
         self.assertEqual([f["shot_ids"] for f in report["findings"] if f["code"] == "transition"], [[1, 2]])
 
+    @staticmethod
+    def acting_shot(i, duration, end=None):
+        cast = ["lin", "mei"]
+        drama = {"group": "room", "looks": {
+            actor: {"identity": actor, "wardrobe": "coat"} for actor in cast},
+            "beats": [{"actor": "lin", "action": "reach"},
+                      {"actor": "lin", "action": "open", "also": {"mei": "turn"}}]}
+        production = {"drama": drama}
+        if end is not None:
+            production["dialogue"] = {"windows": [{"start_seconds": 0, "end_seconds": end}]}
+        return {"shot_id": i, "duration": duration, "cast": cast, "production": production}
+
+    def test_performance_cues_use_edit_time_and_explicit_windows(self):
+        root = self.make("comic", [self.acting_shot(2, 2, 1.5), self.acting_shot(1, 1.5, 1.4)])
+        before = (root / "project.json").read_bytes()
+        notes = review(root)["findings"]
+        for code in ("dense_beats", "reaction_tail"):
+            rows = [n for n in notes if n["code"] == code]
+            self.assertEqual([r["shot_ids"] for r in rows], [[1]])
+            self.assertEqual(rows[0]["rule_level"], "craft_default")
+        self.assertEqual(before, (root / "project.json").read_bytes())
+
+    def test_parallel_reactions_do_not_count_as_main_actions(self):
+        for category in ("comic", "mv", "short"):
+            with self.subTest(category=category):
+                shot = self.acting_shot(1, 1.5)
+                shot["production"]["drama"]["beats"].pop(0)
+                root = self.make(category, [shot])
+                codes = {n["code"] for n in review(root)["findings"]}
+                self.assertFalse({"dense_beats", "reaction_tail"} & codes)
+
+    def test_incomplete_draft_and_no_dialogue_evidence(self):
+        draft = self.acting_shot(1, 1.5)
+        del draft["production"]["drama"]["looks"]
+        root = self.make("comic", [draft, self.acting_shot(2, 1.5)])
+        notes = review(root)["findings"]
+        self.assertEqual([n["shot_ids"] for n in notes if n["code"] == "dense_beats"], [[2]])
+        self.assertNotIn("reaction_tail", {n["code"] for n in notes})
+
     def test_bad_export_id_blocks_without_writes(self):
         root = self.make("short", [{"shot_id": 1, "duration": 4}])
         with redirect_stdout(StringIO()):

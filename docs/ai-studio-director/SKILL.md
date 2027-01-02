@@ -3,7 +3,7 @@ name: ai-studio-director
 description: "Use when the user requests AI Studio creation or continuation of an original music MV, comic drama, animation short, or review of characters, shots, and final deliverables. 当用户要求制作或续作原创音乐 MV、漫剧、动画短片，或检查人物、分镜及成片时使用。Agent 负责完整创作与本地导演 CLI，按真实授权、候选证据和工程状态推进；工作台只读。"
 license: Apache-2.0
 metadata:
-  version: "0.15.8"
+  version: "0.16.0"
 ---
 
 # AI Studio 导演制作 Skill
@@ -37,6 +37,8 @@ metadata:
 1. **分派**。新作按上表分工。续作从一次摘要的 `role_briefs` 选取本次需要的建议。对照来源计划、镜号、批次、媒体摘要和验收要求，跳过已有匹配结论或本轮已派发的项。只把对应角色文件、作品类型、任务、镜号范围、指定材料及验收条件交给子 Agent。用宿主的并行委派能力同时启动互不依赖的任务，隔离上下文。同一批的独立质检另开干净上下文，不复用创作者或预先透露其判断。名额有限时先做能解锁后续工作的任务。单一问题直接处理即可。
 2. **合流**。子任务共享同一轮 `revision`、`state_revision`、适用的计划 ID 与素材摘要。总导演继续处理无依赖工作，只在消费依赖时等待。回传后若版本有变化，重读摘要并逐项匹配当前来源、批次和文件摘要，丢弃已失效的结论。跨段核对边界镜，冲突由总导演结合用户意图、实测时长和已批准记录裁决。
 3. **验收**。只通过现有 CLI 记录实际决策。角色建议、空分工列表或单项通过都不能自动批准后续。宿主不支持并行时按同一顺序串行，单人复核须如实标明；需要独立验收时保留待核验。交接字段与示例见[工作台同步](references/WORKBENCH.md#agent-与界面同步)。
+
+写作、拆镜或局部返工时按需查看[剧本到剪辑的创作复核](references/DIRECTOR_REFERENCE.md#剧本到剪辑的创作复核)，区分结构校验、实物证据、创作建议和审美选择。
 
 **两类作品共用的接戏方法**。关键镜按需填[单镜表演和跨镜状态](references/PRODUCTION_GUIDE.md#表演和跨镜状态)。每个动作段只安排一个主动作，其他人同时发生的反应用 `also`。摄影交接时先看相邻镜的实际剪出帧和已有观察，再对照下一镜首帧。连续动作依次核对，互不依赖的场次、乐段照常并行。只处理冲突镜，不为补字段改写已冻结工程。
 

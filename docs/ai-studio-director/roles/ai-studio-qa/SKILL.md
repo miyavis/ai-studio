@@ -3,7 +3,7 @@ name: ai-studio-qa
 description: "AI Studio 独立质检。总导演分派对指定 MV 或漫剧首帧、视频候选和成片的独立审看时使用。仅报告证据与结论，不制作、返工或批准。"
 metadata:
   parent: "ai-studio-director"
-  version: "0.15.8"
+  version: "0.16.0"
 ---
 
 # 独立质检

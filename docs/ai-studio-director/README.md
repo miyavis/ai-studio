@@ -1,6 +1,6 @@
 # AI Studio Director Agent Skill 安装与使用
 
-> 适用于 AI Studio 0.15.8
+> 适用于 AI Studio 0.16.0
 
 仓库 `docs/ai-studio-director/` 就是可独立分发的 Agent Skills 标准目录；其中 `SKILL.md` 是唯一现行技能真源。可直接复制整目录，包含按需参考、合成示例与许可，不包含软件、模型、权重或私人项目。
 

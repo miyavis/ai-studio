@@ -1,6 +1,6 @@
 # 竖屏治愈 / 超梦短片预设
 
-> 适用于 AI Studio 0.15.8
+> 适用于 AI Studio 0.16.0
 
 小短片在工作台独立展示，制作沿用 MV 流程。新建时放在 `projects/short/<片名>/`，使用 `production.kind="mv"`。目录决定分类。可用 `theme`、`style`、`edit_design` 记录主题、画风与剪辑设计。样片登记与创意标签均不改变分类。分组不代表媒体已核验。
 

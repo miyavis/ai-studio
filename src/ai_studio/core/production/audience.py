@@ -7,6 +7,7 @@ from math import isfinite
 
 from ai_studio.core.asset_tasks.gate import load_project
 from ai_studio.core.comfy.h3_grid import director_render_frames, uses_director_h3_timing
+from ai_studio.core.director.drama import parse as parse_drama
 from .audience_audio import analyze_audio
 from .visual_route.shots import _timing
 
@@ -59,14 +60,47 @@ def _dialogue_gaps(shots, cuts):
     return gaps
 
 
+def _performance_notes(kind, shot, cut, fps, note):
+    """Use edit time, never model padding. Simultaneous reactions share a beat."""
+    try:
+        drama = parse_drama(shot)
+    except ValueError:
+        # Drafts may be incomplete. Structural validation belongs to planning.
+        return
+    if not drama or not drama["beats"]:
+        return
+    beats = drama["beats"]
+    frames = cut["edit_frames"]
+    if len(beats) > 1 and frames < len(beats) * fps:
+        note("dense_beats", cut["start"], cut["end"],
+             f"{frames} 帧内安排 {len(beats)} 段主动作。复看观众能否看清关键变化，刻意快切可保留。")
+    if kind != "comic" or not beats[-1].get("also"):
+        return
+    dialogue = shot["production"].get("dialogue")
+    windows = dialogue.get("windows") if isinstance(dialogue, dict) else None
+    if not isinstance(windows, list) or not windows:
+        return
+    ends = [w.get("end_seconds") for w in windows if isinstance(w, dict)]
+    if len(ends) != len(windows) or not all(
+        type(t) in (int, float) and 0 < t <= frames / fps + 1e-6 for t in ends
+    ):
+        return
+    tail = max(0, frames / fps - max(ends))
+    if tail < 0.5:
+        note("reaction_tail", cut["start"], cut["end"],
+             f"最后对白窗后剩 {tail:.2f} 秒。复看听者是否已在对白中完成反应，或由下一镜承接。")
+
+
 def _locate(kind, shots, cuts, audio, fps):
     findings = []
 
     def note(code, a, b, action):
         ids = [c["shot_id"] for c in cuts if c["end"] > a and c["start"] < b]
         findings.append({"code": code, "start": round(a, 3), "end": round(b, 3),
-                         "shot_ids": ids, "review": action})
+                         "shot_ids": ids, "review": action, "rule_level": "craft_default"})
 
+    for shot, cut in zip(shots, cuts):
+        _performance_notes(kind, shot, cut, fps, note)
     first, last = _FOCUS[kind]
     note("opening", 0, cuts[0]["end"], first)
     note("ending", cuts[-1]["start"], cuts[-1]["end"], last)
