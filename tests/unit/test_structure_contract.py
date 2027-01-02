@@ -37,9 +37,12 @@ class StructureContractTests(unittest.TestCase):
         self.assertTrue(all((requirements / name).is_file() for name in ("web.txt", "asr.txt", "test.txt")))
         self.assertIn("-r web.txt", (requirements / "test.txt").read_text(encoding="utf-8"))
         self.assertFalse(any(ROOT.glob("requirements-*.txt")))
-        for name in ("actions", "reads", "jobs"):
-            self.assertTrue((ROOT / "src" / "ai_studio" / "web" / name / "__init__.py").is_file())
-        self.assertTrue((ROOT / "src" / "ai_studio" / "web" / "app.py").is_file())
+        web = ROOT / "src" / "ai_studio" / "web"
+        for name in ("reads", "reads/evidence", "reads/monitoring"):
+            self.assertTrue((web / name / "__init__.py").is_file(), name)
+        for retired in ("actions", "jobs"):
+            self.assertFalse(any((web / retired).rglob("*.py")), retired)
+        self.assertTrue((web / "app.py").is_file())
 
     def test_windows_launchers_are_grouped(self):
         self.assertEqual(list(ROOT.glob("*.bat")), [])

@@ -355,7 +355,7 @@ class WorkbenchReadTests(unittest.TestCase):
         self.assertIn("早于", stale_timing["blocked_reasons"][0])
         timing.write_text("[2]", encoding="utf-8")
         from ai_studio.core.review import quality
-        from ai_studio.web.actions.storyboard import prepare_workbench_storyboard
+        from ai_studio.web.reads.evidence.storyboard import prepare_workbench_storyboard
         result = prepare_workbench_storyboard(self.project, self.data)
         with self.assertRaises(quality.QualityPending):
             quality.ensure_storyboard_review(self.data, self.project, [2])

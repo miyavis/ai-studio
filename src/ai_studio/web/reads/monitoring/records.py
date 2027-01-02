@@ -26,7 +26,7 @@ def read_start(root, job_id):
     start = storage.document(root, rel)
     if start.get("job_id") != job_id or not isinstance(start.get("started_at"), str):
         raise ValueError("任务收据不完整，请检查工作台收据目录")
-    from .actions import validate_action
+    from .schema import validate_action
     action = validate_action(start.get("action"))
     if start.get("type") != action["type"]:
         raise ValueError("任务收据类型不匹配")
@@ -78,7 +78,7 @@ def receipt_starts(root):
 def _public_result(value):
     # Receipts persist only the already-filtered ID/result fields; filter a
     # second time at the response boundary to fail closed on manual file edits.
-    from .actions import public_result
+    from .schema import public_result
     return public_result(value) if isinstance(value, dict) else None
 
 
@@ -107,7 +107,7 @@ def view(root, start):
                 state = "uncertain" if free else "running"
                 receipt = {"state": state, "finished_at": None, "result": None,
                            "error": dict(_UNCERTAIN) if free else None}
-    from .actions import public_error
+    from .schema import public_error
     action = start["action"]
     return {k: start[k] for k in ("job_id", "type", "started_at")} | {
         **{k: receipt[k] for k in ("state", "finished_at")},

@@ -82,6 +82,7 @@ class TranscriptTests(unittest.TestCase):
                     seen.update(path=path, **options)
                 def transcribe(self, path, **options):
                     return [SimpleNamespace(start=1.2, end=2.4, text="本地结果")], None
+            (root / "sample.wav").touch()  # The mock engine only needs an existing input.
             destination = root / "recognized.json"
             with patch.dict(sys.modules, {"faster_whisper": SimpleNamespace(WhisperModel=Engine)}), patch.dict("os.environ"):
                 local_asr.main([str(model), str(root / "sample.wav"), str(destination)])

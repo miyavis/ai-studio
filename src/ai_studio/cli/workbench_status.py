@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import time
 
-from ai_studio.web.jobs.next_actions import next_actions
+from ai_studio.web.reads.monitoring.next_actions import next_actions
 from ai_studio.web.reads.model import project_snapshot, state_revision
 
 _MAX_WAIT = 60

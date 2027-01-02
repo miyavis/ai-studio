@@ -11,10 +11,10 @@ _QUALITY_ID = re.compile(r"[A-Za-z0-9-]{1,128}\Z")
 
 def _quality_evidence(store, data, shot, row, stage):
     """Use the same effective recipe and seed verification as an explicit selection."""
-    from ai_studio.web.actions.quality import _check_seed, _selected, _verify_still
+    from ai_studio.web.reads.evidence.quality import _check_seed, _selected, _verify_still
 
     if stage == "video":
-        from ai_studio.web.actions.video import verify_video
+        from ai_studio.web.reads.evidence.video import verify_video
         _check_seed(store, row, verify_video(store, data, shot, row, _verify_still, _selected))
     else:
         _verify_still(store, data, shot, row)
@@ -22,8 +22,8 @@ def _quality_evidence(store, data, shot, row, stage):
 
 def quality_view(root, data, shots, media, problems):
     from ai_studio.core.review.quality import CandidateStore, enabled, STAGES
-    from ai_studio.web.actions.edits import _anchor_bootstrap
-    from ai_studio.web.actions.quality import require_legacy_quality
+    from ai_studio.web.reads.evidence.shots import _anchor_bootstrap
+    from ai_studio.web.reads.evidence.quality import require_legacy_quality
 
     blocked = _blocked("quality", "authored", "storyboard", "legacy_refs", problems=problems)
     if blocked:

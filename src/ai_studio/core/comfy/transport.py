@@ -99,7 +99,18 @@ class LoopbackTransport:
             headers["Content-Type"] = mime
         try:
             connection = self._connect(deadline)
+            # HTTPConnection detaches its socket on Connection: close.
+            sock = connection.sock
+
+            def refresh_timeout():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("ComfyUI request deadline exceeded")
+                sock.settimeout(remaining)
+
+            refresh_timeout()
             connection.request(method, path, body=request.data, headers=headers)
+            refresh_timeout()
             response = connection.getresponse()
             rejected_prompt = response.status == 400 and method == "POST" and parsed.path == "/prompt"
             if response.status != 200 and not rejected_prompt:
@@ -110,9 +121,8 @@ class LoopbackTransport:
                 raise client.ComfyRequestError("工作台不接受编码后的 ComfyUI 响应")
             cap = _REJECTION_CAP if rejected_prompt else _READ_CAP
             body = bytearray()
-            while len(body) <= cap:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("本机 ComfyUI 响应超过时限")
+            while len(body) <= cap and not response.isclosed():
+                refresh_timeout()
                 chunk = response.read1(min(128 << 10, cap + 1 - len(body)))
                 if not chunk:
                     break

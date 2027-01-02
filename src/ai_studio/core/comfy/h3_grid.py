@@ -18,7 +18,7 @@ H3_MIN_GENERATION_FRAMES = 96  # 4 seconds at 24 fps, before grid alignment
 
 
 def snap_h3_frames(frames: int) -> int:
-  n = max(H3_MIN_FRAMES, int(frames))
+  n = min(H3_MAX_FRAMES, max(H3_MIN_FRAMES, int(frames)))
   while n % H3_GRID_STEP != H3_GRID_OFFSET:
     n += 1
   return n

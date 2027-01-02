@@ -150,7 +150,7 @@ class WorkbenchDirectorRouteTest(unittest.TestCase):
     def test_pika_native_render_recover_visible_in_workbench(self):
         from ai_studio.core.comfy.runner import video_dialogue as packet
         from tests.integration import test_director_011_delivery as fixture
-        from ai_studio.web.jobs.next_actions import next_actions
+        from ai_studio.web.reads.monitoring.next_actions import next_actions
         from ai_studio.web.reads.model import project_snapshot
 
         fx = fixture.DirectorEndToEnd()
@@ -195,7 +195,7 @@ class WorkbenchDirectorRouteTest(unittest.TestCase):
               patch("ai_studio.core.comfy.client.endpoint", return_value="http://127.0.0.1:8188"),
               patch("ai_studio.core.comfy.client.object_info", return_value=fixture._caps(graph)),
               patch("ai_studio.core.production.routing.LocalVisualClient", return_value=service),
-              patch("ai_studio.web.jobs.progress.verified_queue_progress", return_value={})):
+              patch("ai_studio.web.reads.monitoring.progress.verified_queue_progress", return_value={})):
             with patch.object(service, "wait", side_effect=OSError("synthetic lost reply after submission")):
                 accepted = fx.cli("render", 1, pid, success=False)
             self.assertEqual(accepted["status"], "submitted", accepted)

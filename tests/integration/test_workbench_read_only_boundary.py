@@ -88,8 +88,10 @@ with tempfile.TemporaryDirectory() as tmp:
     after = {str(p.relative_to(project)):p.read_bytes()
              for p in project.rglob('*') if p.is_file() and p.name != 'claim.lock'}
     assert before == after, 'observation changed historical receipt files'
-    assert importlib.util.find_spec('ai_studio.web.actions.legacy') is None, 'retired action adapter still importable'
-    assert importlib.util.find_spec('ai_studio.web.jobs.legacy') is None, 'retired job adapter still importable'
+    # A previous checkout can leave a namespace directory containing only __pycache__.
+    for retired in ('ai_studio.web.actions', 'ai_studio.web.jobs'):
+        spec = importlib.util.find_spec(retired)
+        assert spec is None or spec.loader is None, f'retired package still executable: {retired}'
     assert 'ai_studio.web.actions.service' not in sys.modules
     assert 'ai_studio.web.actions.legacy' not in sys.modules
     assert 'ai_studio.web.jobs.legacy' not in sys.modules

@@ -60,13 +60,13 @@ def validate_action(action):
         from .music import validate
         validate(action)
     if action["type"] == "postprocess_render":
-        from ai_studio.web.actions.postprocess import validate
+        from ai_studio.web.reads.evidence.postprocess import validate
         validate(action)
     if action["type"] == "analysis_create":
-        from ai_studio.web.actions.analysis import transcript_path
+        from ai_studio.web.reads.evidence.analysis import transcript_path
         transcript_path(action["transcript"])
     if action["type"] == "director_compose":
-        from ai_studio.web.actions.director import selection_map
+        from ai_studio.web.reads.evidence.director import selection_map
         from ai_studio.web.reads.paths import relative
         selection_map(action["selection"])
         relative(action["destination"])

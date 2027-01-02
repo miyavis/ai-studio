@@ -512,11 +512,11 @@ def project_snapshot(project: Path) -> dict:
     formal, formal_rows = production_view(root, data, shots, media_paths, flow, storyboard, frozen, problems)
     music = music_view(root, problems)
     music_timeline = timeline_view(root, data, problems)
-    from ai_studio.web.actions.analysis import analysis_view
+    from ai_studio.web.reads.evidence.analysis import analysis_view
     music_analysis = analysis_view(root, problems)
     from .soundtrack import soundtrack_view
     soundtrack = soundtrack_view(root, problems)
-    from ai_studio.web.actions.postprocess import postprocess_view
+    from ai_studio.web.reads.evidence.postprocess import postprocess_view
     postprocess = postprocess_view(root, problems)
     from .delivery import delivery_view, progress_view
     delivery = delivery_view(root, formal, postprocess, project=data, music=music, soundtrack=soundtrack,

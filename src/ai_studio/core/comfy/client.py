@@ -5,6 +5,7 @@ import json
 import os
 import re
 import time
+from threading import Lock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -51,6 +52,7 @@ _DEFAULT_URL = "http://127.0.0.1:8188"
 _EXPLICIT_URL = os.environ.get("COMFY_URL") or CFG.get("comfy_url")
 COMFY_URL = (_EXPLICIT_URL or _DEFAULT_URL).rstrip("/")
 _endpoint_selected = False
+_endpoint_lock = Lock()
 _scoped_transport = ContextVar("ai_studio_comfy_transport", default=None)
 
 
@@ -72,6 +74,11 @@ def endpoint():
   scoped = _scoped_transport.get()
   if scoped is not None:
     return scoped[0]
+  with _endpoint_lock:
+    return _process_endpoint()
+
+
+def _process_endpoint():
   global COMFY_URL, _endpoint_selected
   if _EXPLICIT_URL or COMFY_URL != _DEFAULT_URL or _endpoint_selected:
     return COMFY_URL
@@ -345,7 +352,7 @@ def _get_json(
       timeout = max(0.001, min(timeout, remaining))
     req = urllib.request.Request(url, method="GET")
     try:
-      raw = _read_response(req, timeout, operation)
+      raw = _read_response(req, timeout, operation, max_bytes=64 << 20)
       try:
         return json.loads(raw.decode("utf-8"))
       except (UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -379,12 +386,13 @@ def load_json_tolerant(path: Path) -> dict:
 def upload_image(img_path: Path) -> str:
   if not img_path.is_file():
     raise FileNotFoundError(f"待上传图片不存在：{img_path}")
+  filename = re.sub(r'[\x00-\x1f"\\\x7f]', lambda m: f"%{ord(m[0]):02X}", img_path.name)
   boundary = "----ComfyUIBoundary" + os.urandom(16).hex()
   data = [
       f"--{boundary}\r\n".encode(),
       (
           'Content-Disposition: form-data; name="image";'
-          f' filename="{img_path.name}"\r\n'
+          f' filename="{filename}"\r\n'
       ).encode("utf-8"),
       b"Content-Type: application/octet-stream\r\n\r\n",
       img_path.read_bytes(),
@@ -395,10 +403,10 @@ def upload_image(img_path: Path) -> str:
       data=b"".join(data),
       headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
   )
-  raw = _read_response(req, 30, f"上传图片 {img_path.name}")
+  raw = _read_response(req, 30, f"上传图片 {img_path.name}", max_bytes=1 << 20)
   try:
     return json.loads(raw.decode("utf-8"))["name"]
-  except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as e:
+  except (UnicodeDecodeError, json.JSONDecodeError, TypeError, KeyError) as e:
     raise RuntimeError(f"上传图片 {img_path.name} 后，ComfyUI 返回内容无效") from e
 
 
@@ -410,10 +418,10 @@ def queue_prompt(wf: dict, *, preflight=True) -> str:
   req = urllib.request.Request(
       f"{endpoint()}/prompt", data=data, headers={"Content-Type": "application/json"}
   )
-  raw = _read_response(req, 30, "提交 ComfyUI 工作流")
+  raw = _read_response(req, 30, "提交 ComfyUI 工作流", max_bytes=1 << 20)
   try:
     return json.loads(raw.decode("utf-8"))["prompt_id"]
-  except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as e:
+  except (UnicodeDecodeError, json.JSONDecodeError, TypeError, KeyError) as e:
     raise RuntimeError("提交工作流后，ComfyUI 未返回有效 prompt_id") from e
 
 
@@ -449,8 +457,12 @@ def wait_for_completion(prompt_id: str, timeout_sec: int = 1200) -> dict:
       interval = min(interval * 1.5, POLL_INTERVAL_MAX)
       continue
 
+    if not isinstance(history, dict):
+      raise ComfyRequestError("ComfyUI history must be an object")
     if prompt_id in history:
       item = history[prompt_id]
+      if not isinstance(item, dict) or not isinstance(item.get("status", {}), dict):
+        raise ComfyRequestError("Invalid ComfyUI history entry or status")
       status = item.get("status", {})
       if status.get("status_str") == "error":
         msgs = status.get("messages", [])

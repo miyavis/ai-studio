@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 from ai_studio.cli import workbench_status
 from ai_studio.core.asset_tasks.ledger import storage
-from ai_studio.web.jobs import actions as job_actions, monitor as job_monitor, progress as job_progress, records as job_records, manager as jobs
+from ai_studio.web.reads.monitoring import monitor as job_monitor, progress as job_progress, records as job_records, history as jobs
 from ai_studio.web.reads import model as read_model
 from tests.integration import test_asset_commands as asset_fixture
 from tests.integration import test_production_integration as visual_fixture

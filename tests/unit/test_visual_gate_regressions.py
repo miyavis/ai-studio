@@ -108,7 +108,7 @@ class VisualGateRegression(unittest.TestCase):
                 verify_sidecars(root,eid,record)
 
     def test_final_action_requires_current_comic_visual_go(self):
-        from ai_studio.web.jobs.next_actions import _director_steps
+        from ai_studio.web.reads.monitoring.next_actions import _director_steps
         pid="a"*64
         formal={"status":"ready","plan_id":pid,"approval_status":"approved","shots":[{"shot_id":1}]}
         snapshot={"kind":"comic","shots":[{"shot_id":1}],"production":formal,

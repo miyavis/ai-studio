@@ -27,10 +27,10 @@ PARAM_KEYS = {
 # Logical node role -> class-type match rules.
 # "exact" wins immediately; "contains" is a substring fallback for custom nodes.
 ROLE_RULES = {
-    "acestep": {"exact": (), "contains": ("ACEStep", "Audio", "TextEncode")},
+    "acestep": {"exact": (), "contains": ("ACEStep", "AceStep")},
     "text_encode": {
         "exact": ("CLIPTextEncode", "TextEncodeQwenImage21", "TextEncodeAceStepAudio1.5"),
-        "contains": ("Text",),
+        "contains": ("TextEncode",),
     },
     "ref_image_text": {"exact": ("TextEncodeQwenImage21",), "contains": ()},
     "director": {"exact": ("MiniMaxH3Director",), "contains": ()},
@@ -42,7 +42,7 @@ ROLE_RULES = {
     "voice_custom": {"exact": ("Qwen3CustomVoice",), "contains": ()},
     "load_image": {"exact": ("LoadImage",), "contains": ()},
     "load_audio": {"exact": ("LoadAudio",), "contains": ()},
-    "save": {"exact": (), "contains": ("Save", "VHS_", "VideoCombine")},
+    "save": {"exact": ("SaveVideo", "SaveImage", "SaveAudio", "SaveAudioAdvanced", "VHS_VideoCombine", "VideoCombine"), "contains": ()},
 }
 
 

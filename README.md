@@ -1,6 +1,6 @@
 # AI 漫剧 / 音乐 MV 导演生产工作室
 
-> 适用于 AI Studio 0.15.7
+> 适用于 AI Studio 0.15.8
 
 > 工作台仅供查看。MV、小短片和漫剧均由 Agent 按制作 Skill 调用本地 CLI 推进。用户在对话中指定范围、暂停、选片或返工，无需打开网页。网页和 HTTP 接口均不接受修改、审批、重试或作业提交。旧工作台写入及派发执行兼容已退役；历史工程及回执仅供读取，续作通过正式 CLI 核对并迁移原有证据，不重投未确认作业。
 
@@ -279,7 +279,7 @@ python -m ai_studio.cli.production <项目目录> report
 
 `pyproject.toml` 的 `[project].version` 是唯一版本源。发布时更新它，并在 `CHANGELOG.md` 写同版本的 `## [x.y.z]` 及发布说明。普通提交无需升版。运行 `python scripts/sync_versions.py --write` 同步说明文档、导演 Skill、各角色及清单，再用 `python scripts/sync_versions.py --check` 只读校验。历史记录、模型和协议各自保留原版本。
 
-推送到 `main` 后，GitHub Actions 自动同步并运行离线回归。若有遗漏，发布任务会核对测试过的文件树并提交同步结果，需要允许 Actions 写入主分支。只有新版本才创建标签与 Release。已有标签只校验，不改写。可手动指定已有标签补发缺失的 Release。
+推送到 main 只校验版本并运行离线回归。发布前在本地同步并提交版本清单，再推送对应版本标签。Linux 和 Windows 的 Python 3.10、3.12 回归全部通过后才发布。可手动指定已有标签补发缺失的 Release。
 
 ## 开源协议 / License
 

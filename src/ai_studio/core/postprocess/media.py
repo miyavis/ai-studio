@@ -19,7 +19,11 @@ def _run(exe, args, *, timeout=60):
         return subprocess.run([exe, *map(str, args)], stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=timeout, check=True).stdout
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ValueError("FFmpeg/ffprobe 处理失败或超时，不修改原成片") from exc
+        stderr = getattr(exc, "stderr", None) or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr[-2048:].decode("utf-8", "replace")
+        detail = " ".join(stderr.split())[-400:]
+        raise ValueError("FFmpeg/ffprobe 处理失败或超时，不修改原成片" + (f" — {detail}" if detail else "")) from exc
 
 
 def capabilities(*, motion):

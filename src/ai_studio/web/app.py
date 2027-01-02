@@ -16,8 +16,8 @@ from starlette.responses import FileResponse, StreamingResponse, JSONResponse, R
 from starlette.staticfiles import StaticFiles
 
 from ai_studio.web.reads import model as read_model
-from ai_studio.web.jobs.manager import status as job_status, monitor
-from ai_studio.web.jobs.next_actions import next_actions
+from ai_studio.web.reads.monitoring.history import status as job_status, monitor
+from ai_studio.web.reads.monitoring.next_actions import next_actions
 from ai_studio.web.http_security import allowed_request, SECURITY_HEADERS
 from ai_studio.web.media_http import serve_media
 

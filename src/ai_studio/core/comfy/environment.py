@@ -314,14 +314,17 @@ def choose_local_endpoint(ports, probe, *, default=8188):
     for port in candidates:
         if type(port) is not int or not 1<=port<=65535:
             continue
-        url=f"http://127.0.0.1:{port}"
-        try:
-            stats=probe(url)
-        except (OSError,RuntimeError,ValueError):
-            continue
-        system=stats.get("system",{}) if isinstance(stats,dict) else {}
-        if isinstance(system,dict) and isinstance(system.get("comfyui_version"),str) and system["comfyui_version"].strip():
-            found.append(url)
+        # Prefer the original endpoint and count aliases only once per port.
+        for origin in ("http://127.0.0.1", "http://[::1]", "https://127.0.0.1", "https://[::1]"):
+            url=f"{origin}:{port}"
+            try:
+                stats=probe(url)
+            except (OSError,RuntimeError,ValueError):
+                continue
+            system=stats.get("system",{}) if isinstance(stats,dict) else {}
+            if isinstance(system,dict) and isinstance(system.get("comfyui_version"),str) and system["comfyui_version"].strip():
+                found.append(url)
+                break
     if len(found)>1:
         raise ValueError("检测到多个运行中的 ComfyUI，请在 config.json 指定 comfy_url："+"、".join(found))
     return found[0] if found else f"http://127.0.0.1:{default}"

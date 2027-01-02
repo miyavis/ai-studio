@@ -203,7 +203,7 @@ def _timeline(root, rel, media):
 
 def _freeze_status(root, data, overview):
     """Use the explicit write action's read-only input gate; never publish a review."""
-    from ai_studio.web.actions.storyboard import prepare_workbench_storyboard
+    from ai_studio.web.reads.evidence.storyboard import prepare_workbench_storyboard
 
     try:
         snapshot = prepare_workbench_storyboard(root, data)

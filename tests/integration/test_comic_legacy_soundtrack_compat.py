@@ -9,7 +9,7 @@ from ai_studio.core.music import selected_track
 from ai_studio.core.production.pipeline import plan_project
 from ai_studio.core.production.director_compose import compose_binding
 from ai_studio.web.reads.model import project_snapshot
-from ai_studio.web.jobs.next_actions import next_actions
+from ai_studio.web.reads.monitoring.next_actions import next_actions
 from tests.integration import test_director_011_delivery as fixtures
 
 

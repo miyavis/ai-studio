@@ -23,7 +23,7 @@ from ai_studio.core.comfy.runner.video_plan import plan_shot
 from ai_studio.core.production import pipeline
 from ai_studio.core.review import quality
 from ai_studio.core.review.storyboard import prepare_formal_storyboard
-from ai_studio.web.jobs.records import PROJECT_CLAIM
+from ai_studio.web.reads.monitoring.records import PROJECT_CLAIM
 
 
 class WebActionTests(unittest.TestCase):

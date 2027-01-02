@@ -11,7 +11,7 @@ from ai_studio.core.comfy.client import BASE_DIR
 from ai_studio.core.review import quality
 
 from .boundary import checked_optional
-from .edits import _anchor_bootstrap, shot_at
+from .shots import _anchor_bootstrap, shot_at
 
 
 _CANDIDATE = re.compile(r'a[0-9]+-v[0-2]-[0-9]+-[a-f0-9]{10}-[a-f0-9]+\Z')

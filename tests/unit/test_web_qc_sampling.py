@@ -10,7 +10,7 @@ from unittest.mock import patch
 from ai_studio.cli import workbench_status
 from ai_studio.core.production import pipeline, qc, video_adoption
 from ai_studio.web.reads.delivery import progress_view
-from ai_studio.web.jobs.next_actions import next_actions
+from ai_studio.web.reads.monitoring.next_actions import next_actions
 
 
 class WebSamplingTests(unittest.TestCase):

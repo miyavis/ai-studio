@@ -6,7 +6,11 @@ import json
 import os
 from pathlib import Path, PureWindowsPath
 import re
+import stat
 import tempfile
+
+
+_REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 
 class Blocked(ValueError):
@@ -38,8 +42,12 @@ def _path(root, relative):
     current = root
     for part in win.parts:
         current = current / part
-        if current.is_symlink():
-            raise Blocked('不接受符号链接: ' + str(relative))
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & _REPARSE:
+            raise Blocked('不接受符号链接或重解析点: ' + str(relative))
     return current
 
 
