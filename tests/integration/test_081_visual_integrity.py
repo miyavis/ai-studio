@@ -44,7 +44,9 @@ class VisualIntegrity(unittest.TestCase):
         self.api.submit.return_value = "offline-job"
         self.api.wait.return_value = {"outputs": {"8": {"images": [{
             "type": "output", "subfolder": "", "filename": "test.png"}]}}}
-        self.enterContext(patch.object(routing, "_live_checks"))
+        live_checks = patch.object(routing, "_live_checks")
+        live_checks.start()
+        self.addCleanup(live_checks.stop)
 
     def set_graph(self, graph):
         self.graph = graph

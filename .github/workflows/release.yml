@@ -61,6 +61,10 @@ jobs:
           fi
           node --version
       - name: Run offline regression suite
+        env:
+          PYTHONUTF8: "1"
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: python -m unittest discover -s tests
 
   release:
